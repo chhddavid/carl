@@ -5,6 +5,7 @@ export const HOME_ACTIONS = Object.freeze({
   openLimit: "home:limit:open",
   openDefaultLimit: "home:default-limit:open",
   deleteMemory: "home:memory:delete",
+  learningChannels: "home:learning:channels",
 });
 
 export const HOME_MODALS = Object.freeze({

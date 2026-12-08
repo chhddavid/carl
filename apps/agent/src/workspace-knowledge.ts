@@ -92,6 +92,91 @@ class KnowledgeAccount {
     clearKnowledge(this.sql, this.account);
   }
 
+  /**
+   * Replaces the public channels an admin chose for learning. A reinstall keeps the choice, so
+   * only an uninstall removes it. Newly chosen channels are queued so the next tick joins them.
+   * Carl joins a chosen channel once: after someone removes him, only choosing it again or an
+   * invite brings him back.
+   */
+  choose(channels: readonly string[], chosenBy: string, now: number) {
+    this.storage.transactionSync(() => {
+      this.sql.exec(
+        `DELETE FROM knowledge_choice WHERE account = ?
+        AND channel NOT IN (SELECT value FROM json_each(?))`,
+        this.account,
+        JSON.stringify(channels),
+      );
+      const started = Boolean(this.current());
+      for (const id of channels) {
+        const added = this.sql
+          .exec(
+            `INSERT INTO knowledge_choice (account, channel, chosen_by, chosen_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT DO NOTHING RETURNING channel`,
+            this.account,
+            id,
+            chosenBy,
+            now,
+          )
+          .toArray().length;
+        if (added && started)
+          this.sql.exec(
+            `INSERT INTO knowledge_cursor (account, channel, state, seen_at) VALUES (?, ?, 1, ?)
+            ON CONFLICT (account, channel) DO UPDATE SET state = 1, seen_at = excluded.seen_at
+            WHERE knowledge_cursor.state < 1`,
+            this.account,
+            id,
+            now,
+          );
+      }
+    });
+  }
+
+  chosen() {
+    return z
+      .string()
+      .array()
+      .parse(
+        this.sql
+          .exec(
+            "SELECT channel FROM knowledge_choice WHERE account = ? ORDER BY channel",
+            this.account,
+          )
+          .toArray()
+          .map((row) => row.channel),
+      );
+  }
+
+  /** Chosen channels Carl has not joined yet. */
+  toJoin() {
+    return new Set(
+      z
+        .string()
+        .array()
+        .parse(
+          this.sql
+            .exec(
+              "SELECT channel FROM knowledge_choice WHERE account = ? AND joined_at IS NULL",
+              this.account,
+            )
+            .toArray()
+            .map((row) => row.channel),
+        ),
+    );
+  }
+
+  joined(channelId: string, now: number) {
+    this.sql.exec(
+      "UPDATE knowledge_choice SET joined_at = ? WHERE account = ? AND channel = ? AND joined_at IS NULL",
+      now,
+      this.account,
+      channelId,
+    );
+  }
+
+  forgetChoice() {
+    this.sql.exec("DELETE FROM knowledge_choice WHERE account = ?", this.account);
+  }
+
   setUrl(url: string) {
     this.sql.exec(
       "UPDATE knowledge_install SET workspace_url = ? WHERE account = ?",

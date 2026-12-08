@@ -1,6 +1,7 @@
 import { connectionsSection } from "./connections.js";
 import { introSection } from "./intro.js";
 import type { HomeLearning } from "./intro.js";
+import { learningSection } from "./learning.js";
 import { memorySection } from "./memory.js";
 import { modelKeySection, modelSection } from "./model.js";
 import { spendSection } from "./spend.js";
@@ -17,6 +18,7 @@ export function homeSections(
   const { isAdmin } = state;
   const sections = [
     introSection(mascotUrl, learning),
+    ...(isAdmin && learning?.channels ? [learningSection(learning.channels)] : []),
     modelSection(state.model, isAdmin),
     ...(state.modelKeys ? [modelKeySection(state.modelKeys, isAdmin)] : []),
     connectionsSection(state.connections),

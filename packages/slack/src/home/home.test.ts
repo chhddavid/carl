@@ -78,13 +78,29 @@ it("starts with the unchanged intro and lists every settings section for admins"
   ]);
   expect(controls(blocks)).toEqual(["static_select", "button", "button", "actions", "button"]);
   const text = json(blocks);
-  for (const id of Object.values(HOME_ACTIONS)) expect(text).toContain(id);
+  const { learningChannels, ...settings } = HOME_ACTIONS;
+  for (const id of Object.values(settings)) expect(text).toContain(id);
+  // The channel picker appears only when channel learning is on.
+  expect(text).not.toContain(learningChannels);
   expect(text).toContain("Saved in Slack");
   expect(text).toContain("Replace key");
   expect(text).toContain("<@U_ALICE> $12.50");
   expect(text).toContain("Monthly cap: $9.00 of $100.00 (9%).");
   expect(text).toContain('"value":"C123:7"');
   expect(text).toContain('"confirm":{');
+});
+
+it("shows admins the channel learning picker with their current choice", () => {
+  const learning = { ideas: true, channels: ["C123", "C456"] };
+  const { blocks } = homeView(homeSections(state(), mascot, learning));
+  expect(headers(blocks)).toContain("Channel learning");
+  const text = json(blocks);
+  expect(text).toContain(`"action_id":"${HOME_ACTIONS.learningChannels}"`);
+  expect(text).toContain('"initial_conversations":["C123","C456"]');
+  expect(text).toContain('"include":["public"]');
+
+  const member = homeView(homeSections(state({ isAdmin: false }), mascot, learning));
+  expect(json(member.blocks)).not.toContain(HOME_ACTIONS.learningChannels);
 });
 
 it("gives members a read-only view without workspace spend", () => {

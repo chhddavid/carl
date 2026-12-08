@@ -1,5 +1,6 @@
 import type { Logger, MemberId, WorkspaceId } from "@carl/core";
 import { getAgentByName } from "agents";
+import { errorCode } from "./wiring/config.js";
 import type { agentConfig } from "./wiring/config.js";
 import { modeServices } from "./wiring/mode.js";
 import { slackPlatform } from "./wiring/slack.js";
@@ -32,11 +33,19 @@ export async function publishHome(
     modeServices(env, config).credentials(workspaceId),
   ]);
   const learning = config.CARL_CHANNEL_LEARNING && learningAllowed;
+  // Home still publishes, without the channel picker, when the install lookup fails.
+  const channels =
+    learning && state.isAdmin
+      ? await workspace.learningChannels(workspaceId).catch((error: unknown) => {
+          logger.warn("home.learning_channels_failed", { workspaceId, code: errorCode(error) });
+          return undefined;
+        })
+      : undefined;
   await slackPlatform(env, config, logger).publishHome(
     workspaceId,
     member,
     state,
     context.mascotUrl,
-    learning ? { ideas: config.CARL_PROACTIVE_IDEAS } : undefined,
+    learning ? { ideas: config.CARL_PROACTIVE_IDEAS, channels } : undefined,
   );
 }

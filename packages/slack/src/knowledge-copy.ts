@@ -1,6 +1,6 @@
 export function channelLearningIntro(ideas = true) {
   return [
-    ":books: I read public channels to learn how your team works. I keep short notes with links to Slack. Message text is cleared after I process it.",
+    ":books: I learn how your team works from the public channels an admin picks and the channels you invite me to. I join quietly and never post there. I keep short notes with links to Slack. Message text is cleared after I process it.",
     ...(ideas
       ? [
           ":bulb: I’ll send ideas as I learn. Type `ideas off` in a DM or tag me with it in a channel to mute ideas there.",
