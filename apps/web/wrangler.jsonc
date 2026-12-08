@@ -9,7 +9,7 @@
   // Published hosted fee in basis points (20%). Keep it equal to the agent's hosted env.
   "vars": { "CARL_FEE_BPS": "2000" },
   // Hosted control plane. Slack events, interactivity and MCP paths route to the agent.
-  "routes": [{ "pattern": "app.hirecarl.com/*", "zone_name": "hirecarl.com" }],
+  "routes": [{ "pattern": "hirecarl.com/*", "zone_name": "hirecarl.com" }],
   "d1_databases": [
     {
       "binding": "DB",
