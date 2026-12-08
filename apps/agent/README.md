@@ -40,7 +40,7 @@ The manifest requests `channels:read` and `channels:join` and subscribes to `cha
 
 Send Carl a DM or invite `@Carl` to a channel and mention it. Carl replies in the thread.
 
-## 4. Enable coding on Workers Paid
+## 4. Enable coding and analysis on Workers Paid
 
 Start Docker. From the repository root, run:
 
@@ -54,6 +54,8 @@ The command reads the Worker name from the root `wrangler.jsonc` and checks that
 2. Download the secrets file from the confirmation page. From the repository root for your deployment, run `npx wrangler secret bulk carl-github-secrets.json`, using the path to the downloaded file. You can also save the three values together as secrets under your Worker's **Settings → Variables and Secrets**. Delete the file after saving the secrets.
 3. Follow the install link. Select only repositories where you want Carl to open pull requests. Any member of the Slack workspace can request a PR on those repositories. Slack Connect guests can also mention Carl in shared channels. In GitHub App settings, upload [Carl's icon](public/brand/carl.png) as the app logo. GitHub's manifest has no logo field.
 4. Mention Carl with a GitHub repository or issue URL. Carl re-checks repository access, opens a pull request automatically on a new branch, and posts the link and test result in the thread. Default-branch writes and merges are blocked.
+
+The sandbox also turns on analysis: Carl can run Python (pandas, matplotlib, openpyxl) on data from your connected tools and attach charts, spreadsheets and PDFs to the thread. Analysis needs no GitHub App. Its scripts run without internet access and get data only from Carl's tool results, and the container is deleted when the reply ends. Sandbox time counts toward the spend limits below. Without the sandbox, Carl tells members how to turn analysis on.
 
 **Cloudflare verification:** The Deploy button flow and running containers on Cloudflare still need a live test.
 

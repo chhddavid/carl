@@ -42,3 +42,21 @@ export function estimateInput(instructions: string, messages: readonly ModelMess
     encoder.encode(instructions + tools).byteLength + 32,
   );
 }
+
+const resultBytes = 16 * 1024;
+
+/** Command output for the model: labeled untrusted and cut to 16 KiB once JSON-escaped. */
+export function untrusted(value: string, keep: "head" | "tail" = "tail") {
+  const maxLength = resultBytes - 128;
+  let min = 0;
+  let max = value.length;
+  const slice = (length: number) =>
+    keep === "head" ? value.slice(0, length) : value.slice(value.length - length);
+  // Count JSON-escaped output because the provider receives serialized tool results.
+  while (min < max) {
+    const mid = Math.ceil((min + max) / 2);
+    if (encoder.encode(JSON.stringify(slice(mid))).byteLength > maxLength) max = mid - 1;
+    else min = mid;
+  }
+  return { untrusted: true, truncated: min < value.length, content: slice(min) };
+}

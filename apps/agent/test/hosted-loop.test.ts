@@ -1,6 +1,6 @@
 import { D1LedgerRepository } from "@carl/billing";
 import { createLogger, memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
-import type { ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
+import type { AnalysisSandbox, ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
 import { FakeLanguageModel, signSlackRequest, slackMention } from "@carl/testing";
@@ -27,6 +27,7 @@ import { wireCoding } from "../src/wiring/coding.js";
 import { agentConfig } from "../src/wiring/config.js";
 import { wireThread } from "../src/wiring/thread.js";
 import { WorkspaceLedger } from "../src/workspace-ledger.js";
+import { slackFileUpload } from "./fixtures/slack-file-upload.js";
 
 function hostedDb() {
   if (!env.DB) throw new Error("Expected a hosted D1 binding");
@@ -1039,4 +1040,134 @@ it("refuses MCP connection IDs from a different hosted org", async () => {
   await expect(
     stub.callMcpTool({ ...request, actor: { memberId: member, orgId: wrong } }),
   ).resolves.toMatchObject({ code: "not_found" });
+});
+
+function analysisModel() {
+  const usage = {
+    inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 4, text: 4, reasoning: undefined },
+  };
+  const input = JSON.stringify({ code: "import pandas as pd\nprint('ok')" });
+  const steps = [
+    [
+      { type: "tool-call" as const, toolCallId: "py", toolName: "run_python", input },
+      {
+        type: "finish" as const,
+        finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+        usage,
+      },
+    ],
+    [
+      { type: "text-start" as const, id: "text" },
+      { type: "text-delta" as const, id: "text", delta: "Revenue rose 12%. Chart attached." },
+      { type: "text-end" as const, id: "text" },
+      { type: "finish" as const, finishReason: { unified: "stop" as const, raw: "stop" }, usage },
+    ],
+  ];
+  return new FakeLanguageModel({
+    doStream: () => {
+      const chunks = steps.shift();
+      if (!chunks) throw new Error("Unexpected extra model step");
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunks: [{ type: "stream-start" as const, warnings: [] }, ...chunks],
+        }),
+      });
+    },
+  });
+}
+
+it("runs Python in the thread's sandbox, charges its time and uploads the chart", async () => {
+  const team = workspaceId.parse("T_analysis");
+  const org = orgId.parse("analysis-org");
+  if (env.DB) await seed(team, org, 100_000);
+  const chart = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const sandbox = {
+    run: vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+      truncated: false,
+      files: [{ name: "revenue.png", bytes: chart }],
+      skipped: [],
+    }),
+    dispose: vi.fn<AnalysisSandbox["dispose"]>().mockResolvedValue(undefined),
+  };
+  const sandboxThreads: string[] = [];
+  const model = analysisModel();
+  const { handlers, upload, complete } = slackFileUpload();
+  network.use(...handlers);
+
+  const eventId = "Ev_analysis";
+  const send = await ingest(team, eventId);
+  const job = messageJob.parse(send.mock.calls[0]?.[0]);
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (bindings, teamId) =>
+        wireThread(bindings, teamId, {
+          models: { resolve: (_workspace, spec) => Promise.resolve({ model, spec }) },
+          analysis: (name) => {
+            sandboxThreads.push(name);
+            return sandbox;
+          },
+        })) satisfies typeof wireThread,
+    });
+  });
+  await deliver(job, eventId);
+
+  expect(sandboxThreads).toEqual([threadAgentName(job.message)]);
+  expect(sandbox.run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ taskId: eventId, timeoutSec: 60, inputs: [] }),
+    expect.any(AbortSignal),
+  );
+  expect(sandbox.dispose).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledExactlyOnceWith(chart, "application/octet-stream");
+  expect(complete.mock.calls[0]?.[0].get("thread_ts")).toBe(ts);
+  const stop = requests.find(({ method }) => method === "chat.stopStream");
+  expect(stop?.body.get("markdown_text")).toBe("Revenue rose 12%. Chart attached.");
+  if (env.DB) {
+    const sandboxEntries = (await ledger.entries(org, {})).filter(
+      (entry) => "spendKind" in entry && entry.spendKind === "sandbox",
+    );
+    expect(sandboxEntries.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
+    expect(sandboxEntries[0]).toMatchObject({ taskId: eventId, memberId: member });
+  }
+});
+
+it("restarts the sandbox container when a command needs the other network mode", async () => {
+  if (!env.CODE_SANDBOX) throw new Error("Expected the sandbox binding");
+  const stub = env.CODE_SANDBOX.getByName("network-mode");
+  await runInDurableObject(stub, async (sandbox, state) => {
+    const container = {
+      running: false,
+      images: { coding: "carl-coding" },
+      start: vi.fn((options: { enableInternet: boolean }) => {
+        container.running = true;
+        return options;
+      }),
+      destroy: vi.fn(() => {
+        container.running = false;
+        return Promise.resolve();
+      }),
+      setInactivityTimeout: vi.fn(() => Promise.resolve()),
+    };
+    Object.defineProperty(sandbox, "container", { get: () => container });
+
+    await sandbox.start({ internet: false });
+    await sandbox.start({ internet: false });
+    expect(container.start).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: false }),
+    );
+    expect(await state.storage.get("internet")).toBe(false);
+
+    // Coding commands default to internet access, so the offline container is replaced.
+    await sandbox.start();
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: true }),
+    );
+    expect(await state.storage.get("internet")).toBe(true);
+  });
 });

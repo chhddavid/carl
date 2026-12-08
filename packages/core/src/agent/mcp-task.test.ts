@@ -2,6 +2,7 @@ import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { expect, it, vi } from "vitest";
 import {
+  Attachments,
   ChatPermissionError,
   InsufficientFundsError,
   UpstreamError,
@@ -16,8 +17,8 @@ import {
   workspaceId,
 } from "../index.js";
 import type {
+  AnalysisSandbox,
   BillingGate,
-  ChatFile,
   ChatPlatform,
   McpSearchRequest,
   McpSearchResult,
@@ -447,7 +448,7 @@ const table = { filename: "issues", columns: ["Issue"], rows: [["ENG-1"]], title
 const attachment = () => toolCall("attach_csv", JSON.stringify(table));
 const csvAnswer = "One open issue. ENG-1 https://linear.app/x/issue/ENG-1";
 const permissionNotice =
-  "I couldn't attach the CSV because Carl doesn't have permission to upload files here. Ask a workspace admin to reinstall Carl to grant file uploads.";
+  "I couldn't attach the file because Carl doesn't have permission to upload files here. Ask a workspace admin to reinstall Carl to grant file uploads.";
 
 it.each([false, true])(
   "posts the answer before uploading the CSV (private: %s)",
@@ -480,7 +481,7 @@ it.each([false, true])(
 
 it.each([
   [new ChatPermissionError("files:write"), permissionNotice, 1],
-  [new UpstreamError("issues.csv"), "I couldn't attach the CSV file.", 2],
+  [new UpstreamError("issues.csv"), "I couldn't attach the file.", 2],
 ])(
   "keeps the answer and posts one notice when multiple uploads fail (%s)",
   async (error, notice, attempts) => {
@@ -516,18 +517,19 @@ it.each([
   expect(reply.finish).toHaveBeenCalledExactlyOnceWith(csvAnswer);
 });
 
-it("queues at most three files and reports unsupported private delivery without a channel post", async () => {
-  const pending: ChatFile[] = [];
-  const { attach_csv } = fileTools(pending);
-  for (const toolCallId of ["1", "2", "3"]) {
+it("queues at most five files and reports unsupported private delivery without a channel post", async () => {
+  const attachments = new Attachments();
+  const pending = attachments.files;
+  const { attach_csv } = fileTools(attachments);
+  for (const toolCallId of ["1", "2", "3", "4", "5"]) {
     await attach_csv.execute(table, { toolCallId, messages: [], context: {} });
   }
   const result = await attach_csv.execute(table, {
-    toolCallId: "4",
+    toolCallId: "6",
     messages: [],
     context: {},
   });
-  expect(result).toContain("up to three CSV files");
+  expect(result).toBe("Carl can attach up to 5 files per reply.");
   const postPrivateMessage = vi.fn<NonNullable<ChatPlatform["postPrivateMessage"]>>();
   const { deps } = fixture(() => textReply(csvAnswer));
   const chat = { ...deps.chat, postPrivateMessage } satisfies ChatPlatform;
@@ -607,6 +609,40 @@ it("stores a large result as a handle and pages, queries and refuses unknown han
   expect(logged).toContain("mcp.result.stored");
   expect(logged).not.toContain("Secret-marker");
   expect(logged).not.toMatch(/r_[a-z2-7]{10}/);
+});
+
+it("passes a stored result to run_python in full by its handle", async () => {
+  const run = vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+    exitCode: 0,
+    stdout: "120 issues",
+    stderr: "",
+    truncated: false,
+    files: [],
+    skipped: [],
+  });
+  const sandbox = { run, dispose: vi.fn<AnalysisSandbox["dispose"]>() };
+  const { deps, model } = fixture(
+    scripted([
+      () => callTool(`${linear}/list_issues`),
+      () =>
+        toolCall(
+          "run_python",
+          JSON.stringify({
+            code: "print(len(open('in/issues.json').read()))",
+            inputs: [{ name: "issues.json", result: handleIn(model, 1) }],
+          }),
+        ),
+      () => textReply("120 issues"),
+    ]),
+  );
+  deps.callTool.mockResolvedValueOnce({ ok: true, text: issues });
+  const analysis = { sandbox, quote: () => microUsd(1) };
+  await runMcpTask(task, { ...deps, analysis, results: new MemoryResultStore() });
+  const content = run.mock.calls[0]?.[0].inputs[0]?.content;
+  expect(content).toContain("ENG-1000");
+  expect(content).toContain("ENG-1119");
+  expect(prompt(model, 2)).toContain("stdout:\\n120 issues");
+  expect(sandbox.dispose).toHaveBeenCalledOnce();
 });
 
 it("reads results after the twelve-call budget is spent", async () => {

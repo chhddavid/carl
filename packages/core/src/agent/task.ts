@@ -1,3 +1,4 @@
+import type { AnalysisServices } from "../analysis.js";
 import type { ChatPlatform } from "../chat.js";
 import type { MemberId, TaskId, ThreadRef } from "../ids.js";
 import type { InboundMessage } from "../inbound.js";
@@ -36,4 +37,8 @@ export interface TaskDependencies extends StoppedBilling {
   readonly clock: () => number;
   readonly topUpUrl?: string;
   readonly recall?: (ref: ThreadRef, request: string) => Promise<readonly string[]>;
+  /** Runs Python for analysis. Without it, the run_python tool is not offered. */
+  readonly analysis?: AnalysisServices;
+  /** Without `analysis`: one sentence on how an admin turns code runs on, for the model. */
+  readonly analysisUnavailable?: string;
 }

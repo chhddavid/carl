@@ -14,6 +14,7 @@ import {
   taskId,
   workspaceId,
 } from "../index.js";
+import type { AnalysisSandbox } from "../analysis.js";
 import type { SpendRequest } from "../billing.js";
 import type { ChatMessage } from "../chat.js";
 import type { ModelKeyProvider, PriceQuote, StoppedUsageResolver } from "../model.js";
@@ -609,4 +610,77 @@ it("ignores a stop that arrives after the run finished", async () => {
   expect(deps.billing.settle).toHaveBeenCalledOnce();
   expect(deps.billing.release).not.toHaveBeenCalled();
   expect(reply.finish).toHaveBeenCalledExactlyOnceWith("done");
+});
+
+function analysisFixture() {
+  const sandbox = {
+    run: vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+      exitCode: 0,
+      stdout: "Revenue rose 12%.",
+      stderr: "",
+      truncated: false,
+      files: [{ name: "chart.png", bytes: new Uint8Array([137, 80, 78, 71]) }],
+      skipped: [],
+    }),
+    dispose: vi.fn<AnalysisSandbox["dispose"]>().mockResolvedValue(undefined),
+  };
+  return { sandbox, quote: (seconds: number) => microUsd(seconds) };
+}
+const pythonCall = ["run_python", JSON.stringify({ code: "print(1)" })] as const;
+
+it("runs Python, bills sandbox time and attaches the chart after the reply", async () => {
+  const { deps, reply } = setup();
+  const uploadFile = vi.fn().mockResolvedValue(undefined);
+  const analysis = analysisFixture();
+  const model = modelWithCommand(pythonCall);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+
+  await runTask(task, { ...deps, analysis, chat: { ...deps.chat, uploadFile } });
+
+  expect(analysis.sandbox.run).toHaveBeenCalledExactlyOnceWith(
+    { taskId: task.id, code: "print(1)", inputs: [], timeoutSec: 60 },
+    expect.any(AbortSignal),
+  );
+  expect(deps.billing.reserve).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "sandbox", maxCost: microUsd(90) }),
+  );
+  expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain(
+    "Attached to the reply: chart.png",
+  );
+  expect(uploadFile).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    { filename: "chart.png", title: "chart.png", bytes: new Uint8Array([137, 80, 78, 71]) },
+    undefined,
+  );
+  expect(reply.finish.mock.invocationCallOrder[0]).toBeLessThan(
+    uploadFile.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(analysis.sandbox.dispose).toHaveBeenCalledOnce();
+});
+
+it("stops the reply with the limit message when sandbox time is over the member's limit", async () => {
+  const { deps, reply } = setup();
+  const analysis = analysisFixture();
+  const model = modelWithCommand(pythonCall);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+  deps.billing.reserve.mockImplementation((request: SpendRequest) =>
+    request.kind === "sandbox"
+      ? Promise.reject(new SpendLimitError("member"))
+      : Promise.resolve({ id, request }),
+  );
+  const message = "You've reached your monthly spend limit. Ask a workspace admin to raise it.";
+
+  expect(await runTask(task, { ...deps, analysis })).toEqual({ outcome: "limit", message });
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(message);
+  expect(analysis.sandbox.run).not.toHaveBeenCalled();
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(analysis.sandbox.dispose).not.toHaveBeenCalled();
+});
+
+it("offers no run_python without a sandbox and tells the model how to enable it", async () => {
+  const { deps, model } = setup();
+  await runTask(task, { ...deps, analysisUnavailable: "Running code is off here." });
+  const call = model.doStreamCalls[0];
+  expect(call?.tools ?? []).not.toContainEqual(expect.objectContaining({ name: "run_python" }));
+  expect(JSON.stringify(call?.prompt)).toContain("Running code is off here.");
 });
