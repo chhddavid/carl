@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0009](0009-data-storage-and-privacy.md), [0018](0018-paid-before-use.md)
 
 ## Context

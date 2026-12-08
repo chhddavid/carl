@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-05
-- Deciders: Ikem
+- Deciders: Maintainers
 - Builds on: [0007](0007-integrations-mcp-and-github.md), [0008](0008-models-and-metering.md), [0009](0009-data-storage-and-privacy.md), [0012](0012-approvals-and-security.md), [0013](0013-settings-in-app-home.md), [0018](0018-paid-before-use.md), [0021](0021-engineering-rules-and-quality-gates.md), [0025](0025-scheduled-tasks.md), [0027](0027-slack-agent-surfaces.md)
 - Partly supersedes: [0026](0026-mcp-connections.md) (tool loading and result size)
 

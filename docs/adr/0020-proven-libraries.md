@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0005](0005-chat-platform-adapters.md) (Slack client), [0007](0007-integrations-mcp-and-github.md) (GitHub JWT), [0008](0008-models-and-metering.md) (AI SDK version details)
 
 ## Context

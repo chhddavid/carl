@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Supersedes: [0014](0014-hosted-and-self-host.md)
 
 ## Context
@@ -24,7 +24,7 @@ ADR 0014 chose one codebase for hosted and self-hosted, toggled by `CARL_MODE`. 
 - Releases are tagged and changelogged, and hosted runs the same tags.
 
 ### Deploy to Cloudflare button
-The button clones a public repo and builds it with Workers Builds. A monorepo subdirectory must be fully self-contained, so `workspace:*` dependencies on sibling packages do not resolve (verified 2026-12-02, see Sources). We will add a CI job that bundles `apps/agent` and its packages into a self-contained template (one `package.json` with only npm dependencies, the wrangler config, `.dev.vars.example`, the Slack manifest and the D1 migrations) and pushes it to a separate public repo, `Shipper-dot-now/carl-deploy`, on each release. The button points there. The job is not part of milestone 1.
+The button clones a public repo and builds it with Workers Builds. A monorepo subdirectory must be fully self-contained, so `workspace:*` dependencies on sibling packages do not resolve (verified 2026-12-02, see Sources). We will add a CI job that bundles `apps/agent` and its packages into a self-contained template (one `package.json` with only npm dependencies, the wrangler config, `.dev.vars.example`, the Slack manifest and the D1 migrations) and publishes it as a separate template repository on each release. The button points there. The job is not part of milestone 1.
 
 ## Consequences
 - Hosted-only code is isolated in implementations that self-hosters never wire.

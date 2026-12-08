@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-04
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0012](0012-approvals-and-security.md) (opening a PR on a new branch is Auto)
 - Builds on: [0006](0006-code-sandbox.md), [0007](0007-integrations-mcp-and-github.md), [0012](0012-approvals-and-security.md), [0018](0018-paid-before-use.md), [0022](0022-hosted-slack-installs-and-tenancy.md)
 

@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-03
-- Deciders: Ikem
+- Deciders: Maintainers
 - Builds on: [0016](0016-carl-mode-composition-roots.md), [0017](0017-hosted-shared-multi-tenant.md), [0018](0018-paid-before-use.md), [0019](0019-web-control-plane-and-auth.md)
 
 ## Context

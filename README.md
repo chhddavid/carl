@@ -53,7 +53,7 @@ You can also [schedule a reminder or recurring task](apps/agent/README.md#schedu
 
 _Demo GIF: not recorded yet._
 
-These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the parts in `<angle brackets>`. "Coming soon" means that part does not work yet.
+These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the parts in `<angle brackets>`.
 
 **1. Fix a bug.** Needs the [coding add-on](apps/agent/README.md#4-enable-coding-on-workers-paid) (Workers Paid, GitHub App).
 
@@ -63,13 +63,13 @@ These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the
 
 Carl makes the change on a new branch, opens a pull request, and posts the link and test result in the thread.
 
-**2. Weekly pulse. Coming soon:** Stripe and GitHub data, and the chart.
+**2. Linear summary.** Needs a [Linear connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server).
 
 ```text
-@Carl what happened this week? Pull from Stripe, Linear and GitHub and add a chart.
+@Carl summarize this week's Linear issues: what shipped, what is in progress, what is blocked
 ```
 
-Today, with a [Linear connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server), you can ask for a text summary: `@Carl what happened in Linear this week?`
+Carl reads your Linear workspace and replies with a text summary in the thread.
 
 **3. Scheduled post.**
 

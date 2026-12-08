@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Supersedes: [0003](0003-repo-layout-and-tooling.md)
 
 ## Context

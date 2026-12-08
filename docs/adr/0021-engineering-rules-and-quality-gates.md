@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0003](0003-repo-layout-and-tooling.md) (Biome replaced by ESLint and Prettier)
 
 ## Context

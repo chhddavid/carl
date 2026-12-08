@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "heycarl-web",
+  "name": "carl-web",
   "main": "workers/app.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
@@ -9,8 +9,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "heycarl",
-      "database_id": "a1a77566-0693-4cd7-b98d-05b1e1fc01cb",
+      "database_name": "carl",
+      "database_id": "<your-d1-database-id>",
       "migrations_dir": "../../packages/db/migrations",
     },
   ],

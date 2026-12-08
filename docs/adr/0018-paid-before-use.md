@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0008](0008-models-and-metering.md) (hosted billing), SCOPE capability 16 (free starter credits)
 
 ## Context

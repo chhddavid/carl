@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-04
-- Deciders: Ikem
+- Deciders: Maintainers
 - Amends: [0006](0006-code-sandbox.md), [0016](0016-carl-mode-composition-roots.md), [0023](0023-coding-pilot-tool-loop-and-github.md)
 
 ## Context

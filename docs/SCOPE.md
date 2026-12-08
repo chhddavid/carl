@@ -1,6 +1,6 @@
 # Carl v0.1: day-1 scope
 
-Status: **Proposed** (2026-12-02). Owner: Ikem. Review together, then mark Accepted.
+Status: **Proposed** (2026-12-02). Owner: Maintainers. Review together, then mark Accepted.
 
 Carl is an open-source AI coworker. You tag `@carl` in Slack, he does the work across your tools, and he posts the result in the thread. He runs on Cloudflare and you bring your own model key, or use our hosted version and pay for AI usage at near cost.
 
@@ -15,7 +15,7 @@ Founders and operators of 1 to 15 person teams who live in Slack. Today they pay
 Each of these must work end to end in a fresh workspace, with a written demo prompt in the README.
 
 1. **"Fix this bug."** Tag Carl on a GitHub issue link. He clones the repo in his sandbox, makes the change on a branch, runs the tests and opens a PR. This is the launch video.
-2. **"What happened this week?"** Weekly business pulse from Stripe, Linear or GitHub, plus a chart posted to the thread.
+2. **"What happened this week?"** Weekly pulse from Linear as a text summary. Stripe, GitHub and the chart are planned.
 3. **"Every Monday at 9, post …"** A scheduled report, created from chat.
 4. **"Turn these notes into action items."** No integrations needed. This is the 30-second first-run task.
 5. **"Research X and give me a table."** Web search and fetch, with sources cited, and a CSV attached.

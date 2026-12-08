@@ -133,6 +133,8 @@ Open `/setup` on the tunnel's HTTPS address and follow step 3. Update the Slack 
 
 ## Hosted mode locally
 
+The hosted-mode Wrangler configs in `apps/agent/wrangler.jsonc` and `apps/web/wrangler.jsonc` ship with `<your-d1-database-id>` as the D1 `database_id`. To deploy hosted mode yourself, run `npx wrangler d1 create carl` and paste the returned id there. Local development does not need it.
+
 1. Copy `apps/agent/.dev.vars.example` to `apps/agent/.dev.vars.hosted`. Set the signing secret, model key, `CARL_FEE_BPS`, and `SLACK_TOKEN_ENCRYPTION_KEY`. Use the same encryption key in `apps/web` and leave `SLACK_BOT_TOKEN` empty.
 2. Start Docker. From the repository root, run:
 

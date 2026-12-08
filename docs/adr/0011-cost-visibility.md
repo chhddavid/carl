@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 
 ## Context
 Unpredictable cost is the most common complaint about Viktor (11 sources). Viktor handles cost at the workspace level, never in the conversation:

@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 - Supersedes: [0013](0013-settings-in-app-home.md) in part (the "no web dashboard" rule)
 
 ## Context

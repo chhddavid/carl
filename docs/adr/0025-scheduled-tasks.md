@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-05
-- Deciders: Ikem
+- Deciders: Maintainers
 - Builds on: [0004](0004-agent-architecture.md), [0012](0012-approvals-and-security.md), [0018](0018-paid-before-use.md), [0023](0023-coding-pilot-tool-loop-and-github.md)
 
 ## Context

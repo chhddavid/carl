@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem (Daniel to confirm)
+- Deciders: Maintainers
 
 ## Context
 Carl's growth plan is GitHub stars, self-hosting and contributors, and the money comes from hosted AI usage, not from license fees. Companies adopt permissive licenses most easily. AGPL stops competitors hosting a closed fork, but many companies ban it and it slows contributions. Most viral open-source agent projects (OpenClaw, Codex CLI, Hermes Agent) use MIT or Apache-2.0.

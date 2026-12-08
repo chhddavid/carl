@@ -21,4 +21,4 @@ We want maximum goodwill from self-hosters (stars, contributors) and revenue fro
 - Hosted must win on convenience alone: no setup, no keys, Teams and Marketplace listings, and support.
 
 ## Alternatives considered
-- Open core with a closed enterprise directory: possible later for SSO and audit logs. It would need an ADR and Daniel's call.
+- Open core with a closed enterprise directory: possible later for SSO and audit logs. It would need an ADR.

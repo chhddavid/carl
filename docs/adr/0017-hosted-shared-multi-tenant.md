@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-02
-- Deciders: Ikem
+- Deciders: Maintainers
 
 ## Context
 The hosted version could run one shared deployment for every customer, or one deployment per customer. ADR 0004 already gives each Slack workspace its own `WorkspaceAgent` Durable Object, with its own SQLite, and each thread its own `ThreadAgent`. Tenant data is physically separated without separate deployments.
