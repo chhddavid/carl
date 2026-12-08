@@ -1,0 +1,756 @@
+import { D1LedgerRepository } from "@carl/billing";
+import { memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
+import type { WorkspaceId } from "@carl/core";
+import { D1SlackInstallations, importTokenKey } from "@carl/slack";
+import { FakeLanguageModel, signSlackRequest, slackMention } from "@carl/testing";
+import { setupNetwork } from "@msw/cloudflare";
+import { getAgentByName } from "agents";
+import { simulateReadableStream } from "ai";
+import {
+  applyD1Migrations,
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import worker from "../src/index.js";
+import { messageJob, scheduleJob, scheduleThreadName, threadAgentName } from "../src/job.js";
+import type { MessageJob, ScheduleJob } from "../src/job.js";
+import type { ScheduleOccurrence } from "../src/schedule-records.js";
+import { wireThread } from "../src/wiring/thread.js";
+import { WorkspaceLedger } from "../src/workspace-ledger.js";
+
+const network = setupNetwork();
+const slackCalls: { method: string; body: FormData }[] = [];
+const creator = memberId.parse("U_CREATOR");
+const guest = memberId.parse("U_GUEST");
+const admin = memberId.parse("U_ADMIN");
+const owner = memberId.parse("U_OWNER");
+const channel = "C_SCHEDULE";
+const parent = "1700000000.000001";
+const anchor = "1700000001.000002";
+const answer = "The invoice is ready.";
+let installations: D1SlackInstallations;
+let eventNumber = 0;
+
+beforeAll(async () => {
+  if (env.DB) {
+    if (!env.TEST_MIGRATIONS) throw new Error("Hosted tests need D1 migrations");
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+    installations = new D1SlackInstallations(
+      env.DB,
+      await importTokenKey(env.SLACK_TOKEN_ENCRYPTION_KEY),
+    );
+  }
+  network.enable();
+});
+
+beforeEach(() => {
+  slackCalls.length = 0;
+  network.use(
+    http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
+      const { method } = params;
+      const body = await request.formData();
+      slackCalls.push({ method, body });
+      if (method === "users.info") {
+        const user = body.get("user");
+        return HttpResponse.json({
+          ok: true,
+          user: {
+            tz: user === creator ? "Europe/London" : "Invalid/Zone",
+            is_admin: user === admin,
+            is_owner: user === owner,
+          },
+        });
+      }
+      if (method === "chat.postMessage" || method === "chat.startStream") {
+        return HttpResponse.json({ ok: true, ts: anchor });
+      }
+      if (method === "assistant.threads.setStatus" || method === "chat.stopStream") {
+        return HttpResponse.json({ ok: true });
+      }
+      if (method === "conversations.replies" || method === "conversations.history") {
+        return HttpResponse.json({ ok: true, messages: [] });
+      }
+      return HttpResponse.json({ ok: false, error: "unexpected_fixture_call" });
+    }),
+    http.all("*", () => HttpResponse.error()),
+  );
+});
+
+afterEach(() => {
+  network.resetHandlers();
+  vi.restoreAllMocks();
+});
+afterAll(() => {
+  network.disable();
+});
+
+function queueStub() {
+  const send = vi.fn<Queue["send"]>().mockResolvedValue({
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+  });
+  return { send, sendBatch: vi.fn<Queue["sendBatch"]>() };
+}
+
+async function fixture(name: string, funded = true) {
+  const team = workspaceId.parse(`T_schedule_${name}`);
+  const org = env.DB ? orgId.parse(`schedule-${name}`) : undefined;
+  if (env.DB && org) {
+    await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, 0)").bind(org).run();
+    await installations.link(
+      {
+        teamId: team,
+        orgId: org,
+        botUserId: memberId.parse("U_CARL"),
+        botToken: "xoxb-fixture-schedules",
+        installerUserId: creator,
+      },
+      0,
+    );
+    if (funded) {
+      await new D1LedgerRepository(env.DB).append(org, {
+        kind: "topup",
+        amount: microUsd(100_000),
+        idempotencyKey: `topup-${name}`,
+        createdAt: 0,
+      });
+    }
+  }
+
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const queue = queueStub();
+  await runInDurableObject(workspace, (agent) => {
+    Object.defineProperty(agent, "env", { value: { ...env, CARL_JOBS: queue } });
+  });
+  if (!env.DB && !funded) {
+    const hold = await workspace.reserve({
+      workspaceId: team,
+      memberId: creator,
+      taskId: taskId.parse("fixture-member-spend"),
+      kind: "model",
+      maxCost: microUsd(50_000),
+    });
+    if (hold.kind !== "reserved") throw new Error("Could not seed member spend");
+    await workspace.settle(hold.reservation.id, microUsd(50_000));
+  }
+  const scope = { workspaceId: team, orgId: org };
+
+  return {
+    team,
+    workspace,
+    queue,
+    list: () =>
+      workspace.listWorkspaceSchedules({
+        ...scope,
+        channelId: channel,
+        memberId: admin,
+        isAdmin: true,
+      }),
+    ledger: () =>
+      env.DB && org
+        ? new D1LedgerRepository(env.DB).entries(org, {})
+        : runInDurableObject(workspace, (agent) =>
+            new WorkspaceLedger(team, agent.sql.bind(agent)).entries(team, {}),
+          ),
+  };
+}
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+function readTimer(f: Fixture, id: string) {
+  return runInDurableObject(f.workspace, (agent) => agent.getScheduleById(id));
+}
+
+async function deliver(
+  body: MessageJob | Omit<MessageJob, "kind"> | ScheduleJob,
+  id: string,
+  attempts = 1,
+) {
+  const batch = createMessageBatch("carl-jobs", [{ id, timestamp: Date.now(), body, attempts }]);
+  const context = createExecutionContext();
+  await worker.queue(batch, env, context);
+  return getQueueResult(batch, context);
+}
+
+interface SlackPost {
+  text: string;
+  user?: string;
+  thread?: string;
+  dm?: boolean;
+  mention?: boolean;
+  ts?: string;
+  legacy?: boolean;
+}
+
+async function post(team: WorkspaceId, options: SlackPost) {
+  const { text, user = creator, thread, dm, mention = !dm, ts, legacy } = options;
+  const eventId = `Ev_schedule_${String(++eventNumber)}`;
+  const body = JSON.stringify({
+    ...slackMention,
+    team_id: team,
+    event_id: eventId,
+    event: {
+      type: mention ? "app_mention" : "message",
+      user,
+      channel: dm ? "D_SCHEDULE" : channel,
+      ts: ts ?? `1700000000.${String(eventNumber + 100).padStart(6, "0")}`,
+      ...(thread && { thread_ts: thread }),
+      text: mention ? `<@U_CARL> ${text}` : text,
+    },
+  });
+  const headers = await signSlackRequest(
+    body,
+    env.SLACK_SIGNING_SECRET,
+    Math.floor(Date.now() / 1000),
+  );
+  const queue = queueStub();
+  const response = await worker.fetch(
+    new Request("https://carl.example.test/slack/events", { method: "POST", headers, body }),
+    { ...env, CARL_JOBS: queue },
+    createExecutionContext(),
+  );
+  expect(response.status).toBe(200);
+  const job = messageJob.parse(queue.send.mock.calls[0]?.[0]);
+  const { eventId: jobId, message, retryNum } = job;
+  expect(
+    (await deliver(legacy ? { eventId: jobId, message, retryNum } : job, eventId)).explicitAcks,
+  ).toEqual([eventId]);
+}
+
+function slackPosts() {
+  return slackCalls.filter(({ method }) => method === "chat.postMessage").map(({ body }) => body);
+}
+
+function latestPost() {
+  return slackPosts().at(-1)?.get("text");
+}
+
+async function approve(f: Fixture, text: string, inThread = true) {
+  await post(f.team, inThread ? { text, thread: parent } : { text, ts: parent });
+  await post(f.team, { text: "confirm", thread: parent, mention: false });
+  const saved = (await f.list())[0];
+  if (!saved?.timerId || saved.nextFireAt === null) throw new Error("Schedule is not armed");
+  return { ...saved, timerId: saved.timerId, nextFireAt: saved.nextFireAt };
+}
+
+async function observeSchedule(
+  job: ScheduleJob,
+  destination: { channelId: string; threadTs: string | null },
+) {
+  return observeModel(scheduleThreadName(job, destination));
+}
+
+async function observeModel(name: string) {
+  const model = new FakeLanguageModel({
+    doStream: () =>
+      Promise.resolve({
+        stream: simulateReadableStream({
+          initialDelayInMs: null,
+          chunkDelayInMs: null,
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "text" },
+            { type: "text-delta", id: "text", delta: answer },
+            { type: "text-end", id: "text" },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+                outputTokens: { total: 4, text: 4, reasoning: undefined },
+              },
+            },
+          ],
+        }),
+      }),
+  });
+  const stub = await getAgentByName(env.THREAD_AGENT, name);
+  const wire = vi.fn<typeof wireThread>((bindings, workspace) =>
+    wireThread(bindings, workspace, {
+      models: { resolve: (_team, spec) => Promise.resolve({ model, spec }) },
+    }),
+  );
+  await runInDurableObject(stub, (agent) => {
+    Object.defineProperty(agent, "wireTask", { value: wire });
+  });
+  return { model, wire };
+}
+
+function runRows(f: Fixture, run: ScheduleOccurrence) {
+  return runInDurableObject(f.workspace, (_agent, state) =>
+    state.storage.sql
+      .exec<{ state: string; anchor_ts: string | null; attempts: number }>(
+        "SELECT state, anchor_ts, attempts FROM schedule_runs WHERE schedule_id = ? AND occurrence = ?",
+        run.scheduleId,
+        run.occurrence,
+      )
+      .toArray(),
+  );
+}
+
+it("previews the exact prompt and only confirms the creator's draft in its own thread", async () => {
+  const f = await fixture("confirm");
+  await post(f.team, {
+    text: "remind me tomorrow at 9am to send the <invoice> & receipt to <@U_GUEST>",
+    ts: parent,
+  });
+  expect(latestPost()).toContain(
+    "Remind <@U_CREATOR> to send the &lt;invoice&gt; &amp; receipt to &lt;@U_GUEST&gt;.",
+  );
+  expect(latestPost()).toContain("Posts in <#C_SCHEDULE>.");
+  expect(latestPost()).toMatch(/09:00 Europe\/London\. One time\./);
+  expect(latestPost()).toMatch(/up to \$\d+\.\d{2} per run/);
+  expect(latestPost()).toMatch(/Reply `confirm` in this thread to save it, or `cancel`\.$/);
+  expect(slackPosts().at(-1)?.get("thread_ts")).toBe(parent);
+  await post(f.team, { text: "confirm", thread: parent, user: guest });
+  expect(latestPost()).toContain("You don't have an open schedule draft");
+  await post(f.team, { text: "confirm", thread: anchor });
+  expect(await f.list()).toEqual([]);
+  await post(f.team, { text: "confirm", thread: parent, mention: false, legacy: true });
+  const [saved] = await f.list();
+  expect(saved).toMatchObject({
+    prompt: "Remind <@U_CREATOR> to send the <invoice> & receipt to <@U_GUEST>.",
+    creator,
+    status: "active",
+    threadTs: null,
+    tz: "Europe/London",
+  });
+  expect(latestPost()).toMatch(/^Saved schedule [a-z2-7]{6}\./);
+  await post(f.team, { text: "schedules" });
+  expect(latestPost()).toMatch(
+    /active · One time · .*Europe\/London · <#C_SCHEDULE> · Remind &lt;@U_CREATOR&gt;/,
+  );
+  expect(slackCalls.map(({ method }) => method)).not.toContain("conversations.replies");
+});
+
+it("accepts DMs, reports a UTC fallback, and drops cancelled and expired drafts", async () => {
+  const f = await fixture("drafts");
+  await post(f.team, {
+    text: "every Monday and Thursday at 17:00, review <https://github.com/acme/report|the report>",
+    user: guest,
+    ts: parent,
+    dm: true,
+  });
+  expect(latestPost()).toContain("Posts in <#D_SCHEDULE>.");
+  expect(latestPost()).toContain("Every Monday and Thursday at 17:00");
+  expect(latestPost()).toContain("so I'm using UTC.");
+  expect(latestPost()).toContain("Coding runs also reserve sandbox time.");
+  await post(f.team, { text: "cancel", user: guest, thread: parent, dm: true });
+  expect(latestPost()).toBe("Schedule draft cancelled.");
+  await post(f.team, { text: "confirm", user: guest, thread: parent, dm: true });
+  expect(latestPost()).toContain("You don't have an open schedule draft");
+
+  await post(f.team, { text: "every weekday at 9 send the report", thread: parent });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30 * 60_000);
+  try {
+    await post(f.team, { text: "confirm", thread: parent });
+  } finally {
+    clock.mockRestore();
+  }
+  expect(latestPost()).toContain("You don't have an open schedule draft");
+  expect(await f.list()).toEqual([]);
+});
+
+it("passes draftless follow-ups and ordinary messages starting with every to the model", async () => {
+  const f = await fixture("fall-through");
+  const { model } = await observeModel(
+    threadAgentName({ workspaceId: f.team, channelId: channel, threadTs: parent }),
+  );
+  await post(f.team, { text: "schedule help", ts: parent });
+  for (const text of ["confirm", "cancel"]) {
+    await post(f.team, { text, thread: parent });
+    expect(latestPost()).toContain("You don't have an open schedule draft");
+    await post(f.team, { text, thread: parent, mention: false });
+  }
+  const ordinary = "Every time I deploy it fails at step 3";
+  await post(f.team, { text: ordinary, thread: parent });
+
+  expect(model.doStreamCalls).toHaveLength(3);
+  for (const [index, text] of ["confirm", "cancel", ordinary].entries()) {
+    expect(JSON.stringify(model.doStreamCalls[index]?.prompt)).toContain(text);
+  }
+  expect(slackCalls.some(({ method }) => method === "users.info")).toBe(false);
+});
+
+it("limits schedule lists by creator and channel and falls back when Slack profiles fail", async () => {
+  const f = await fixture("visibility");
+  const shared = await approve(f, "every day at 9 post the public schedule");
+  await post(f.team, { text: "every day at 10 post the private schedule", dm: true, ts: parent });
+  await post(f.team, { text: "confirm", dm: true, thread: parent });
+  const hidden = (await f.list()).find((schedule) => schedule.id !== shared.id);
+  if (!hidden) throw new Error("DM schedule was not saved");
+
+  for (const user of [creator, admin, owner]) {
+    await post(f.team, { text: "schedules", user });
+    expect(latestPost()).toContain(shared.id);
+    expect(latestPost()).toContain(hidden.id);
+  }
+  await post(f.team, { text: "schedules", user: guest });
+  expect(latestPost()).toContain(shared.id);
+  expect(latestPost()).not.toContain("private schedule");
+
+  network.use(
+    http.post("https://slack.com/api/users.info", () =>
+      HttpResponse.json({ ok: false, error: "missing_scope" }),
+    ),
+  );
+  await post(f.team, { text: "schedules", user: admin });
+  expect(latestPost()).toContain(shared.id);
+  expect(latestPost()).not.toContain("private schedule");
+  await post(f.team, { text: `schedule pause ${shared.id}`, user: admin });
+  expect(latestPost()).toContain("Only the creator or a workspace admin or owner");
+  await post(f.team, { text: "every day at 11 post with a fallback time zone" });
+  expect(latestPost()).toContain("11:00 UTC");
+  expect(latestPost()).toContain("so I'm using UTC.");
+});
+
+it("authorizes every management command for creators and workspace admins or owners", async () => {
+  const f = await fixture("manage");
+  const saved = await approve(f, "every day at 9 post a summary");
+  const { id, nextFireAt, timerId } = saved;
+  for (const action of ["run", "pause", "resume", "delete"]) {
+    await post(f.team, { text: `schedule ${action} ${id}`, user: guest });
+    expect(latestPost()).toContain("Only the creator or a workspace admin or owner");
+  }
+  expect((await f.list())[0]).toMatchObject({ status: "active", timerId });
+  expect(f.queue.send).not.toHaveBeenCalled();
+
+  await post(f.team, { text: `schedule pause ${id}`, user: admin });
+  expect(latestPost()).toBe(`Paused schedule ${id}.`);
+  expect((await f.list())[0]).toMatchObject({ status: "paused", timerId: null });
+  expect(await readTimer(f, timerId)).toBeUndefined();
+  await post(f.team, { text: `schedule run ${id}` });
+  expect(latestPost()).toContain("Resume it first.");
+  await post(f.team, { text: `schedule resume ${id}` });
+  expect(latestPost()).toBe(`Resumed schedule ${id}.`);
+  const resumed = (await f.list())[0];
+  expect(resumed).toMatchObject({ status: "active", nextFireAt });
+  expect(resumed?.timerId).not.toBe(timerId);
+  await f.workspace.fireSchedule({ scheduleId: id, occurrence: nextFireAt }, { id: timerId });
+  expect(f.queue.send).not.toHaveBeenCalled();
+
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    await post(f.team, { text: `schedule run ${id}`, user: admin });
+    expect(latestPost()).toBe(`Queued a run for schedule ${id}.`);
+    await post(f.team, { text: `schedule run ${id}` });
+    expect(latestPost()).toContain("already has a run for this minute");
+  } finally {
+    clock.mockRestore();
+  }
+  expect(f.queue.send).toHaveBeenCalledOnce();
+  expect((await f.list())[0]).toEqual(resumed);
+  await post(f.team, { text: `schedule delete ${id}`, user: owner });
+  expect(latestPost()).toBe(`Deleted schedule ${id}.`);
+  expect(await f.list()).toEqual([]);
+  if (!resumed?.timerId) throw new Error("No timer after resume");
+  expect(await readTimer(f, resumed.timerId)).toBeUndefined();
+});
+
+it("runs a manual and timer occurrence in the same minute with distinct ledger task IDs", async () => {
+  const f = await fixture("manual-collision");
+  const saved = await approve(f, "every day at 9 post a summary");
+  const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+  const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+  const manual = { ...job, occurrence: job.occurrence + 1 };
+  const { model } = await observeSchedule(job, saved);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(key.occurrence + 10);
+  try {
+    await post(f.team, { text: `schedule run ${saved.id}` });
+    await f.workspace.fireSchedule(key);
+    await post(f.team, { text: `schedule run ${saved.id}` });
+    expect(latestPost()).toContain("already has a run for this minute");
+  } finally {
+    clock.mockRestore();
+  }
+  expect(f.queue.send.mock.calls.map(([queued]) => queued)).toEqual([manual, job]);
+  await deliver(manual, "manual");
+  await deliver(job, "timer");
+  await deliver(manual, "manual-redelivery", 2);
+  expect(model.doStreamCalls).toHaveLength(2);
+  expect(
+    (await f.ledger()).flatMap((entry) => (entry.kind === "settle" ? [entry.taskId] : [])),
+  ).toEqual(
+    expect.arrayContaining([
+      `schedule:${saved.id}:${String(manual.occurrence)}`,
+      `schedule:${saved.id}:${String(job.occurrence)}`,
+    ]),
+  );
+});
+
+it.each([true, false])(
+  "runs an occurrence once with the creator's ledger when saved in a thread = %s",
+  async (inThread) => {
+    const f = await fixture(inThread ? "fired-thread" : "fired-channel");
+    const saved = await approve(f, "remind me tomorrow at 9am to send the invoice", inThread);
+    const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+    const timer = await readTimer(f, saved.timerId);
+    expect(timer).toMatchObject({ callback: "fireSchedule", type: "scheduled", payload: key });
+    const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+    const { model } = await observeSchedule(job, saved);
+    slackCalls.length = 0;
+    if (!inThread) {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(saved.nextFireAt);
+      try {
+        expect(await runDurableObjectAlarm(f.workspace)).toBe(true);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await readTimer(f, saved.timerId)).toBeUndefined();
+    }
+    await Promise.all([
+      f.workspace.fireSchedule(key, { id: saved.timerId }),
+      f.workspace.fireSchedule(key, { id: saved.timerId }),
+    ]);
+    expect(f.queue.send).toHaveBeenCalledExactlyOnceWith(job);
+    expect((await f.list())[0]).toMatchObject({ status: "done", timerId: null });
+    expect((await deliver(job, "first")).explicitAcks).toEqual(["first"]);
+    expect((await deliver(job, "duplicate", 2)).explicitAcks).toEqual(["duplicate"]);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(model.doStreamCalls[0]?.prompt.filter(({ role }) => role === "user")).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "Scheduled request approved by <@U_CREATOR> (run it now and post the result): Remind <@U_CREATOR> to send the invoice.",
+          },
+        ],
+        providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
+      },
+    ]);
+    expect(slackPosts()).toHaveLength(inThread ? 0 : 1);
+    if (!inThread) {
+      expect(slackPosts()[0]?.get("text")).toContain(`Scheduled task ${saved.id}`);
+      expect(slackPosts()[0]?.has("thread_ts")).toBe(false);
+    }
+    expect(
+      slackCalls
+        .filter(({ method }) => method === "chat.startStream")
+        .map(({ body }) => body.get("thread_ts")),
+    ).toEqual([inThread ? parent : anchor]);
+    expect(
+      slackCalls
+        .filter(({ method }) => method === "chat.stopStream")
+        .map(({ body }) => body.get("markdown_text")),
+    ).toEqual([answer]);
+    expect(slackCalls.some(({ method }) => method.startsWith("conversations."))).toBe(false);
+    const entries = (await f.ledger()).filter(
+      ({ kind }) => kind === "reserve" || kind === "settle",
+    );
+    const task = `schedule:${saved.id}:${String(saved.nextFireAt)}`;
+    expect(entries).toMatchObject([
+      { kind: "reserve", memberId: creator, taskId: task },
+      { kind: "settle", memberId: creator, taskId: task },
+    ]);
+    expect(await runRows(f, key)).toEqual([
+      { state: "done", anchor_ts: inThread ? null : anchor, attempts: 1 },
+    ]);
+    if (!inThread) {
+      const followUp = await observeModel(
+        threadAgentName({ workspaceId: f.team, channelId: channel, threadTs: anchor }),
+      );
+      await post(f.team, { text: "Thanks", thread: anchor, mention: false });
+      expect(followUp.model.doStreamCalls).toHaveLength(0);
+      await post(f.team, { text: "Can you elaborate?", thread: anchor });
+      expect(followUp.model.doStreamCalls).toHaveLength(1);
+    }
+  },
+);
+
+it("pauses on insufficient hosted credits or an exhausted self-host member limit", async () => {
+  const f = await fixture("limited", false);
+  const saved = await approve(f, "every weekday at 9 post an update");
+  const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+  const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+  const { model } = await observeSchedule(job, saved);
+  await f.workspace.fireSchedule(key);
+  const next = (await f.list())[0];
+  if (!next?.timerId) throw new Error("Weekly schedule did not arm its next timer");
+  expect(next.nextFireAt).toBeGreaterThan(saved.nextFireAt);
+  slackCalls.length = 0;
+  expect((await deliver(job, "limited")).explicitAcks).toEqual(["limited"]);
+  expect(slackPosts()).toHaveLength(1);
+  expect(latestPost()).toContain(`Paused schedule ${saved.id}:`);
+  expect(latestPost()).toContain(
+    env.DB ? "https://carl.example.test/app" : "your monthly spend limit",
+  );
+  expect(latestPost()).toContain(`@carl schedule resume ${saved.id}`);
+  expect(slackPosts()[0]?.get("thread_ts")).toBe(parent);
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(await runRows(f, key)).toEqual([{ state: "limited", anchor_ts: null, attempts: 1 }]);
+  expect((await f.list())[0]).toMatchObject({ status: "paused", timerId: null, nextFireAt: null });
+  expect(await readTimer(f, next.timerId)).toBeUndefined();
+});
+
+it("acks a failed run after billing settles and ignores its redelivery", async () => {
+  const f = await fixture("failed-after-settle");
+  const saved = await approve(f, "every weekday at 9 post an update", false);
+  const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+  const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+  const { model } = await observeSchedule(job, saved);
+  await f.workspace.fireSchedule(key);
+  slackCalls.length = 0;
+  const stop = vi.fn(() => HttpResponse.json({ ok: false, error: "internal_error" }));
+  network.use(http.post("https://slack.com/api/chat.stopStream", stop));
+
+  const first = await deliver(job, "failed-after-settle");
+  expect(first.explicitAcks).toEqual(["failed-after-settle"]);
+  expect(first.retryMessages).toEqual([]);
+  const stopCalls = stop.mock.calls.length;
+  expect(stopCalls).toBeGreaterThan(0);
+  expect((await deliver(job, "failed-redelivery", 2)).explicitAcks).toEqual(["failed-redelivery"]);
+  expect(await runRows(f, key)).toEqual([{ state: "failed", anchor_ts: anchor, attempts: 1 }]);
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(slackPosts()).toHaveLength(1);
+  expect(stop).toHaveBeenCalledTimes(stopCalls);
+  const task = `schedule:${saved.id}:${String(key.occurrence)}`;
+  expect(
+    (await f.ledger()).flatMap((entry) =>
+      "taskId" in entry && entry.taskId === task ? [entry.kind] : [],
+    ),
+  ).toEqual(["reserve", "settle"]);
+});
+
+it("requeues a setup failure before any Slack post or reservation", async () => {
+  const f = await fixture("setup-retry");
+  const saved = await approve(f, "every weekday at 9 post an update", false);
+  const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+  const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+  const { model, wire } = await observeSchedule(job, saved);
+  wire.mockRejectedValueOnce(new Error("fixture credentials lookup failed"));
+  await f.workspace.fireSchedule(key);
+  slackCalls.length = 0;
+
+  const first = await deliver(job, "setup-retry");
+  expect(first.explicitAcks).toEqual([]);
+  expect(first.retryMessages).toHaveLength(1);
+  expect(await runRows(f, key)).toEqual([{ state: "queued", anchor_ts: null, attempts: 1 }]);
+  expect(slackCalls).toEqual([]);
+  expect((await f.ledger()).some(({ kind }) => kind === "reserve")).toBe(false);
+
+  expect((await deliver(job, "setup-redelivery", 2)).explicitAcks).toEqual(["setup-redelivery"]);
+  expect(await runRows(f, key)).toEqual([{ state: "done", anchor_ts: anchor, attempts: 2 }]);
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(slackPosts()).toHaveLength(1);
+});
+
+it("reclaims a stale running claim and reuses its recorded anchor", async () => {
+  const f = await fixture("stale-claim");
+  const saved = await approve(f, "every weekday at 9 post an update", false);
+  const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+  const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+  const { model } = await observeSchedule(job, saved);
+  await f.workspace.fireSchedule(key);
+  const run = await f.workspace.startScheduleRun(job);
+  if (run.kind !== "run") throw new Error("Run was not claimed");
+  await f.workspace.recordScheduleAnchor({ ...job, attempt: run.attempt, anchorTs: anchor });
+  slackCalls.length = 0;
+  await deliver(job, "recent-claim");
+  expect(model.doStreamCalls).toHaveLength(0);
+
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16 * 60_000);
+  try {
+    await deliver(job, "stale-claim", 2);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(await runRows(f, key)).toEqual([{ state: "done", anchor_ts: anchor, attempts: 2 }]);
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(slackPosts()).toEqual([]);
+});
+
+it.each([true, false])(
+  "recovers a failed enqueue in hourly cleanup (recurring = %s)",
+  async (recurring) => {
+    const f = await fixture(recurring ? "failed-send" : "failed-one-off");
+    const saved = await approve(
+      f,
+      recurring ? "every weekday at 9 post an update" : "remind me tomorrow at 9am to check in",
+    );
+    const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+    const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+    const { model } = await observeSchedule(job, saved);
+    f.queue.send.mockRejectedValue(new Error("fixture queue unavailable"));
+    await runInDurableObject(f.workspace, async (agent) => {
+      await expect(agent.fireSchedule(key)).rejects.toThrow("Could not enqueue");
+    });
+    expect(f.queue.send).toHaveBeenCalledTimes(3);
+    expect(await runRows(f, key)).toMatchObject([{ state: "queued", attempts: 0 }]);
+    const next = (await f.list())[0];
+    if (recurring) {
+      expect(next).toMatchObject({ status: "active" });
+      expect(next?.timerId).not.toBe(saved.timerId);
+      expect(next?.nextFireAt).toBeGreaterThan(saved.nextFireAt);
+    } else {
+      expect(next).toMatchObject({ status: "done", timerId: null });
+    }
+    await f.workspace.fireSchedule(key);
+    await f.workspace.cleanupClaims();
+    expect(f.queue.send).toHaveBeenCalledTimes(3);
+
+    f.queue.send.mockImplementation(queueStub().send);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      await f.workspace.cleanupClaims();
+      expect(f.queue.send).toHaveBeenCalledTimes(4);
+      expect(f.queue.send).toHaveBeenLastCalledWith(job);
+      expect((await deliver(job, "recovered-send")).explicitAcks).toEqual(["recovered-send"]);
+      await f.workspace.cleanupClaims();
+      expect(f.queue.send).toHaveBeenCalledTimes(4);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(model.doStreamCalls).toHaveLength(1);
+  },
+);
+
+it("skips paused schedules and occurrences older than the enqueue recovery window", async () => {
+  const f = await fixture("cleanup-window");
+  const { id, nextFireAt } = await approve(f, "every day at 9 post an update");
+  await f.workspace.fireSchedule({ scheduleId: id, occurrence: nextFireAt });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60_000);
+  try {
+    await post(f.team, { text: `schedule pause ${id}` });
+    await f.workspace.cleanupClaims();
+    expect(f.queue.send).toHaveBeenCalledOnce();
+
+    clock.mockReturnValue(now + 25 * 60 * 60_000);
+    await post(f.team, { text: `schedule resume ${id}` });
+    await f.workspace.cleanupClaims();
+    expect(f.queue.send).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.runIf(Boolean(env.DB))(
+  "pauses without posting when the Slack installation is gone",
+  async () => {
+    const f = await fixture("uninstalled");
+    const saved = await approve(f, "every Monday at 9 post an update", false);
+    const key = { scheduleId: saved.id, occurrence: saved.nextFireAt };
+    const job = scheduleJob.parse({ kind: "schedule", workspaceId: f.team, ...key });
+    await f.workspace.fireSchedule(key);
+    const timer = (await f.list())[0]?.timerId;
+    if (!timer) throw new Error("Weekly schedule did not arm its next timer");
+    await installations.remove(f.team, Date.now());
+    slackCalls.length = 0;
+
+    expect((await deliver(job, "uninstalled")).explicitAcks).toEqual(["uninstalled"]);
+    expect(slackCalls).toEqual([]);
+    expect(await runRows(f, key)).toMatchObject([{ state: "failed", attempts: 1 }]);
+    expect((await f.list())[0]).toMatchObject({
+      status: "paused",
+      timerId: null,
+      nextFireAt: null,
+    });
+    expect(await readTimer(f, timer)).toBeUndefined();
+  },
+);

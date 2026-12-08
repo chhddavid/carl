@@ -1,0 +1,23 @@
+{
+  "name": "@carl/testing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@carl/tsconfig": "workspace:*",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@carl/core": "workspace:*",
+    "ai": "7.0.187",
+    "stripe": "23.2.0"
+  }
+}

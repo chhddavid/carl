@@ -1,0 +1,259 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { ConfigError } from "@carl/core";
+import { modelPrice } from "@carl/metering";
+import { expect, it } from "vitest";
+import {
+  CREDIT_PACKS,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  MINIMUM_TOP_UP,
+  SLACK_ACK_BUDGET_MS,
+  coversStripeFee,
+  parseAgentEnv,
+  parseWebEnv,
+} from "./index.js";
+
+const slack = { SLACK_BOT_TOKEN: "dummy-bot", SLACK_SIGNING_SECRET: "dummy-signing" };
+const stripe = { STRIPE_SECRET_KEY: "dummy-key", STRIPE_WEBHOOK_SECRET: "dummy-signing" };
+const hosted = {
+  CARL_MODE: "hosted",
+  SLACK_SIGNING_SECRET: slack.SLACK_SIGNING_SECRET,
+  SLACK_TOKEN_ENCRYPTION_KEY: btoa("x".repeat(32)),
+  CARL_FEE_BPS: "627",
+};
+const web = {
+  ...stripe,
+  BETTER_AUTH_SECRET: "fixture-".repeat(4),
+  BETTER_AUTH_URL: "https://carl.example.test",
+  SLACK_CLIENT_ID: "fixture-client",
+  SLACK_CLIENT_SECRET: "fixture-client-secret",
+  SLACK_TOKEN_ENCRYPTION_KEY: hosted.SLACK_TOKEN_ENCRYPTION_KEY,
+  CARL_FEE_BPS: "627",
+};
+
+it("uses the metered Claude Sonnet default and the self-host mode", () => {
+  const env = parseAgentEnv({ ...slack, ANTHROPIC_API_KEY: "dummy-api", OPENROUTER_API_KEY: "" });
+  expect(env.CARL_MODE).toBe("selfhost");
+  expect(env.MODEL_PROVIDER).toBe("anthropic");
+  expect(env.MAX_OUTPUT_TOKENS).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+  expect(env.LOG_LEVEL).toBe("info");
+  const model = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY ?? "" })(env.MODEL_ID);
+  expect(modelPrice({ id: model.modelId, provider: env.MODEL_PROVIDER }).input).toBeGreaterThan(0);
+  expect(SLACK_ACK_BUDGET_MS).toBe(3_000);
+});
+
+it.each([undefined, ""])("parses OpenRouter with an unused Anthropic key of %j", (anthropicKey) => {
+  const modelId = "google/gemma-4-31b-it:free";
+  expect(
+    parseAgentEnv({
+      ...slack,
+      MODEL_PROVIDER: "openrouter",
+      MODEL_ID: modelId,
+      OPENROUTER_API_KEY: "dummy-router",
+      ANTHROPIC_API_KEY: anthropicKey,
+    }),
+  ).toMatchObject({
+    MODEL_PROVIDER: "openrouter",
+    MODEL_ID: modelId,
+    OPENROUTER_API_KEY: "dummy-router",
+    ANTHROPIC_API_KEY: undefined,
+  });
+});
+
+it.each([
+  { provider: "anthropic", required: "ANTHROPIC_API_KEY", other: "OPENROUTER_API_KEY" },
+  { provider: "openrouter", required: "OPENROUTER_API_KEY", other: "ANTHROPIC_API_KEY" },
+])("requires $required for $provider", ({ provider, required, other }) => {
+  for (const value of [undefined, "", " \t "]) {
+    expect(() =>
+      parseAgentEnv({
+        ...slack,
+        MODEL_PROVIDER: provider,
+        [required]: value,
+        [other]: "dummy-sensitive",
+      }),
+    ).toThrow(new ConfigError([required]));
+  }
+});
+
+it("allows OpenAI without any provider keys", () => {
+  expect(parseAgentEnv({ ...slack, MODEL_PROVIDER: "openai" }).MODEL_PROVIDER).toBe("openai");
+});
+
+it("parses limits exactly and accepts an OpenAI configuration", () => {
+  expect(
+    parseAgentEnv({
+      ...slack,
+      CARL_MODE: "selfhost",
+      MODEL_PROVIDER: "openai",
+      MODEL_ID: "gpt-test",
+      OPENAI_API_KEY: "dummy-key",
+      MAX_OUTPUT_TOKENS: "123",
+      MONTHLY_CAP_USD: "5.000001",
+      DEFAULT_MEMBER_LIMIT_USD: "0",
+      LOG_LEVEL: "debug",
+    }),
+  ).toMatchObject({
+    CARL_MODE: "selfhost",
+    MODEL_PROVIDER: "openai",
+    MODEL_ID: "gpt-test",
+    MAX_OUTPUT_TOKENS: 123,
+    MONTHLY_CAP_USD: 5_000_001,
+    DEFAULT_MEMBER_LIMIT_USD: 0,
+    LOG_LEVEL: "debug",
+  });
+});
+
+it("accepts GitHub credentials in self-host mode only as a complete set", () => {
+  const selfHost = { ...slack, ANTHROPIC_API_KEY: "fixture-anthropic" };
+  const key = "-----BEGIN PRIVATE KEY-----\nZml4dHVyZQ==\n-----END PRIVATE KEY-----";
+  const fields = {
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_SLUG: "carl-fixture",
+    GITHUB_APP_PRIVATE_KEY: key,
+  };
+  expect(parseAgentEnv(selfHost).GITHUB_APP_ID).toBeUndefined();
+  expect(
+    parseAgentEnv({ ...selfHost, ...fields, GITHUB_APP_PRIVATE_KEY: key.replaceAll("\n", "\\n") }),
+  ).toMatchObject(fields);
+  for (const name of Object.keys(fields)) {
+    expect(() => parseAgentEnv({ ...selfHost, ...fields, [name]: "" })).toThrow(
+      new ConfigError([name]),
+    );
+  }
+});
+
+it("parses hosted provider settings and an optional HTTPS gateway", () => {
+  const gateway = "https://gateway.example.test/v1/account/gateway";
+  expect(
+    parseAgentEnv({
+      ...hosted,
+      SLACK_BOT_TOKEN: "",
+      AI_GATEWAY_BASE_URL: gateway,
+      MODEL_PROVIDER: "openai",
+      MODEL_ID: "gpt-test",
+      OPENAI_API_KEY: "fixture-openai",
+      MAX_OUTPUT_TOKENS: "123",
+      LOG_LEVEL: "debug",
+    }),
+  ).toMatchObject({
+    CARL_MODE: "hosted",
+    SLACK_BOT_TOKEN: undefined,
+    SLACK_TOKEN_ENCRYPTION_KEY: hosted.SLACK_TOKEN_ENCRYPTION_KEY,
+    CARL_FEE_BPS: 627,
+    AI_GATEWAY_BASE_URL: gateway,
+    MODEL_PROVIDER: "openai",
+    MODEL_ID: "gpt-test",
+    OPENAI_API_KEY: "fixture-openai",
+    MAX_OUTPUT_TOKENS: 123,
+    LOG_LEVEL: "debug",
+  });
+  expect(
+    parseAgentEnv({ ...hosted, AI_GATEWAY_BASE_URL: "", ANTHROPIC_API_KEY: "fixture-anthropic" }),
+  ).toMatchObject({ AI_GATEWAY_BASE_URL: undefined, MODEL_PROVIDER: "anthropic" });
+});
+
+it.each([
+  ["SLACK_SIGNING_SECRET", undefined],
+  ["SLACK_BOT_TOKEN", "fixture-bot"],
+  ["SLACK_TOKEN_ENCRYPTION_KEY", undefined],
+  ["SLACK_TOKEN_ENCRYPTION_KEY", "bad-base64"],
+  ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(31))],
+  ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(33))],
+  ["CARL_FEE_BPS", undefined],
+  ["CARL_FEE_BPS", 626],
+  ["AI_GATEWAY_BASE_URL", "http://gateway.example.test"],
+])("rejects an invalid hosted %s (%j)", (key, value) => {
+  expect(() => parseAgentEnv({ ...hosted, ANTHROPIC_API_KEY: "fixture", [key]: value })).toThrow(
+    new ConfigError([key]),
+  );
+});
+
+it.each([
+  ["anthropic", "ANTHROPIC_API_KEY"],
+  ["openai", "OPENAI_API_KEY"],
+  ["openrouter", "OPENROUTER_API_KEY"],
+])("requires a hosted key for %s", (provider, key) => {
+  expect(() => parseAgentEnv({ ...hosted, MODEL_PROVIDER: provider })).toThrow(
+    new ConfigError([key]),
+  );
+});
+
+it("lists missing or malformed keys without exposing values", () => {
+  expect(() => parseAgentEnv({})).toThrow(
+    "Missing or invalid configuration keys: ANTHROPIC_API_KEY, SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET",
+  );
+  expect(() =>
+    parseAgentEnv({ ...slack, ANTHROPIC_API_KEY: "dummy-sensitive", MONTHLY_CAP_USD: "bad" }),
+  ).toThrow("Missing or invalid configuration keys: MONTHLY_CAP_USD");
+  expect(() => parseWebEnv({})).toThrow(new ConfigError(Object.keys(web).sort()));
+});
+
+it("requires the fee on the smallest credit pack to cover domestic card fees", () => {
+  expect(CREDIT_PACKS).toEqual([10_000_000, 25_000_000, 50_000_000]);
+  expect(CREDIT_PACKS[0]).toBe(MINIMUM_TOP_UP);
+  expect(coversStripeFee(626)).toBe(false);
+  expect(coversStripeFee(627)).toBe(true);
+  expect(parseWebEnv(web).CARL_FEE_BPS).toBe(627);
+  for (const fee of [626, -1, 10_001, "600.5"]) {
+    expect(() => parseWebEnv({ ...web, CARL_FEE_BPS: fee })).toThrow(
+      new ConfigError(["CARL_FEE_BPS"]),
+    );
+  }
+});
+
+it("normalizes the HTTPS origin and allows HTTP on localhost", () => {
+  expect(parseWebEnv({ ...web, BETTER_AUTH_URL: `${web.BETTER_AUTH_URL}/` })).toEqual({
+    ...web,
+    CARL_FEE_BPS: 627,
+  });
+  expect(parseWebEnv({ ...web, BETTER_AUTH_URL: "http://localhost:5173/" }).BETTER_AUTH_URL).toBe(
+    "http://localhost:5173",
+  );
+});
+
+it.each([
+  ["BETTER_AUTH_URL", "http://carl.example.test"],
+  ["BETTER_AUTH_URL", "https://carl.example.test/path"],
+  ["BETTER_AUTH_URL", "https://user@carl.example.test"],
+  ["BETTER_AUTH_URL", "https://carl.example.test/?next=foo"],
+  ["BETTER_AUTH_SECRET", "too-short"],
+  ["SLACK_CLIENT_ID", ""],
+  ["SLACK_CLIENT_SECRET", undefined],
+  ["SLACK_TOKEN_ENCRYPTION_KEY", "invalid"],
+])("rejects an invalid web %s (%j)", (key, value) => {
+  expect(() => parseWebEnv({ ...web, [key]: value })).toThrow(new ConfigError([key]));
+});
+
+it("enables MCP only with both an agent origin and a dedicated key", () => {
+  const base = { ...slack, ANTHROPIC_API_KEY: "dummy-api" };
+  const key = btoa("m".repeat(32));
+  expect(
+    parseAgentEnv({ ...base, CARL_AGENT_URL: "https://agent.example.test" }).mcp,
+  ).toBeUndefined();
+  expect(parseAgentEnv({ ...base, MCP_TOKEN_ENCRYPTION_KEY: key }).mcp).toBeUndefined();
+  expect(parseAgentEnv({ ...base, MCP_TOKEN_ENCRYPTION_KEY: key }).secretsKey).toBe(key);
+  expect(
+    parseAgentEnv({
+      ...base,
+      CARL_AGENT_URL: "http://127.0.0.1:8787/",
+      MCP_TOKEN_ENCRYPTION_KEY: key,
+      MCP_ALLOW_PRIVATE_HOSTS: "true",
+    }).mcp,
+  ).toEqual({ baseUrl: "http://127.0.0.1:8787", secret: key, allowPrivate: true });
+  expect(
+    parseAgentEnv({
+      ...hosted,
+      ANTHROPIC_API_KEY: "dummy-api",
+      CARL_AGENT_URL: "https://agent.example.test/",
+      MCP_TOKEN_ENCRYPTION_KEY: key,
+      MCP_ALLOW_PRIVATE_HOSTS: "TRUE",
+    }).mcp,
+  ).toMatchObject({ baseUrl: "https://agent.example.test", allowPrivate: false });
+  expect(() =>
+    parseAgentEnv({
+      ...base,
+      CARL_AGENT_URL: "http://agent.example.test",
+      MCP_TOKEN_ENCRYPTION_KEY: key,
+    }),
+  ).toThrow(new ConfigError(["CARL_AGENT_URL"]));
+});

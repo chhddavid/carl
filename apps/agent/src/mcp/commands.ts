@@ -1,0 +1,117 @@
+import {
+  commandUsage,
+  connectionAction,
+  connectionId,
+  mcpActor,
+  mcpPreset,
+  toolAccess,
+} from "@carl/core";
+import type { InboundMessage } from "@carl/core";
+import { escapeSlack as escapeEntities } from "@carl/slack";
+import { z } from "zod";
+
+const target = z
+  .string()
+  .min(1)
+  .max(2_048)
+  .refine(
+    (value) =>
+      mcpPreset.safeParse(value.toLowerCase()).success ||
+      (/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?=[:/]|$))/i.test(value) &&
+        URL.canParse(value)),
+  );
+const alias = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/i)
+  .max(32);
+const toolName = z.string().min(1).max(128);
+export const connectionCommand = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("connect"), target, name: alias.optional(), private: z.boolean() }),
+  z.object({ kind: z.literal("connections") }),
+  z.object({ kind: connectionAction, id: connectionId }),
+  z.object({ kind: toolAccess, id: connectionId, tool: toolName }),
+]);
+
+export const commandRequest = z.object({
+  action: connectionCommand,
+  actor: mcpActor,
+  channelId: z.string().min(1),
+  threadTs: z.string().min(1),
+});
+
+export const commandHelp = `Use \`${commandUsage.connect}\` to set up a connection. Use \`${commandUsage.connections}\` to find an ID for \`${commandUsage.manageConnection}\`. For custom tools, use \`${commandUsage.toolAccess}\`.`;
+
+const reserved = new Set([
+  ...mcpPreset.options,
+  "github",
+  "api",
+  "app",
+  "mcp",
+  "www",
+  "carl",
+  "help",
+  "connect",
+  "connections",
+  "reconnect",
+  "disconnect",
+  "enable",
+  "disable",
+  "connection",
+  "private",
+  "server",
+  "tools",
+  "tool",
+  "use",
+  "test",
+  "localhost",
+  "local",
+]);
+
+export function customConnectionName(name: string) {
+  const normalized = name.toLowerCase();
+  return !reserved.has(normalized) ? alias.safeParse(normalized).data : undefined;
+}
+
+export function parseMcpCommand(message: InboundMessage) {
+  if (message.trigger !== "mention" && message.trigger !== "direct") return;
+  const [verb, ...args] =
+    message.text
+      .trim()
+      .replace(/^<@[A-Z0-9_]+>\s*/i, "")
+      .match(/<[^>]+>|\S+/g) ?? [];
+  const kind = verb?.toLowerCase();
+  if (kind === "connect" && !args.length) return "help";
+  return connectionCommand.safeParse(parseArgs(kind, args)).data;
+}
+
+function parseArgs(kind: string | undefined, args: string[]) {
+  const [arg, option, tool] = args;
+  switch (kind) {
+    case "connect": {
+      const destination = arg?.replace(/^<([^|>]+)(?:\|[^>]*)?>$/, "$1");
+      const visibility = args.at(-1)?.toLowerCase() === "private" && args.length > 1;
+      const length = args.length - Number(visibility);
+      if (length === 1) return { kind, target: destination, private: visibility };
+      if (length === 3 && option?.toLowerCase() === "as" && destination?.includes("://"))
+        return { kind, target: destination, private: visibility, name: tool };
+      return;
+    }
+    case "connections":
+      return arg ? undefined : { kind };
+    case "connection":
+      return args.length === 3
+        ? { kind: option?.toLowerCase(), id: arg?.toLowerCase(), tool }
+        : undefined;
+    default:
+      return args.length === 1 ? { kind, id: arg?.toLowerCase() } : undefined;
+  }
+}
+
+/** Also blanks control and formatting characters, for names inside command replies. */
+export function escapeSlack(text: string) {
+  return escapeEntities(text.replace(/[\x00-\x1f\x7f`*_~]/g, " "));
+}
+
+export function slackToolName(name: string) {
+  return "`" + escapeEntities(name.replace(/[\x00-\x1f\x7f`]/g, " ")) + "`";
+}

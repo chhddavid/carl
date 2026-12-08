@@ -1,0 +1,823 @@
+import {
+  ConfigError,
+  InsufficientFundsError,
+  NotInstalledError,
+  ReservationError,
+  SpendLimitError,
+  ValidationError,
+  memberId,
+  microUsd,
+  orgId,
+  reservationId,
+  taskId,
+  workspaceId,
+} from "@carl/core";
+import type {
+  DeferredStoppedCharge,
+  Logger,
+  McpSearchRequest,
+  McpSearchResult,
+  McpToolRequest,
+  MemberId,
+  MicroUsd,
+  OrgId,
+  Reservation,
+  ReservationId,
+  SpendRequest,
+  WorkspaceId,
+} from "@carl/core";
+import { monthlyPeriod, quoteModelCost } from "@carl/metering";
+import { SlackChatPlatform, channelObservation } from "@carl/slack";
+import type { ChannelObservation } from "@carl/slack";
+import { Agent } from "agents";
+import { z } from "zod";
+import { KnowledgeModel } from "./knowledge-model.js";
+import { KnowledgeRuntime, knowledgeCommandInput } from "./knowledge-runtime.js";
+import { connectLinkExpired } from "./mcp/browser.js";
+import { WorkspaceMcpClient } from "./mcp/client.js";
+import type { commandRequest } from "./mcp/commands.js";
+import { McpCrypto } from "./mcp/crypto.js";
+import { EncryptedMcpOAuthProvider, mcpCallbackUrl, mcpClientUrl } from "./mcp/oauth.js";
+import { McpStore } from "./mcp/store.js";
+import { WorkspaceMcp, mcpSetupRequired } from "./mcp/workspace.js";
+import type { RouteResult, ScheduleRouteRequest, Selection } from "./mcp/workspace.js";
+import {
+  draftOwner,
+  draftSchedule,
+  scheduleAnchor,
+  scheduleChange,
+  scheduleFinish,
+  scheduleList,
+  scheduleLookup,
+  scheduleOccurrence,
+  scheduleRunKey,
+} from "./schedule-records.js";
+import type {
+  DraftOwner,
+  DraftSchedule,
+  ScheduleAnchor,
+  ScheduleChange,
+  ScheduleFinish,
+  ScheduleList,
+  ScheduleLookup,
+  ScheduleOccurrence,
+  ScheduleRunKey,
+} from "./schedule-records.js";
+import { SpendNotices } from "./spend-notices.js";
+import { reportWindow, usageSummary, weeklyUsage } from "./spend-summary.js";
+import { workspaceAdmins } from "./wiring/admins.js";
+import { agentConfig, agentLogger } from "./wiring/config.js";
+import { selfHostGeneration } from "./wiring/knowledge-install.js";
+import { modeServices } from "./wiring/mode.js";
+import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
+import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
+import { WorkspaceContext } from "./workspace-context.js";
+import {
+  WorkspaceHome,
+  homeRequest,
+  memoryDeletion,
+  modelChange,
+  modelKeyChange,
+} from "./workspace-home.js";
+import { WorkspaceLedger } from "./workspace-ledger.js";
+import {
+  WorkspaceLimits,
+  defaultLimitChange,
+  memberLimitChange,
+  usageRequest,
+} from "./workspace-limits.js";
+import { WorkspaceMemory, memoryScope } from "./workspace-memory.js";
+import type { MemoryChange, MemoryScope, MemorySource } from "./workspace-memory.js";
+import { WorkspaceSchedules } from "./workspace-schedules.js";
+import { WorkspaceSettings } from "./workspace-settings.js";
+
+const claimTtlMs = 24 * 60 * 60 * 1_000;
+const spendRequest = z.object({
+  workspaceId,
+  memberId,
+  taskId,
+  kind: z.enum(["model", "sandbox", "tool"]),
+  maxCost: z.int().nonnegative().transform(microUsd),
+});
+const eventIdentifier = z.string().min(1);
+const expectedOrgId = orgId.optional();
+const stoppedRetrySeconds = 60;
+const stoppedDeadlineMs = 24 * 60 * 60 * 1_000;
+const deferredStoppedCharge = z.object({
+  reservationId,
+  spec: z.object({ provider: z.literal("openrouter"), id: z.string().min(1) }),
+  reference: generationId,
+  fallback: z.int().nonnegative().transform(microUsd),
+});
+const stoppedTimer = deferredStoppedCharge.extend({ deadline: z.int().positive() });
+
+type ReserveResult =
+  | { kind: "reserved"; reservation: Reservation }
+  | { kind: "spend_limit"; scope: SpendLimitError["scope"] }
+  | { kind: "insufficient_funds" }
+  | { kind: "not_installed" };
+
+export class WorkspaceAgent extends Agent<Env> {
+  private services?: {
+    billing: WorkspaceBilling;
+    logger: Logger;
+    lookupStoppedUsage: (id: string) => ReturnType<typeof lookupGeneration>;
+  };
+  private spending?: { ledger: WorkspaceLedger; limits: WorkspaceLimits; notices: SpendNotices };
+  private memory?: WorkspaceMemory;
+  private knowledge?: KnowledgeRuntime;
+  private viewed?: WorkspaceContext;
+  private schedules?: WorkspaceSchedules;
+  private integrations?: WorkspaceMcp;
+  private mcpState?: { store: McpStore; crypto: McpCrypto; baseUrl: string };
+  private settings?: { home: WorkspaceHome; admins: ReturnType<typeof workspaceAdmins> };
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Runs before SDK lifecycle startup. The pinned manager's default restore
+    // discards the transport fetch callback, so Carl registers on demand.
+    this.mcp.restoreConnectionsFromStorage = () => Promise.resolve();
+  }
+
+  override async onStart() {
+    const account = workspaceId.parse(this.name);
+    const config = agentConfig(this.env);
+    const logger = agentLogger(config.LOG_LEVEL);
+    const memory = new WorkspaceMemory(this.sql.bind(this));
+    this.memory = memory;
+    this.viewed = new WorkspaceContext(this.sql.bind(this));
+    this.schedules = new WorkspaceSchedules(this.sql.bind(this), account, {
+      logger,
+      arm: async (payload) =>
+        (
+          await this.schedule(new Date(payload.occurrence), "fireSchedule", payload, {
+            idempotent: true,
+            retry: { maxAttempts: 3 },
+          })
+        ).id,
+      cancel: (id) => this.cancelSchedule(id),
+      enqueue: async (job) => {
+        await this.retry(() => this.env.CARL_JOBS.send(job), { maxAttempts: 3 });
+      },
+    });
+    const mode = modeServices(this.env, config);
+    const chat = new SlackChatPlatform(
+      { botToken: async (workspace) => (await mode.credentials(workspace)).token },
+      logger,
+    );
+    const ledger = new WorkspaceLedger(account, this.sql.bind(this));
+    const limits = new WorkspaceLimits(this.sql.bind(this), mode.defaultMemberLimit);
+    const limitFor = (member: MemberId) => limits.memberLimit(member);
+    const billing = mode.billing({
+      workspaceId: account,
+      workspaceLedger: ledger,
+      memberLimit: limitFor,
+      storage: this.ctx.storage,
+      logger,
+    });
+    const admins = workspaceAdmins({
+      workspaceId: account,
+      chat,
+      installer: () => mode.installer(account),
+      logger,
+    });
+    this.spending = {
+      ledger,
+      limits,
+      notices: new SpendNotices({
+        sql: this.sql.bind(this),
+        logger,
+        budget: (now) => billing.budget(now),
+        report: async (now) =>
+          weeklyUsage(await ledger.entries(account, reportWindow(now)), now, limitFor),
+        admins: () => admins.list(),
+        send: (member, text) => chat.postDirectMessage(account, member, text),
+      }),
+    };
+    this.services = {
+      billing,
+      logger,
+      lookupStoppedUsage: (id) =>
+        config.OPENROUTER_API_KEY
+          ? lookupGeneration(fetch, config.OPENROUTER_API_KEY, id)
+          : Promise.resolve(undefined),
+    };
+    const storage = this.ctx.storage;
+    this.knowledge = new KnowledgeRuntime({
+      workspace: account,
+      storage,
+      config,
+      logger,
+      install: () => mode.learningInstall(account),
+      model: new KnowledgeModel({
+        storage,
+        logger,
+        workspaceId: account,
+        models: mode.models(),
+        spec: { provider: config.MODEL_PROVIDER, id: config.KNOWLEDGE_MODEL_ID ?? config.MODEL_ID },
+        billing: {
+          reserve: (request, org, id) => this.reserve(request, org, id),
+          close: async (id, org, actual) => {
+            const { billing } = this.ready();
+            const original = await billing.accountForReservation(id, org);
+            if (!original) return;
+            const rows = await original.ledger.entries(original.account, { reservationId: id });
+            if (
+              rows.some((row) => row.kind === "reserve") &&
+              !rows.some((row) => row.kind === "settle" || row.kind === "release")
+            ) {
+              if (actual === undefined) await this.release(id, org);
+              else await this.settle(id, actual, org);
+            } else {
+              await billing.forget(id);
+            }
+          },
+        },
+      }),
+    });
+    if (config.mcp) {
+      const { baseUrl, secret, allowPrivate } = config.mcp;
+      const store = new McpStore(this.ctx.storage);
+      const cipher = new McpCrypto(secret);
+      this.mcpState = { store, crypto: cipher, baseUrl };
+      this.integrations = new WorkspaceMcp({
+        workspace: account,
+        baseUrl,
+        allowPrivate,
+        store,
+        crypto: cipher,
+        logger,
+        chat,
+        currentOrg: async () => (await mode.credentials(account)).orgId,
+        client: new WorkspaceMcpClient(
+          this.mcp,
+          store,
+          allowPrivate,
+          () => this.createMcpOAuthProvider(mcpCallbackUrl(baseUrl, account)),
+          logger,
+        ),
+      });
+    }
+    this.settings = {
+      admins,
+      home: new WorkspaceHome({
+        workspace: account,
+        hosted: config.CARL_MODE === "hosted",
+        configuredModel: { provider: config.MODEL_PROVIDER, id: config.MODEL_ID },
+        environmentKeys: {
+          anthropic: Boolean(config.ANTHROPIC_API_KEY),
+          openrouter: Boolean(config.OPENROUTER_API_KEY),
+        },
+        settings: new WorkspaceSettings(this.sql.bind(this)),
+        crypto: config.secretsKey === undefined ? undefined : new McpCrypto(config.secretsKey),
+        memory,
+        connections: (org, member, admin) => this.integrations?.homeConnections(org, member, admin),
+        github: Boolean(
+          this.env.CODE_SANDBOX &&
+          config.GITHUB_APP_ID &&
+          config.GITHUB_APP_PRIVATE_KEY &&
+          config.GITHUB_APP_SLUG,
+        ),
+        currentOrg: async () => (await mode.credentials(account)).orgId,
+        logger,
+      }),
+    };
+    this.sql`CREATE TABLE IF NOT EXISTS event_claims (
+      event_id TEXT PRIMARY KEY NOT NULL,
+      claimed_at INTEGER NOT NULL
+    )`;
+    await this.schedule("0 * * * *", "cleanupClaims");
+    // Mondays 15:00 UTC. Cron schedules dedupe by callback, expression and payload.
+    await this.schedule("0 15 * * 1", "weeklyUsageReport", undefined, { idempotent: true });
+  }
+
+  override createMcpOAuthProvider(callbackUrl: string) {
+    const state = this.mcpState;
+    if (!state) throw new ConfigError(["CARL_AGENT_URL", "MCP_TOKEN_ENCRYPTION_KEY"]);
+    const metadata = mcpClientUrl(state.baseUrl, this.name);
+    return new EncryptedMcpOAuthProvider(
+      this.ctx.storage,
+      this.name,
+      callbackUrl,
+      metadata.protocol === "https:" ? metadata.href : undefined,
+      state.crypto,
+      (id) =>
+        state.store.get(id)?.auth === "bearer"
+          ? async () => {
+              const sealed = state.store.bearer(id);
+              return sealed === undefined
+                ? undefined
+                : state.crypto.open(this.name, id, "bearer", sealed);
+            }
+          : undefined,
+    );
+  }
+
+  async mcpCommand(request: z.input<typeof commandRequest>) {
+    return (
+      (await this.integrations?.command(request)) ?? {
+        text: mcpSetupRequired,
+        acknowledgment: undefined,
+      }
+    );
+  }
+
+  async mcpTools(request: Selection) {
+    return (
+      (await this.integrations?.select(request)) ?? {
+        selected: false,
+        tools: [],
+        private: false,
+        notices: [],
+        catalog: [],
+      }
+    );
+  }
+
+  async mcpScheduleRoute(request: ScheduleRouteRequest): Promise<RouteResult> {
+    return (await this.integrations?.scheduleRoute(request)) ?? { kind: "none" };
+  }
+
+  async callMcpTool(request: McpToolRequest) {
+    return (
+      (await this.integrations?.call(request)) ?? {
+        ok: false,
+        code: "unconfigured",
+        message: mcpSetupRequired,
+      }
+    );
+  }
+
+  async searchMcpTools(request: McpSearchRequest): Promise<McpSearchResult> {
+    return (await this.integrations?.search(request)) ?? { ok: false, message: mcpSetupRequired };
+  }
+
+  /** Refreshes tool lists that searches found stale. Call it after a task has replied. */
+  async refreshMcpTools() {
+    await this.integrations?.refreshStale();
+  }
+
+  async mcpConnectLink(request: Request, token: string) {
+    return (await this.integrations?.connectLink(request, token)) ?? connectLinkExpired();
+  }
+
+  async mcpCallback(request: Request) {
+    return (await this.integrations?.callback(request)) ?? connectLinkExpired();
+  }
+
+  claimEvent(eventId: string, workspace: WorkspaceId): boolean {
+    if (workspaceId.parse(workspace) !== this.name) {
+      throw new ValidationError("Event workspace does not match this agent");
+    }
+    const now = Date.now();
+    const rows = this.sql`INSERT INTO event_claims (event_id, claimed_at)
+      VALUES (${eventIdentifier.parse(eventId)}, ${now}) ON CONFLICT (event_id)
+      DO UPDATE SET claimed_at = excluded.claimed_at
+      WHERE event_claims.claimed_at <= ${now - claimTtlMs} RETURNING event_id`;
+    return rows.length === 1;
+  }
+
+  cleanupClaims() {
+    const now = Date.now();
+    this.sql`DELETE FROM event_claims WHERE claimed_at <= ${now - claimTtlMs}`;
+    this.viewed?.cleanup();
+    return this.schedulesFor().cleanup(now);
+  }
+
+  saveScheduleDraft(owner: DraftOwner, draft: DraftSchedule) {
+    const scope = draftOwner.parse(owner);
+    const value = draftSchedule.parse(draft);
+    if (value.threadTs !== null && value.threadTs !== scope.threadTs) {
+      throw new ValidationError("Schedule destination does not match the draft thread");
+    }
+    return this.schedulesFor(scope.workspaceId).saveDraft(scope, value);
+  }
+
+  confirmScheduleDraft(owner: DraftOwner) {
+    const scope = draftOwner.parse(owner);
+    return this.schedulesFor(scope.workspaceId).confirmDraft(scope);
+  }
+
+  cancelScheduleDraft(owner: DraftOwner) {
+    const scope = draftOwner.parse(owner);
+    return this.schedulesFor(scope.workspaceId).cancelDraft(scope);
+  }
+
+  listWorkspaceSchedules(scope: ScheduleList) {
+    const parsed = scheduleList.parse(scope);
+    return Promise.resolve(this.schedulesFor(parsed.workspaceId).list(parsed));
+  }
+
+  changeSchedule(change: ScheduleChange) {
+    const parsed = scheduleChange.parse(change);
+    return this.schedulesFor(parsed.workspaceId).change(parsed);
+  }
+
+  scheduleDestination(request: ScheduleLookup) {
+    const { workspaceId, scheduleId } = scheduleLookup.parse(request);
+    const schedule = this.schedulesFor(workspaceId).get(scheduleId);
+    if (!schedule || schedule.status === "deleted") return;
+    return { channelId: schedule.channelId, threadTs: schedule.threadTs };
+  }
+
+  fireSchedule(payload: ScheduleOccurrence, timer?: { id: string }) {
+    const id = timer === undefined ? undefined : eventIdentifier.parse(timer.id);
+    return this.schedulesFor().fire(scheduleOccurrence.parse(payload), id);
+  }
+
+  startScheduleRun(request: ScheduleRunKey) {
+    const parsed = scheduleRunKey.parse(request);
+    return this.schedulesFor(parsed.workspaceId).start(parsed);
+  }
+
+  recordScheduleAnchor(request: ScheduleAnchor) {
+    const parsed = scheduleAnchor.parse(request);
+    this.schedulesFor(parsed.workspaceId).recordAnchor(parsed);
+  }
+
+  finishScheduleRun(request: ScheduleFinish) {
+    const parsed = scheduleFinish.parse(request);
+    return this.schedulesFor(parsed.workspaceId).finish(parsed);
+  }
+
+  private schedulesFor(workspace = workspaceId.parse(this.name)) {
+    if (workspace !== this.name || !this.schedules) {
+      throw new ValidationError("Schedules do not match this workspace");
+    }
+    return this.schedules;
+  }
+
+  recordViewedChannel(workspace: WorkspaceId, member: MemberId, channel?: string) {
+    this.viewedFor(workspace).record(member, channel);
+  }
+
+  viewedChannel(workspace: WorkspaceId, member: MemberId) {
+    return this.viewedFor(workspace).current(member);
+  }
+
+  claimSuggestedPrompts(workspace: WorkspaceId, member: MemberId, channel?: string) {
+    return this.viewedFor(workspace).claimPrompts(member, channel);
+  }
+
+  private viewedFor(workspace: WorkspaceId) {
+    return this.owned(workspace, this.viewed, "Viewed channel");
+  }
+
+  listChannelMemory(scope: MemoryScope) {
+    return this.memoryFor(scope.workspaceId).list(memoryScope.parse(scope));
+  }
+
+  changeChannelMemory(scope: MemoryScope, change: MemoryChange, source: MemorySource) {
+    return this.memoryFor(scope.workspaceId).change(memoryScope.parse(scope), change, source);
+  }
+
+  clearChannelMemory(workspace: WorkspaceId, org: OrgId) {
+    this.memoryFor(workspace).clear(orgId.parse(org));
+  }
+
+  async startKnowledge(workspace: WorkspaceId) {
+    const knowledge = this.knowledgeFor(workspace);
+    if (await knowledge.begin()) await this.scheduleKnowledge();
+  }
+
+  async observeKnowledge(raw: ChannelObservation) {
+    const observation = channelObservation.parse(raw);
+    const knowledge = this.knowledgeFor(observation.workspaceId);
+    const session = await knowledge.begin();
+    if (!session || session.store.current()?.generation !== session.install.generation) return;
+    knowledge.observe(session.store, observation, session.install.botUserId);
+    await this.scheduleKnowledge();
+  }
+
+  private async scheduleKnowledge() {
+    const config = agentConfig(this.env);
+    const seconds =
+      config.CARL_MODE === "hosted" ? 60 : Math.ceil(60 / config.HISTORY_CALLS_PER_MINUTE);
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (!this.knowledge?.hasScheduledWork()) return;
+      const schedule = await this.scheduleEvery(seconds, "tickKnowledge");
+      const previous = await this.ctx.storage.get<string>("knowledge:schedule");
+      if (previous && previous !== schedule.id) await this.cancelSchedule(previous);
+      if (previous !== schedule.id) await this.ctx.storage.put("knowledge:schedule", schedule.id);
+    });
+  }
+
+  private async stopIdleKnowledge(knowledge: KnowledgeRuntime) {
+    if (knowledge.hasScheduledWork()) return;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (knowledge.hasScheduledWork()) return;
+      const id = await this.ctx.storage.get<string>("knowledge:schedule");
+      if (!id) return;
+      await this.cancelSchedule(id);
+      await this.ctx.storage.delete("knowledge:schedule");
+    });
+  }
+
+  async tickKnowledge() {
+    const knowledge = this.knowledgeFor(workspaceId.parse(this.name));
+    await knowledge.tick();
+    await this.stopIdleKnowledge(knowledge);
+  }
+
+  async clearKnowledge(
+    workspace: WorkspaceId,
+    occurredAt: number,
+    org?: OrgId,
+    removedGeneration?: string,
+  ) {
+    const knowledge = this.knowledgeFor(workspace);
+    const config = agentConfig(this.env);
+    const generation =
+      config.CARL_MODE === "selfhost"
+        ? await selfHostGeneration(config.SLACK_BOT_TOKEN)
+        : z.string().optional().parse(removedGeneration);
+    knowledge.clear(expectedOrgId.parse(org), z.int().nonnegative().parse(occurredAt), generation);
+    await this.stopIdleKnowledge(knowledge);
+  }
+
+  recallKnowledge(scope: MemoryScope, request: string, user?: string, internalChannel?: boolean) {
+    const { workspaceId, orgId, channelId } = memoryScope.parse(scope);
+    return this.knowledgeFor(workspaceId).recall(
+      orgId,
+      channelId,
+      z.string().parse(request),
+      memberId.optional().parse(user),
+      z.boolean().optional().parse(internalChannel),
+    );
+  }
+
+  async knowledgeCommand(
+    scope: MemoryScope,
+    user: string,
+    raw: z.input<typeof knowledgeCommandInput>,
+  ) {
+    const { workspaceId, orgId, channelId } = memoryScope.parse(scope);
+    const knowledge = this.knowledgeFor(workspaceId);
+    const member = memberId.parse(user);
+    const command = knowledgeCommandInput.parse(raw);
+    if (command.kind === "list")
+      return { kind: command.kind, facts: await knowledge.list(orgId, channelId, member) } as const;
+    if (command.kind === "forget")
+      return {
+        kind: command.kind,
+        forgotten: await knowledge.forget(orgId, channelId, member, command.id),
+      } as const;
+    knowledge.mute(orgId, channelId, member, command.muted);
+    return { kind: "mute" } as const;
+  }
+
+  private knowledgeFor(workspace: WorkspaceId) {
+    if (workspaceId.parse(workspace) !== this.name || !this.knowledge) {
+      throw new ValidationError("Workspace knowledge does not match this agent");
+    }
+    return this.knowledge;
+  }
+
+  private memoryFor(workspace: WorkspaceId) {
+    return this.owned(workspace, this.memory, "Workspace memory");
+  }
+
+  private owned<Store>(workspace: WorkspaceId, store: Store | undefined, label: string): Store {
+    if (workspaceId.parse(workspace) !== this.name || !store) {
+      throw new ValidationError(`${label} does not match this agent`);
+    }
+    return store;
+  }
+
+  async reserve(
+    request: SpendRequest,
+    expectedOrg?: OrgId,
+    id?: ReservationId,
+  ): Promise<ReserveResult> {
+    const { billing, logger } = this.ready();
+    const spend = spendRequest.parse(request);
+    if (spend.workspaceId !== this.name) {
+      throw new ValidationError("Workspace does not match billing account");
+    }
+    try {
+      const reservation = await billing.reserve(
+        spend,
+        expectedOrgId.parse(expectedOrg),
+        reservationId.optional().parse(id),
+      );
+      logger.info("billing.reserved", {
+        reservationId: reservation.id,
+        taskId: spend.taskId,
+        maxMicroUsd: reservation.request.maxCost,
+      });
+      return { kind: "reserved", reservation };
+    } catch (error) {
+      if (error instanceof SpendLimitError) {
+        if (error.scope === "workspace") this.checkSpendAlerts(true);
+        return { kind: "spend_limit", scope: error.scope };
+      }
+      if (error instanceof InsufficientFundsError) {
+        this.checkSpendAlerts(true);
+        return { kind: "insufficient_funds" };
+      }
+      if (error instanceof NotInstalledError) return { kind: "not_installed" };
+      throw error;
+    }
+  }
+
+  async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
+    const reservation = reservationId.parse(id);
+    const account = await this.billingAccount(reservation, backgroundOrg);
+    await this.settleReservation(reservation, microUsd(actual), account);
+  }
+
+  async deferStoppedCharge(input: DeferredStoppedCharge): Promise<void> {
+    const charge = deferredStoppedCharge.parse(input);
+    // The schedule itself keeps the pending charge across restarts.
+    await this.scheduleEvery(stoppedRetrySeconds, "finishStoppedCharge", {
+      ...charge,
+      deadline: Date.now() + stoppedDeadlineMs,
+    });
+  }
+
+  async finishStoppedCharge(_payload: unknown, timer: { id: string }): Promise<void> {
+    const timerId = eventIdentifier.parse(timer.id);
+    const scheduled = await this.getScheduleById(timerId);
+    if (scheduled?.callback !== "finishStoppedCharge") return;
+    const {
+      reservationId: id,
+      spec,
+      reference,
+      fallback,
+      deadline,
+    } = stoppedTimer.parse(scheduled.payload);
+    const { billing, logger, lookupStoppedUsage } = this.ready();
+    const account = await billing.accountForReservation(id);
+    const rows = await account?.ledger.entries(account.account, { reservationId: id });
+    const held = rows?.some((row) => row.kind === "reserve" && row.spendKind === "model");
+    const closed = rows?.some((row) => row.kind === "settle" || row.kind === "release");
+    if (!account || !held || closed) {
+      if (closed) await billing.forget(id);
+      await this.cancelSchedule(timerId);
+      return;
+    }
+
+    const reported = await lookupStoppedUsage(reference);
+    let actual;
+    if (reported) {
+      try {
+        actual = quoteModelCost(spec, { usage: reported.usage });
+        logger.info("billing.stop_reconciled", {
+          providerCostUsd: reported.providerCostUsd,
+          carlQuoteMicroUsd: actual,
+        });
+      } catch {
+        logger.warn("model.usage_unpriced", { reservationId: id });
+      }
+    }
+    if (actual === undefined) {
+      if (Date.now() < deadline) return;
+      logger.warn("billing.stop_estimated", { reservationId: id, deadline });
+      actual = fallback;
+    }
+    await this.settleReservation(id, actual, account);
+    await this.cancelSchedule(timerId);
+  }
+
+  private async settleReservation(
+    reservation: ReservationId,
+    actual: MicroUsd,
+    { gate, ledger, account }: BillingAccount,
+  ): Promise<void> {
+    const { billing, logger } = this.ready();
+    await gate.settle(reservation, actual);
+    await billing.forget(reservation);
+    this.checkSpendAlerts(false);
+    const rows = await ledger.entries(account, { reservationId: reservation });
+    const held = rows.find(({ kind }) => kind === "reserve");
+    const settled = rows.find(({ kind }) => kind === "settle");
+    if (held?.kind !== "reserve" || settled?.kind !== "settle") return;
+    logger.info("billing.settled", {
+      reservationId: reservation,
+      taskId: held.taskId,
+      actualMicroUsd: settled.amount,
+      releasedMicroUsd: held.amount - settled.amount,
+    });
+  }
+
+  async release(id: ReservationId, backgroundOrg?: OrgId): Promise<void> {
+    const { billing, logger } = this.ready();
+    const reservation = reservationId.parse(id);
+    const { gate } = await this.billingAccount(reservation, backgroundOrg);
+    await gate.release(reservation);
+    await billing.forget(reservation);
+    logger.info("billing.released", { reservationId: reservation });
+  }
+
+  /** Alerts run after the task's billing step and never fail it. */
+  private checkSpendAlerts(refused: boolean) {
+    this.ctx.waitUntil(this.spendFor().notices.checkThresholds(Date.now(), refused));
+  }
+
+  weeklyUsageReport() {
+    return this.spendFor().notices.weeklyReport(Date.now());
+  }
+
+  /** Plain data for the `usage` command and App Home. Workspace data is for admins only. */
+  async usageSummary(request: z.input<typeof usageRequest>) {
+    const {
+      workspaceId: workspace,
+      memberId: member,
+      includeWorkspace,
+    } = usageRequest.parse(request);
+    const { ledger, limits } = this.spendFor(workspace);
+    const now = Date.now();
+    const summary = usageSummary(
+      await ledger.entries(workspace, monthlyPeriod(now)),
+      now,
+      member,
+      (id) => limits.memberLimit(id),
+    );
+    if (!includeWorkspace) return { member: summary.member, workspace: undefined };
+    return {
+      member: summary.member,
+      workspace: {
+        month: summary.month,
+        nearLimit: summary.nearLimit,
+        budget: await this.ready().billing.budget(now),
+        defaultLimit: { setting: limits.defaultSetting(), effective: limits.defaultLimit() },
+        overrides: limits.overrides(),
+      },
+    };
+  }
+
+  setMemberLimit(change: z.input<typeof memberLimitChange>) {
+    const {
+      workspaceId: workspace,
+      memberId: member,
+      limit,
+      setBy,
+    } = memberLimitChange.parse(change);
+    this.spendFor(workspace).limits.setMember(member, limit, setBy, Date.now());
+  }
+
+  setDefaultMemberLimit(change: z.input<typeof defaultLimitChange>) {
+    const { workspaceId: workspace, setting, setBy } = defaultLimitChange.parse(change);
+    this.spendFor(workspace).limits.setDefault(setting, setBy, Date.now());
+  }
+
+  /** Everything App Home shows this member; admin-only data only for admins. */
+  async homeState(request: z.input<typeof homeRequest>) {
+    const { workspaceId: workspace, memberId: member } = homeRequest.parse(request);
+    const { home, admins } = this.settingsFor(workspace);
+    const isAdmin = await admins.isAdmin(member);
+    const spend = await this.usageSummary({
+      workspaceId: workspace,
+      memberId: member,
+      includeWorkspace: isAdmin,
+    });
+    return home.state(member, isAdmin, spend);
+  }
+
+  isWorkspaceAdmin(workspace: WorkspaceId, member: MemberId) {
+    return this.settingsFor(workspace).admins.isAdmin(memberId.parse(member));
+  }
+
+  /** Thread wiring only. The only path that returns stored model keys. */
+  threadModel(workspace: WorkspaceId) {
+    return this.settingsFor(workspace).home.threadModel();
+  }
+
+  setDefaultModel(change: z.input<typeof modelChange>) {
+    const parsed = modelChange.parse(change);
+    return this.settingsFor(parsed.workspaceId).home.setModel(parsed);
+  }
+
+  /** Returns only whether the key was saved. */
+  saveModelKey(change: z.input<typeof modelKeyChange>) {
+    const parsed = modelKeyChange.parse(change);
+    return this.settingsFor(parsed.workspaceId).home.saveKey(parsed);
+  }
+
+  deleteMemoryFact(deletion: z.input<typeof memoryDeletion>) {
+    const parsed = memoryDeletion.parse(deletion);
+    return this.settingsFor(parsed.workspaceId).home.deleteFact(parsed);
+  }
+
+  private settingsFor(workspace: WorkspaceId) {
+    return this.owned(workspace, this.settings, "Workspace settings");
+  }
+
+  private spendFor(workspace = workspaceId.parse(this.name)) {
+    return this.owned(workspace, this.spending, "Workspace spend");
+  }
+
+  private async billingAccount(id: ReservationId, backgroundOrg?: OrgId) {
+    const account = await this.ready().billing.accountForReservation(
+      id,
+      expectedOrgId.parse(backgroundOrg),
+    );
+    if (!account) throw new ReservationError("Reservation was not found");
+    return account;
+  }
+
+  private ready() {
+    if (!this.services) throw new ValidationError("Workspace agent is not initialized");
+    return this.services;
+  }
+}

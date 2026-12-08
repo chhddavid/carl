@@ -1,0 +1,103 @@
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { defineConfig, defineProject } from "vitest/config";
+
+const wrangler = { configPath: "./wrangler.jsonc" };
+const bindings = {
+  MODEL_PROVIDER: "anthropic",
+  MODEL_ID: "claude-sonnet-5-5",
+  SLACK_SIGNING_SECRET: "fixture-signing-secret",
+  ANTHROPIC_API_KEY: "fixture-model-key",
+  OPENROUTER_API_KEY: "fixture-router-key",
+  MAX_OUTPUT_TOKENS: 32,
+  CARL_AGENT_URL: "https://carl.example.test",
+  MCP_TOKEN_ENCRYPTION_KEY: btoa("\x08".repeat(32)),
+};
+
+function loopProject(mode: "hosted" | "selfhost") {
+  return defineProject({
+    plugins: [
+      cloudflareTest(async () => ({
+        // The coding loop tests supply their own container workspace implementation.
+        config: false,
+        main: "./src/index.ts",
+        remoteBindings: false,
+        miniflare: {
+          compatibilityDate: "2026-12-01",
+          compatibilityFlags: ["nodejs_compat"],
+          durableObjects: {
+            THREAD_AGENT: { className: "ThreadAgent", useSQLite: true },
+            WORKSPACE_AGENT: { className: "WorkspaceAgent", useSQLite: true },
+            CODE_SANDBOX: { className: "CodeSandbox", useSQLite: true },
+          },
+          ...(mode === "hosted" ? { d1Databases: ["DB"] } : {}),
+          bindings: {
+            ...bindings,
+            CARL_MODE: mode,
+            ...(mode === "hosted"
+              ? {
+                  SLACK_BOT_TOKEN: "",
+                  SLACK_TOKEN_ENCRYPTION_KEY: btoa("\x07".repeat(32)),
+                  CARL_FEE_BPS: "1000",
+                  AI_GATEWAY_BASE_URL: "https://gateway.example.test/v1/account/carl/",
+                  CARL_WEB_URL: "https://carl.example.test",
+                  TEST_MIGRATIONS: await readD1Migrations("../../packages/db/migrations"),
+                }
+              : {
+                  SLACK_BOT_TOKEN: "fixture-slack-bot",
+                  MONTHLY_CAP_USD: "0.1",
+                  DEFAULT_MEMBER_LIMIT_USD: "0.05",
+                }),
+          },
+        },
+      })),
+    ],
+    test: {
+      name: `${mode}-loop`,
+      include: [
+        "test/hosted-loop.test.ts",
+        "test/schedule-loop.test.ts",
+        "test/spend-loop.test.ts",
+        "test/schedule-mcp.test.ts",
+      ],
+    },
+  });
+}
+
+export default defineConfig({
+  test: {
+    projects: [
+      defineProject({
+        test: { name: "config", include: ["test/wrangler-config.test.ts"] },
+      }),
+      defineProject({
+        plugins: [
+          cloudflareTest({
+            wrangler,
+            remoteBindings: false,
+            miniflare: {
+              bindings: {
+                ...bindings,
+                SLACK_BOT_TOKEN: "fixture-slack-bot",
+                MONTHLY_CAP_USD: "0.05",
+                KNOWLEDGE_MODEL_ID: "claude-haiku-5-5",
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "selfhost",
+          include: ["test/*.test.ts"],
+          exclude: [
+            "test/hosted-loop.test.ts",
+            "test/schedule-loop.test.ts",
+            "test/spend-loop.test.ts",
+            "test/schedule-mcp.test.ts",
+            "test/wrangler-config.test.ts",
+          ],
+        },
+      }),
+      loopProject("hosted"),
+      loopProject("selfhost"),
+    ],
+  },
+});

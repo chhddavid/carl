@@ -1,0 +1,72 @@
+import { CarlError, orgId } from "@carl/core";
+import type { OrgId } from "@carl/core";
+import { createDb, githubInstallations } from "@carl/db";
+import { and, eq } from "drizzle-orm";
+
+export class GitHubInstallationConflictError extends CarlError<"installation_conflict"> {
+  constructor() {
+    super("installation_conflict", "GitHub installation is already linked to another organization");
+  }
+}
+
+type Installation = typeof githubInstallations.$inferInsert & {
+  installationId: number;
+  orgId: OrgId;
+};
+
+export class D1GitHubInstallations {
+  private readonly db;
+
+  constructor(database: D1Database) {
+    this.db = createDb(database);
+  }
+
+  async link(installation: Installation): Promise<void> {
+    const inserted = await this.db
+      .insert(githubInstallations)
+      .values(installation)
+      .onConflictDoNothing({ target: githubInstallations.installationId })
+      .returning({ id: githubInstallations.installationId });
+    if (
+      inserted.length ||
+      (await this.findOrgFor(installation.installationId)) === installation.orgId
+    ) {
+      return;
+    }
+    throw new GitHubInstallationConflictError();
+  }
+
+  listForOrg(org: OrgId) {
+    return this.db
+      .select({
+        installationId: githubInstallations.installationId,
+        accountLogin: githubInstallations.accountLogin,
+        linkedAt: githubInstallations.linkedAt,
+      })
+      .from(githubInstallations)
+      .where(eq(githubInstallations.orgId, org))
+      .orderBy(githubInstallations.accountLogin)
+      .all();
+  }
+
+  async findOrgFor(installationId: number) {
+    const row = await this.db
+      .select({ orgId: githubInstallations.orgId })
+      .from(githubInstallations)
+      .where(eq(githubInstallations.installationId, installationId))
+      .get();
+    return row && orgId.parse(row.orgId);
+  }
+
+  async remove(installationId: number, org: OrgId): Promise<void> {
+    await this.db
+      .delete(githubInstallations)
+      .where(
+        and(
+          eq(githubInstallations.installationId, installationId),
+          eq(githubInstallations.orgId, org),
+        ),
+      )
+      .run();
+  }
+}

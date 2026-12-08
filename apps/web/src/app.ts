@@ -1,0 +1,103 @@
+import { createCreditCheckout, ensureStripeCustomer } from "@carl/billing";
+import { CREDIT_PACKS } from "@carl/config";
+import { ConfigError, microUsd } from "@carl/core";
+import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
+import { z } from "zod";
+import { githubRoutes } from "./github.js";
+import { logRequestError } from "./log.js";
+import { slackRoutes } from "./slack.js";
+import type { WebEnv, stripeWebhook, webServices } from "./services.js";
+
+type Bindings = Parameters<typeof webServices>[0];
+type Services = ReturnType<typeof webServices>;
+
+interface Dependencies {
+  readonly services: (env: Bindings, now: () => number) => Services;
+  readonly webhook: typeof stripeWebhook;
+  readonly now: () => number;
+  readonly fallback: (
+    request: Request,
+    services: () => Services,
+    nonce: string,
+    env: Bindings,
+  ) => Response | Promise<Response>;
+}
+
+const creditPack = z.enum(CREDIT_PACKS.map(String)).transform((value) => microUsd(BigInt(value)));
+
+export function createWebApp(deps: Dependencies) {
+  const app = new Hono<WebEnv>();
+
+  app.use(async (context, next) => {
+    let services: Services | undefined;
+    context.set("services", () => (services ??= deps.services(context.env, deps.now)));
+    const nonce = crypto.randomUUID();
+    const protect = secureHeaders({
+      referrerPolicy: "same-origin",
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", `'nonce-${nonce}'`],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+      },
+    });
+    context.set("nonce", nonce);
+    await protect(context, next);
+    context.header("Cache-Control", "no-store");
+  });
+
+  app.get("/healthz", (context) => context.text("OK"));
+  app.all("/api/auth/*", (context) => context.var.services().auth.handle(context.req.raw));
+  app.post("/webhooks/stripe", (context) => deps.webhook(context.req.raw, context.env));
+
+  app.post("/billing/checkout", async (context) => {
+    const { auth, db, stripe, config } = context.var.services();
+    const session = await auth.session(context.req.raw.headers);
+    if (!session) return context.redirect("/", 303);
+    if (!session.org) return context.redirect("/app?error=not-allowed", 303);
+    const origin = config.BETTER_AUTH_URL;
+    if (context.req.header("Origin") !== origin) return context.text("Invalid request origin", 403);
+
+    if (context.req.header("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+      return context.text("Invalid checkout form", 400);
+    }
+    const fields = await context.req.raw.formData();
+    const pack = creditPack.safeParse(fields.get("pack"));
+    if (!pack.success || fields.getAll("pack").length !== 1) {
+      return context.text("Choose a valid credit pack", 400);
+    }
+
+    const client = stripe();
+    const orgId = session.org.id;
+    const customerId = await ensureStripeCustomer(client, db, orgId, session.email);
+    const url = await createCreditCheckout(client, {
+      orgId,
+      customerId,
+      pack: pack.data,
+      successUrl: `${origin}/app?checkout=success`,
+      cancelUrl: `${origin}/app?checkout=cancelled`,
+    });
+    return context.redirect(url, 303);
+  });
+
+  app.route("/slack", slackRoutes(deps.now));
+  app.route("/github", githubRoutes(deps.now));
+  app.all("*", (context) =>
+    deps.fallback(context.req.raw, context.var.services, context.var.nonce, context.env),
+  );
+  app.onError((error, context) => {
+    logRequestError(error);
+    if (error instanceof ConfigError) {
+      const message =
+        context.req.path === "/webhooks/stripe"
+          ? "Webhook configuration is unavailable"
+          : "Web configuration is unavailable";
+      return context.text(message, 503);
+    }
+    return context.text("Internal server error", 500);
+  });
+
+  return app;
+}

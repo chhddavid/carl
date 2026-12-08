@@ -1,0 +1,182 @@
+/* Self-host setup pages. Mirrors the hosted web app's palette without its font files. */
+:root {
+  --bg: #f4f4f2;
+  --surface: #ffffff;
+  --field: #fafaf8;
+  --ink: #111111;
+  --mute: #6f6f6b;
+  --line: #e4e4e0;
+  --accent: #4a5cff;
+  --accent-deep: #3a47e0;
+  --sans: "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px / 1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent-deep);
+  text-underline-offset: 0.2em;
+}
+
+:where(a, button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+main {
+  display: grid;
+  gap: 18px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 32px 16px 64px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.brand img {
+  border-radius: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-weight: 500;
+  font-size: clamp(28px, 6vw, 36px);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  margin: 0;
+  font: 500 11px / 1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+p,
+ol,
+dl {
+  margin: 0;
+}
+
+ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 1.3em;
+}
+
+.card {
+  display: grid;
+  gap: 14px;
+  padding: clamp(20px, 5vw, 32px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  min-width: 0;
+}
+
+dl {
+  display: grid;
+  gap: 6px;
+}
+
+dt {
+  font-size: 14px;
+  color: var(--mute);
+}
+
+dd {
+  margin: 0 0 8px;
+}
+
+code,
+pre {
+  font: 400 13.5px / 1.5 var(--mono);
+}
+
+dd code,
+pre {
+  display: block;
+  overflow-x: auto;
+  padding: 10px 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  user-select: all;
+}
+
+pre code {
+  display: inline;
+  padding: 0;
+  border: 0;
+}
+
+form {
+  display: grid;
+  gap: 12px;
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+}
+
+button {
+  justify-self: start;
+  min-height: 46px;
+  padding: 13px 20px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+  font: 500 15px / 1.2 var(--sans);
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--accent-deep);
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--mute);
+  font-size: 14px;
+}
+
+.status strong {
+  color: var(--ink);
+  font-weight: 500;
+}

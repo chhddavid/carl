@@ -1,0 +1,261 @@
+import { CREDIT_PACKS } from "@carl/config";
+import { formatUsd } from "@carl/core";
+import { useEffect } from "react";
+import { useSearchParams } from "react-router";
+import type { ShouldRevalidateFunctionArgs } from "react-router";
+import { authForm } from "../../src/auth-form.js";
+import { appPage } from "../../src/page-data.js";
+import { servicesContext } from "../context.js";
+import type { Route } from "./+types/dashboard.js";
+
+const errors = {
+  "not-allowed": "You do not have permission for this action.",
+  "slack-state": "This Slack connection request expired or is invalid. Try again.",
+  "slack-denied": "Slack connection cancelled.",
+  "slack-oauth": "Could not connect to Slack. Try again.",
+  "slack-conflict": "This Slack workspace is already connected to another organization.",
+  "github-state": "This GitHub connection request expired or is invalid. Try again.",
+  "github-denied": "GitHub connection cancelled.",
+  "github-oauth": "Could not connect to GitHub. Try again.",
+  "github-conflict": "This GitHub installation is already connected to another organization.",
+  "github-none": "No matching installation is accessible to your GitHub account.",
+  "github-not-admin": "Ask a GitHub organization owner to link this installation.",
+};
+
+export function loader({ request, context }: Route.LoaderArgs) {
+  return appPage(request, context.get(servicesContext)());
+}
+
+export function action({ request, context }: Route.ActionArgs) {
+  return authForm(request, context.get(servicesContext)(), "signOut");
+}
+
+function SetupChecklist({
+  workspaces,
+  canInstall,
+  balance,
+  github,
+}: NonNullable<Route.ComponentProps["loaderData"]["active"]>) {
+  const hasSlack = workspaces.length > 0;
+  const hasCredits = balance > 0;
+  const steps = [
+    {
+      title: "Add Carl to Slack",
+      done: hasSlack,
+      href: canInstall ? "/slack/install" : undefined,
+      action: hasSlack ? "Add another workspace" : "Add to Slack",
+      detail: !hasSlack && !canInstall ? "An organization owner or admin can add Carl." : undefined,
+      slackConsent: true,
+    },
+    {
+      title: "Add credits",
+      done: hasCredits,
+      href: hasCredits ? undefined : "#credits",
+      action: "Choose a credit pack",
+      detail: "Pay by card through Stripe. Carl only spends prepaid credit.",
+    },
+    {
+      title: "Connect GitHub (optional)",
+      done: Boolean(github?.length),
+      href: github && canInstall ? "/github/install" : undefined,
+      action: "Install GitHub App",
+      detail: github
+        ? "Let Carl open pull requests from Slack."
+        : "GitHub is currently unavailable.",
+    },
+  ];
+  const next = steps.find((step) => !step.done && step.href);
+  return (
+    <section className="card" aria-labelledby="setup-title">
+      <h2 id="setup-title">Set up Carl</h2>
+      <ol className="setup-steps">
+        {steps.map((step) => (
+          <li key={step.title} aria-current={step === next ? "step" : undefined}>
+            <div className="card-head">
+              <div>
+                <h3>{step.title}</h3>
+                {step.detail && <p className="fine">{step.detail}</p>}
+              </div>
+              {step.done ? (
+                <span className="step-done">
+                  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                    <path
+                      d="M3.5 8.5l3 3 6-7"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="sr-only">Done</span>
+                </span>
+              ) : (
+                <span className="fine">{step === next ? "Next" : "To do"}</span>
+              )}
+            </div>
+            {step.href && step.slackConsent && (
+              <form method="post" action={step.href}>
+                <button
+                  className={`btn ${step === next ? "accent" : "ghost"}`}
+                  name="channel_learning"
+                  value="allow"
+                  type="submit"
+                >
+                  {step.action}
+                </button>
+              </form>
+            )}
+            {step.href && !step.slackConsent && (
+              <a className={`btn ${step === next ? "accent" : "ghost"}`} href={step.href}>
+                {step.action}
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Keep the banner on screen when only its query params are cleared. */
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const clearedParams =
+    !formMethod && currentUrl.pathname === nextUrl.pathname && nextUrl.search === "";
+  return clearedParams ? false : defaultShouldRevalidate;
+}
+
+export default function Dashboard({ loaderData }: Route.ComponentProps) {
+  const { active, checkout, error, installed, github, slackUrl } = loaderData;
+  // Banners are one-time feedback: drop their query params so a reload doesn't show them again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.size > 0) setSearchParams({}, { replace: true, preventScrollReset: true });
+  }, [searchParams, setSearchParams]);
+  return (
+    <>
+      <title>Credits and workspaces | Carl</title>
+      <div className="card-head">
+        <h1>Credits and workspaces</h1>
+        <form method="post">
+          <button type="submit" className="linkbtn">
+            Sign out
+          </button>
+        </form>
+      </div>
+      {checkout === "success" && (
+        <p className="alert ok" role="status">
+          Payment received. Credits will appear once Stripe confirms the payment.
+        </p>
+      )}
+      {checkout === "cancelled" && (
+        <p className="alert" role="status">
+          Checkout cancelled.
+        </p>
+      )}
+      {installed && (
+        <div className="alert ok row spread">
+          <span role="status">Slack workspace connected.</span>
+          {slackUrl && (
+            <a className="btn ghost" href={slackUrl}>
+              Open Carl in Slack
+            </a>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="alert danger" role="alert">
+          {errors[error]}
+        </p>
+      )}
+      {github && active?.github && (
+        <p className="alert ok" role="status">
+          GitHub installation connected.
+        </p>
+      )}
+      {active ? (
+        <>
+          <SetupChecklist {...active} />
+          <section id="credits" className="card" aria-labelledby="balance-title">
+            <div className="card-head">
+              <h2 id="balance-title" className="eyebrow">
+                Balance
+              </h2>
+              <a className="linkbtn" href="/app/usage">
+                Usage history
+              </a>
+            </div>
+            <p className="balance">{formatUsd(active.balance)}</p>
+            <div className="packs">
+              {CREDIT_PACKS.map((pack) => (
+                <form key={pack} method="post" action="/billing/checkout">
+                  <button className="btn ghost" name="pack" value={pack} type="submit">
+                    Add {formatUsd(pack).replace(/\.00$/, "")}
+                  </button>
+                </form>
+              ))}
+            </div>
+          </section>
+          <section className="card" aria-labelledby="workspaces-title">
+            <div className="card-head">
+              <h2 id="workspaces-title" className="eyebrow">
+                Slack workspaces
+              </h2>
+            </div>
+            {active.workspaces.length ? (
+              <ul className="workspaces">
+                {active.workspaces.map(({ teamId, teamName, installedAt }) => {
+                  const date = new Date(installedAt).toISOString().slice(0, 10);
+                  return (
+                    <li key={teamId}>
+                      <span>{teamName ?? teamId}</span>
+                      <time dateTime={date}>Connected {date}</time>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="empty">No workspaces connected yet.</p>
+            )}
+          </section>
+          {active.github && (
+            <section className="card" aria-labelledby="github-title">
+              <div className="card-head">
+                <h2 id="github-title" className="eyebrow">
+                  GitHub
+                </h2>
+              </div>
+              {active.github.length ? (
+                <ul className="workspaces">
+                  {active.github.map(({ installationId, accountLogin, linkedAt }) => {
+                    const date = new Date(linkedAt).toISOString().slice(0, 10);
+                    return (
+                      <li key={installationId}>
+                        <span>{accountLogin}</span>
+                        <time dateTime={date}>Connected {date}</time>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="empty">No GitHub accounts connected yet.</p>
+              )}
+              <p className="fine">
+                Carl opens pull requests on the repositories you choose. It never merges.
+              </p>
+            </section>
+          )}
+        </>
+      ) : (
+        <p className="alert" role="status">
+          Your session has no active organization. Sign out and sign in again.
+        </p>
+      )}
+    </>
+  );
+}

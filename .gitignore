@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+dist/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+*.log
+.DS_Store
+# internal research notes, not for the public repo
+research/
+coverage/
+.turbo/
+.react-router/
+.briefs/

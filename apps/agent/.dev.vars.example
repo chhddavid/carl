@@ -1,0 +1,36 @@
+# Self-host and shared settings
+# Basic Information → App Credentials → Signing Secret in the Slack app settings.
+SLACK_SIGNING_SECRET=
+# OAuth & Permissions → Bot User OAuth Token after installing the Slack app.
+SLACK_BOT_TOKEN=
+# API Keys in the Claude Console.
+ANTHROPIC_API_KEY=
+# API Keys in OpenRouter. Required when MODEL_PROVIDER is openrouter.
+OPENROUTER_API_KEY=
+
+# Uncomment both lines to use a free OpenRouter model for local development.
+# MODEL_PROVIDER=openrouter
+# MODEL_ID=google/gemma-4-31b-it:free
+
+# Hosted settings (use .dev.vars.hosted and leave SLACK_BOT_TOKEN empty)
+# Shared Slack token key. Generate with openssl rand -base64 32.
+SLACK_TOKEN_ENCRYPTION_KEY=
+# Usage fee in basis points.
+CARL_FEE_BPS=
+# Optional HTTPS base URL of the Cloudflare AI Gateway.
+AI_GATEWAY_BASE_URL=
+# Optional HTTPS base URL of the hosted web app.
+CARL_WEB_URL=
+
+# GitHub App settings for coding in either mode.
+# Numeric ID of the GitHub App.
+GITHUB_APP_ID=
+# PKCS#8 PEM key for the GitHub App. Escaped newlines are accepted.
+GITHUB_APP_PRIVATE_KEY=
+# URL slug of the GitHub App.
+GITHUB_APP_SLUG=
+
+# Optional MCP connections (both modes).
+CARL_AGENT_URL=
+MCP_TOKEN_ENCRYPTION_KEY=
+MCP_ALLOW_PRIVATE_HOSTS=

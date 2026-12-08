@@ -1,0 +1,56 @@
+# 0018: Paid before use; we never carry a user's cost
+
+- Status: Proposed
+- Date: 2026-12-02
+- Deciders: Ikem
+- Amends: [0008](0008-models-and-metering.md) (hosted billing), SCOPE capability 16 (free starter credits)
+
+## Context
+Free starter credits invite abuse: every sign-up can spend our money on model tokens and sandbox time before we know who they are. Agent tasks also have open-ended cost, so a balance check before a call is not enough; a call can overspend the balance while it runs.
+
+## Decision
+
+### Sign-up (hosted, on `apps/web`)
+1. Sign in with Slack.
+2. Stripe Checkout buying a credit pack: **$10, $25 or $50** (minimum $10). Apple Pay, Google Pay and Link appear in Checkout, so paying is one click for most people. The card is saved for optional auto top-up with `payment_intent_data.setup_future_usage`.
+3. Add to Slack, which links the workspace to the org.
+
+Target: three clicks or fewer after Slack sign-in.
+
+### No usage without a positive balance
+- Before every model call, sandbox session or paid tool call, Carl **reserves the maximum possible cost** against the balance:
+  - model calls: estimated input tokens plus `maxOutputTokens`, priced at the model's rates
+  - sandbox sessions: the instance's rates times the session time limit
+- `maxOutputTokens` and the sandbox runtime are **hard caps**, so the actual cost cannot exceed the reservation.
+- Afterwards Carl **settles** to the actual cost and **releases** the remainder.
+- The balance can never go below zero. The database enforces this with a `CHECK (available_micro_usd >= 0)` constraint, and the reserve is one atomic batch, so concurrent reservations cannot overdraw it.
+- If a provider ever reports more usage than reserved, the charge is clamped to the reservation, the overrun is logged as an error, and we absorb it.
+
+### Pricing
+- Price = provider cost + a published fee, set by `CARL_FEE_BPS` (basis points). Whether it is 10% or 20% is still open.
+- The smallest pack must cover Stripe's fee out of our fee. Config parsing checks this at startup. With Stripe's US card fee of 2.9% + $0.30, a $10 pack costs us $0.59, and a 10% fee on $10 of usage earns about $0.91.
+- The balance is credited **only** from a verified `checkout.session.completed` webhook with `payment_status = "paid"` (and `checkout.session.async_payment_succeeded`), idempotent by Checkout Session ID.
+
+### Ledger
+- One ledger per org, in **integer micro-USD** (1 USD = 1,000,000). No floats anywhere in money code.
+- Append-only, enforced by database triggers that reject updates and deletes.
+- Entry kinds: `topup`, `reserve`, `settle`, `release`, `refund`.
+- Every row records the member, the task, the price table version and an idempotency key.
+
+### Limits and reports
+Spend limits per member and usage reports (ADR 0011) sit on top of the balance. There is still no price on any message.
+
+In hosted mode, the WorkspaceAgent checks the member limit, reserves in the D1 org ledger, and copies the same reserve entry into its own SQLite ledger, all in one serialized step. When the reservation settles or is released, it copies the terminal entry D1 recorded. The D1 org ledger stays the source of truth for money; the workspace copy is used only for member limits and reports.
+
+### Self-host
+The self-host `BillingGate` uses the same reservation flow and ledger against an optional monthly cap and per-member limits, with no balance and no Stripe.
+
+## Consequences
+- We never carry a user's model or sandbox cost.
+- Reservations make Carl refuse a task that the balance cannot cover in the worst case, even if the actual cost would have fit. Sizing `maxOutputTokens` per task keeps this rare.
+- The "balance never goes negative" invariant is the most important property in the codebase. It is covered by property tests and a coverage gate of 90% on metering and billing.
+
+## Alternatives considered
+- Free starter credits (SCOPE capability 16): good for distribution, but it pays for abuse.
+- Postpaid monthly invoices: we would carry the cost and the bad debt.
+- Checking the balance before a call without reserving: overspends on long or parallel tasks.

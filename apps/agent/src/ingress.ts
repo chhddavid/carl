@@ -1,0 +1,174 @@
+import { SignatureError, ValidationError } from "@carl/core";
+import type { WorkspaceId } from "@carl/core";
+import { parseSlackEvent, readSlackRetry, verifySignature } from "@carl/slack";
+import { getAgentByName } from "agents";
+import { Hono } from "hono";
+import { mascotUrl, publishHome } from "./home-tab.js";
+import { routeInteraction } from "./interactivity/router.js";
+import { queueJob, threadAgentName, withinAckBudget } from "./job.js";
+import { mcpRoutes } from "./mcp/routes.js";
+import { setup } from "./setup.js";
+import { agentConfig, agentLogger, errorCode } from "./wiring/config.js";
+import { modeServices } from "./wiring/mode.js";
+import { slackPlatform } from "./wiring/slack.js";
+
+const noRetry = { "x-slack-no-retry": "1" };
+
+export const ingress = new Hono<{ Bindings: Env }>();
+ingress.route("/", setup);
+ingress.route("/", mcpRoutes);
+
+async function readSignedBody(request: Request, secret: string) {
+  const body = new TextDecoder().decode(await request.arrayBuffer());
+  await verifySignature(body, request.headers, secret);
+  return body;
+}
+
+ingress.onError((error, context) => {
+  if (error instanceof SignatureError) return context.text("Invalid signature", 401, noRetry);
+  if (error instanceof ValidationError || error instanceof SyntaxError) {
+    return context.text("Invalid Slack request", 400, noRetry);
+  }
+  agentLogger().error("slack.request.failed", { code: errorCode(error) });
+  return context.text("Carl is temporarily unavailable", 503);
+});
+
+ingress.post("/slack/events", async (context) => {
+  const startedAt = Date.now();
+  const config = agentConfig(context.env);
+  const rawBody = await readSignedBody(context.req.raw, config.SLACK_SIGNING_SECRET);
+  const payload: unknown = JSON.parse(rawBody);
+  const event = parseSlackEvent(payload);
+  if (event.kind === "challenge") return context.text(event.challenge);
+
+  const logger = agentLogger(config.LOG_LEVEL);
+  const slack = () => slackPlatform(context.env, config, logger);
+  // Agent surface events do small Durable Object and Slack calls after the acknowledgement.
+  const later = (name: string, workspaceId: WorkspaceId, work: () => Promise<unknown>) => {
+    context.executionCtx.waitUntil(
+      work().catch((error: unknown) => {
+        logger.warn(name, { workspaceId, code: errorCode(error) });
+      }),
+    );
+    return context.text("OK");
+  };
+  if (event.kind === "home_opened") {
+    const home = { env: context.env, config, logger, mascotUrl: mascotUrl(context.req.url) };
+    return later("slack.home.failed", event.workspaceId, () =>
+      publishHome(home, event.workspaceId, event.userId),
+    );
+  }
+  if (event.kind === "context_changed") {
+    const { workspaceId, userId, viewedChannelId } = event;
+    return later("slack.context.failed", workspaceId, async () => {
+      const workspace = await getAgentByName(context.env.WORKSPACE_AGENT, workspaceId);
+      await workspace.recordViewedChannel(workspaceId, userId, viewedChannelId);
+    });
+  }
+  if (event.kind === "messages_opened") {
+    const { workspaceId, userId, channelId, viewedChannelId } = event;
+    return later("slack.prompts.failed", workspaceId, async () => {
+      const workspace = await getAgentByName(context.env.WORKSPACE_AGENT, workspaceId);
+      if (viewedChannelId) {
+        await workspace.recordViewedChannel(workspaceId, userId, viewedChannelId);
+      }
+      const viewed = viewedChannelId ?? (await workspace.viewedChannel(workspaceId, userId));
+      if (!(await workspace.claimSuggestedPrompts(workspaceId, userId, viewed))) return;
+      await slack().setSuggestedPrompts(workspaceId, channelId, viewed);
+    });
+  }
+  if (event.kind === "session_stopped") {
+    const { ref } = event;
+    return later("slack.stop.failed", ref.workspaceId, async () => {
+      const thread = await getAgentByName(context.env.THREAD_AGENT, threadAgentName(ref));
+      const stopped = await thread.stop(ref);
+      logger.info("slack.event.stopped", { workspaceId: ref.workspaceId, stopped });
+    });
+  }
+  if (event.kind === "lifecycle") {
+    const fields = {
+      type: event.type,
+      eventId: event.eventId,
+      workspaceId: event.workspaceId,
+    };
+    logger.info("slack.event.lifecycle", fields);
+    const { removeInstallation } = modeServices(context.env, config);
+    if (event.revokesBot) {
+      try {
+        await withinAckBudget(
+          () => removeInstallation(event.workspaceId, event.occurredAt),
+          startedAt,
+        );
+      } catch (error) {
+        logger.error("slack.event.lifecycle_failed", { ...fields, code: errorCode(error) });
+        return context.text("Carl is temporarily unavailable", 503);
+      }
+    }
+  }
+  const observation =
+    config.CARL_CHANNEL_LEARNING && "observation" in event ? event.observation : undefined;
+  const source = event.kind === "message" ? event.message : observation;
+  if (source) {
+    const retryNum = readSlackRetry(context.req.raw.headers).number;
+    const { eventId, workspaceId } = source;
+    try {
+      const allowed =
+        observation &&
+        (config.CARL_MODE === "selfhost" ||
+          (await withinAckBudget(
+            () => modeServices(context.env, config).learningAllowed(workspaceId),
+            startedAt,
+          )));
+      const jobs = [
+        ...(event.kind === "message"
+          ? [queueJob.parse({ kind: "message", eventId, retryNum, message: event.message })]
+          : []),
+        ...(allowed ? [queueJob.parse({ kind: "knowledge", ...observation, retryNum })] : []),
+      ];
+      const queue = context.env.CARL_JOBS;
+      const [job] = jobs;
+      if (!job) return context.text("OK");
+      await withinAckBudget(async () => {
+        if (jobs.length === 1) await queue.send(job);
+        else await queue.sendBatch(jobs.map((body) => ({ body })));
+      }, startedAt);
+    } catch (error) {
+      logger.error("slack.event.enqueue_failed", {
+        eventId,
+        workspaceId,
+        retryNum,
+        code: errorCode(error),
+      });
+      return context.text("Carl is temporarily unavailable", 503);
+    }
+    logger.info("slack.event.accepted", {
+      eventId,
+      workspaceId,
+      retryNum,
+      ack_ms: Date.now() - startedAt,
+    });
+  }
+  return context.text("OK");
+});
+
+ingress.post("/slack/interactivity", async (context) => {
+  const startedAt = Date.now();
+  const config = agentConfig(context.env);
+  const body = await readSignedBody(context.req.raw, config.SLACK_SIGNING_SECRET);
+  const payload: unknown = JSON.parse(new URLSearchParams(body).get("payload") ?? "");
+  const logger = agentLogger(config.LOG_LEVEL);
+  return routeInteraction(payload, {
+    env: context.env,
+    config,
+    logger,
+    mascotUrl: mascotUrl(context.req.url),
+    startedAt,
+    later: (name, work) => {
+      context.executionCtx.waitUntil(
+        work().catch((error: unknown) => {
+          logger.warn(name, { code: errorCode(error) });
+        }),
+      );
+    },
+  });
+});

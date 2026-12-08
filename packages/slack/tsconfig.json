@@ -1,0 +1,7 @@
+{
+  "extends": "@carl/tsconfig/worker.json",
+  "include": ["src/**/*.ts", "*.config.ts", "test/**/*.ts"],
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node"]
+  }
+}

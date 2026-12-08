@@ -1,0 +1,46 @@
+{
+  "name": "@carl/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint src test vitest.config.ts",
+    "dev": "wrangler dev",
+    "dev:hosted": "wrangler dev --env hosted --persist-to ../../.wrangler/state",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local --env hosted --persist-to ../../.wrangler/state",
+    "deploy": "pnpm -w run deploy",
+    "cf-typegen": "wrangler types --include-runtime false --strict-vars false --env-file .dev.vars.example",
+    "test": "node --env-file=test/wrangler.env ./node_modules/vitest/vitest.mjs run",
+    "deploy:sandbox": "node scripts/deploy-sandbox.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.113",
+    "@carl/billing": "workspace:*",
+    "@carl/config": "workspace:*",
+    "@carl/core": "workspace:*",
+    "@carl/github": "workspace:*",
+    "@carl/metering": "workspace:*",
+    "@carl/slack": "workspace:*",
+    "@cfworker/json-schema": "4.1.7",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "agents": "0.34.1",
+    "ai": "7.0.187",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@carl/testing": "workspace:*",
+    "@carl/tsconfig": "workspace:*",
+    "@cloudflare/vitest-plugin": "^1.10.2",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "@msw/cloudflare": "0.2.0",
+    "jsonc-parser": "3.3.1",
+    "msw": "3.0.8",
+    "vitest": "5.1.2",
+    "wrangler": "4.170.0"
+  }
+}

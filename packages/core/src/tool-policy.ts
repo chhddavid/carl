@@ -1,0 +1,67 @@
+import type { CarlToolName } from "./commands.js";
+import { mcpPresets } from "./mcp/presets.js";
+import type { McpPreset } from "./mcp/presets.js";
+
+/** Off: never offered or run. Auto: runs unattended. Ask: runs after a member approves the call. */
+export type ToolPolicy = "off" | "auto" | "ask";
+
+/**
+ * What a task has seen so far. Untrusted content: connection tool results, and Slack messages
+ * from outside the thread (ChatMessage.context set).
+ */
+export interface PolicyTaskState {
+  readonly readUntrusted: boolean;
+}
+
+/** Facts about one connection tool, from the workspace tool cache. */
+export interface PolicyTool {
+  readonly name: string;
+  /** True also when the tool's annotations failed to parse. */
+  readonly destructiveHint: boolean;
+  /** Has a stored input schema within the size limit. */
+  readonly usableSchema: boolean;
+  /** Admin override from `connection <id> allow|deny <tool>`. */
+  readonly access: "allow" | "deny" | null;
+}
+
+export interface PolicyConnection {
+  readonly preset: McpPreset | null;
+}
+
+/**
+ * The policy for one connection tool (ADR 0028 section 4). A read-only hint alone grants nothing:
+ * only a preset's curated list or an admin's `allow` makes a tool Auto.
+ */
+export function decideToolPolicy(
+  tool: PolicyTool,
+  connection: PolicyConnection,
+  task: PolicyTaskState,
+): ToolPolicy {
+  if (tool.access === "deny" || !tool.usableSchema) return "off";
+  if (tool.destructiveHint) return "ask";
+  const knownRead =
+    (connection.preset !== null && mcpPresets[connection.preset].readOnly.has(tool.name)) ||
+    tool.access === "allow";
+  // Any other tool may write. ADR 0012: after untrusted content every write asks; connection
+  // writes ask in any case, so for them the rule changes nothing today.
+  if (!knownRead && task.readUntrusted) return "ask";
+  return knownRead ? "auto" : "ask";
+}
+
+const carlReads = new Set<CarlToolName>(["list_connections", "list_schedules", "list_memory"]);
+const carlDestructive: Partial<Record<CarlToolName, string>> = {
+  manage_connection: "disconnect",
+  manage_schedule: "delete",
+  change_memory: "delete",
+};
+
+/** The policy for one of Carl's own tools and the action it was called with. */
+export function decideCarlToolPolicy(
+  tool: CarlToolName,
+  action: string | undefined,
+  task: PolicyTaskState,
+): ToolPolicy {
+  if (carlReads.has(tool)) return "auto";
+  if (action !== undefined && carlDestructive[tool] === action) return "ask";
+  return task.readUntrusted ? "ask" : "auto";
+}

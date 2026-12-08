@@ -1,0 +1,167 @@
+import { tool } from "ai";
+import type { ToolSet } from "ai";
+import { z } from "zod";
+import {
+  commandUsage,
+  connectionAction,
+  memoryAction,
+  scheduleAction,
+  toolAccess,
+} from "../commands.js";
+import type { CarlToolName } from "../commands.js";
+import { connectionId } from "../mcp/contracts.js";
+import { mcpPreset } from "../mcp/presets.js";
+import { decideCarlToolPolicy } from "../tool-policy.js";
+import type { PendingCall, ToolGate } from "./approval.js";
+import { toolsEstimate } from "./tool-estimate.js";
+
+/**
+ * Runs Carl's own commands for one task's member, org and conversation. Each method returns the
+ * text the matching command would reply with. Permission rules live behind these methods.
+ * Destructive actions (disconnect, schedule delete, memory delete) run only after approval.
+ */
+export interface CarlCommands {
+  connect(input: { target: string; name?: string; private: boolean }): Promise<string>;
+  listConnections(): Promise<string>;
+  manageConnection(input: {
+    id: string;
+    action: "reconnect" | "enable" | "disable" | "disconnect";
+  }): Promise<string>;
+  setToolAccess(input: { id: string; tool: string; access: "allow" | "deny" }): Promise<string>;
+  createSchedule(input: { request: string }): Promise<string>;
+  listSchedules(): Promise<string>;
+  manageSchedule(input: {
+    id: string;
+    action: "run" | "pause" | "resume" | "delete";
+  }): Promise<string>;
+  remember(input: { fact: string }): Promise<string>;
+  listMemory(): Promise<string>;
+  editMemory(input: { id: number; fact: string }): Promise<string>;
+  deleteMemory(input: { id: number }): Promise<string>;
+}
+
+const scheduleId = z.string().regex(/^[a-z2-7]{6}$/);
+const factId = z.int().positive();
+const fact = z.string().min(1).max(1_000);
+const none = z.object({});
+const same = (usage: string) => `Same as \`${usage}\`.`;
+
+const inputs = {
+  connect: z.object({
+    target: z
+      .string()
+      .min(1)
+      .max(2_048)
+      .describe(`${mcpPreset.options.join(", ")} or a URL`),
+    name: z.string().max(32).optional(),
+    private: z.boolean().optional(),
+  }),
+  list_connections: none,
+  manage_connection: z.object({ id: connectionId, action: connectionAction }),
+  set_tool_access: z.object({
+    id: connectionId,
+    tool: z.string().min(1).max(128),
+    access: toolAccess,
+  }),
+  create_schedule: z.object({ request: z.string().min(1).max(4_000) }),
+  list_schedules: none,
+  manage_schedule: z.object({ id: scheduleId, action: scheduleAction }),
+  remember: z.object({ fact }),
+  list_memory: none,
+  change_memory: z.object({ id: factId, action: memoryAction, fact: fact.optional() }),
+} satisfies Record<CarlToolName, z.ZodType>;
+
+const descriptions: Record<CarlToolName, string> = {
+  connect: `Connect a service: Carl sends the member a setup link. ${same(commandUsage.connect)}`,
+  list_connections: `List connections and IDs. ${same(commandUsage.connections)}`,
+  manage_connection: `${same(commandUsage.manageConnection)} A member approves disconnect first.`,
+  set_tool_access: same(commandUsage.toolAccess),
+  create_schedule: `Draft a reminder or recurring task in the member's words, such as \`${commandUsage.reminder}\` or \`${commandUsage.recurring}\`. The member confirms the draft.`,
+  list_schedules: `List schedules and IDs. ${same(commandUsage.schedules)}`,
+  manage_schedule: `${same(commandUsage.manageSchedule)} A member approves delete first.`,
+  remember: `Save a fact for this conversation. ${same(commandUsage.remember)}`,
+  list_memory: `List saved facts and IDs. ${same(commandUsage.memory)}`,
+  change_memory: `Same as \`${commandUsage.editMemory}\` or \`${commandUsage.deleteMemory}\`. A member approves delete first.`,
+};
+
+/** Runs one Carl tool call. The input is parsed again with the tool's own schema. */
+function runCarlTool(commands: CarlCommands, name: CarlToolName, input: unknown) {
+  switch (name) {
+    case "connect": {
+      const { target, name: alias, private: isPrivate } = inputs.connect.parse(input);
+      return commands.connect({ target, ...(alias ? { name: alias } : {}), private: !!isPrivate });
+    }
+    case "list_connections":
+      return commands.listConnections();
+    case "manage_connection":
+      return commands.manageConnection(inputs.manage_connection.parse(input));
+    case "set_tool_access":
+      return commands.setToolAccess(inputs.set_tool_access.parse(input));
+    case "create_schedule":
+      return commands.createSchedule(inputs.create_schedule.parse(input));
+    case "list_schedules":
+      return commands.listSchedules();
+    case "manage_schedule":
+      return commands.manageSchedule(inputs.manage_schedule.parse(input));
+    case "remember":
+      return commands.remember(inputs.remember.parse(input));
+    case "list_memory":
+      return commands.listMemory();
+    case "change_memory": {
+      const { id, action, fact: text } = inputs.change_memory.parse(input);
+      if (action === "delete") return commands.deleteMemory({ id });
+      if (!text) return Promise.resolve("Give the new text of the fact to edit it.");
+      return commands.editMemory({ id, fact: text });
+    }
+  }
+}
+
+/** Runs a call a member approved, exactly as stored. */
+export function runApprovedCarlCall(
+  commands: CarlCommands,
+  call: Extract<PendingCall, { kind: "carl" }>,
+) {
+  return runCarlTool(commands, call.tool, call.args);
+}
+
+function toolArguments(input: object) {
+  return z
+    .record(z.string(), z.json())
+    .parse(Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)));
+}
+
+/**
+ * Carl's command tools, the same on every step and every task. Each call is decided with
+ * `decideCarlToolPolicy`; an Ask call is held for a member's approval instead of running.
+ */
+export function carlTools(commands: CarlCommands, gate: ToolGate) {
+  const gated = <Input extends object>(name: CarlToolName, inputSchema: z.ZodType<Input>) =>
+    tool({
+      description: descriptions[name],
+      inputSchema,
+      execute: (input: Input, { toolCallId }) => {
+        const action =
+          "action" in input && typeof input.action === "string" ? input.action : undefined;
+        if (decideCarlToolPolicy(name, action, gate) === "ask") {
+          const args = toolArguments(input);
+          return Promise.resolve(gate.hold({ kind: "carl", toolCallId, tool: name, args }));
+        }
+        return runCarlTool(commands, name, input);
+      },
+    });
+  return {
+    connect: gated("connect", inputs.connect),
+    list_connections: gated("list_connections", inputs.list_connections),
+    manage_connection: gated("manage_connection", inputs.manage_connection),
+    set_tool_access: gated("set_tool_access", inputs.set_tool_access),
+    create_schedule: gated("create_schedule", inputs.create_schedule),
+    list_schedules: gated("list_schedules", inputs.list_schedules),
+    manage_schedule: gated("manage_schedule", inputs.manage_schedule),
+    remember: gated("remember", inputs.remember),
+    list_memory: gated("list_memory", inputs.list_memory),
+    change_memory: gated("change_memory", inputs.change_memory),
+  } satisfies Record<CarlToolName, ToolSet[string]>;
+}
+
+/** The tool definitions as the provider receives them, for reservation estimates and size checks. */
+export const carlToolsEstimate = toolsEstimate(descriptions, inputs);

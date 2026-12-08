@@ -1,0 +1,37 @@
+# Architecture decision records
+
+We record every decision that is expensive to reverse, using the short format in [0000-template.md](0000-template.md). A decision starts as **Proposed**, becomes **Accepted** after review, and is never edited after that: a later ADR supersedes it instead.
+
+Facts quoted in these ADRs were verified against official docs on 2026-12-02.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-license.md) | Apache-2.0 license | Proposed |
+| [0002](0002-runtime-cloudflare.md) | Run everything on Cloudflare Workers | Proposed |
+| [0003](0003-repo-layout-and-tooling.md) | One TypeScript Worker package, pnpm, Biome, Vitest | Superseded by 0015, 0021 |
+| [0004](0004-agent-architecture.md) | Agents SDK with a Durable Object per workspace and per thread | Proposed |
+| [0005](0005-chat-platform-adapters.md) | Platform-agnostic core with a thin Slack adapter; Teams in v0.2 | Amended by 0020 |
+| [0006](0006-code-sandbox.md) | Cloudflare Sandbox per thread, optional for self-hosters | Proposed |
+| [0007](0007-integrations-mcp-and-github.md) | Remote MCP for integrations, a native GitHub App for code | Amended by 0020 |
+| [0008](0008-models-and-metering.md) | Vercel AI SDK, BYOK and hosted keys, metering per call | Amended by 0018, 0020 |
+| [0009](0009-data-storage-and-privacy.md) | Tenant data in the workspace Durable Object; no stored Slack messages | Partly superseded by 0029 |
+| [0010](0010-memory.md) | Explicit memory facts, no conversation logs | Partly superseded by 0029 |
+| [0011](0011-cost-visibility.md) | Cost control through spend limits per member and usage reports, never on messages | Accepted |
+| [0012](0012-approvals-and-security.md) | Tool policy (Off, Ask, Auto) and prompt-injection posture | Amended by 0023 |
+| [0013](0013-settings-in-app-home.md) | Settings live in Slack App Home; no web dashboard | Partly superseded by 0019 |
+| [0014](0014-hosted-and-self-host.md) | One codebase for hosted and self-hosted | Superseded by 0016 |
+| [0015](0015-monorepo-shared-packages.md) | Monorepo with shared packages (pnpm + Turborepo) | Proposed |
+| [0016](0016-carl-mode-composition-roots.md) | `CARL_MODE` picks implementations at composition roots; bundled Deploy template | Proposed |
+| [0017](0017-hosted-shared-multi-tenant.md) | Hosted runs as one shared multi-tenant deployment | Proposed |
+| [0018](0018-paid-before-use.md) | Paid before use: prepaid balance, reservations, integer ledger | Proposed |
+| [0019](0019-web-control-plane-and-auth.md) | Hosted-only web control plane with Better Auth and React Router | Proposed |
+| [0020](0020-proven-libraries.md) | Use proven libraries instead of writing our own | Proposed |
+| [0021](0021-engineering-rules-and-quality-gates.md) | Engineering rules, enforced by tooling | Proposed |
+| [0022](0022-hosted-slack-installs-and-tenancy.md) | Hosted Slack installs, encrypted bot tokens, tenant resolution and platform keys | Proposed |
+| [0023](0023-coding-pilot-tool-loop-and-github.md) | Coding pilot: bounded tool loop, GitHub installation tenancy and automatic PRs | Proposed |
+| [0024](0024-one-click-self-host.md) | Deploy self-hosted Carl from the repo root, with coding as an add-on | Proposed |
+| [0025](0025-scheduled-tasks.md) | Scheduled tasks from Slack | Proposed |
+| [0026](0026-mcp-connections.md) | Connect remote MCP servers from Slack | Proposed |
+| [0027](0027-slack-agent-surfaces.md) | Slack agent surfaces: viewed channel, suggested prompts and Stop | Accepted |
+| [0028](0028-tools-at-scale.md) | Tools at scale: commands as tools, tool search, approvals and prompt caching | Proposed |
+| [0029](0029-channel-knowledge-and-proactive-ideas.md) | Public channel knowledge and proactive ideas | Proposed |

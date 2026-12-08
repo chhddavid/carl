@@ -1,0 +1,9 @@
+{
+  "extends": "@carl/tsconfig/worker.json",
+  "include": ["app", "src", "test", "workers", "*.config.ts", ".react-router/types/**/*"],
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "rootDirs": [".", ".react-router/types"],
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node", "vite/client"]
+  }
+}

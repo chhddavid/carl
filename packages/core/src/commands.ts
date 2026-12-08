@@ -1,0 +1,47 @@
+import { z } from "zod";
+import { mcpPreset } from "./mcp/presets.js";
+
+/**
+ * Carl's text commands. The exact parsers, their help text and the model tool descriptions are
+ * all built from these, so the tools can't drift from what a member can type.
+ */
+export const connectionAction = z.enum(["reconnect", "enable", "disable", "disconnect"]);
+export const toolAccess = z.enum(["allow", "deny"]);
+export const scheduleAction = z.enum(["run", "pause", "resume", "delete"]);
+export const memoryAction = z.enum(["edit", "delete"]);
+
+const presets = mcpPreset.options.join("|");
+const connectionActions = connectionAction.options.join("|");
+
+export const commandUsage = {
+  connect: `connect <${presets}|URL> [as <name>] [private]`,
+  connections: "connections",
+  manageConnection: `${connectionActions} <id>`,
+  toolAccess: `connection <id> ${toolAccess.options.join("|")} <tool>`,
+  reminder: "remind me tomorrow at 9am to send the invoice",
+  recurring: "every Monday at 9 post a summary",
+  schedules: "schedules",
+  manageSchedule: `schedule ${scheduleAction.options.join("|")} <id>`,
+  remember: "remember that <fact>",
+  memory: "memory",
+  editMemory: "memory edit <ID> <fact>",
+  deleteMemory: "memory delete <ID>",
+};
+
+/** Carl's own commands as model tools. */
+export const carlToolName = z.enum([
+  "connect",
+  "list_connections",
+  "manage_connection",
+  "set_tool_access",
+  "create_schedule",
+  "list_schedules",
+  "manage_schedule",
+  "remember",
+  "list_memory",
+  "change_memory",
+]);
+export type CarlToolName = z.output<typeof carlToolName>;
+
+export const commandInstruction =
+  "Carl has no slash commands. Use your tools for connections, schedules and memory, and never give third-party setup steps for them.";

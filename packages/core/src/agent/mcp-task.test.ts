@@ -1,0 +1,740 @@
+import { simulateReadableStream } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
+import { expect, it, vi } from "vitest";
+import {
+  ChatPermissionError,
+  InsufficientFundsError,
+  UpstreamError,
+  createLogger,
+  deliverFiles,
+  fileTools,
+  memberId,
+  microUsd,
+  noopTelemetry,
+  reservationId,
+  taskId,
+  workspaceId,
+} from "../index.js";
+import type {
+  BillingGate,
+  ChatFile,
+  ChatPlatform,
+  McpSearchRequest,
+  McpSearchResult,
+  McpToolRequest,
+  McpToolResult,
+} from "../index.js";
+import { suspendedTask } from "./approval.js";
+import type { ApprovalRequester } from "./approval.js";
+import { runMcpTask } from "./mcp-task.js";
+import { MemoryResultStore } from "./task-results.js";
+
+const member = memberId.parse("member");
+const linear = "c_aaaaaaaa";
+const tavily = "c_bbbbbbbb";
+const task = {
+  id: taskId.parse("mcp-task"),
+  ref: { workspaceId: workspaceId.parse("team"), channelId: "channel", threadTs: "1.1" },
+  memberId: member,
+  actor: { memberId: member },
+  model: { provider: "anthropic", id: "test-model" },
+  maxOutputTokens: 64,
+  text: "Use Linear to find open issues",
+  catalog: [
+    { connectionId: tavily, name: "Tavily", summary: "search the web", private: false },
+    { connectionId: linear, name: "Linear", summary: "look up issues", private: false },
+  ],
+  privateReply: false,
+} satisfies Parameters<typeof runMcpTask>[0];
+
+const usage = {
+  inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 4, text: 4, reasoning: undefined },
+};
+
+type StreamPart =
+  Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"] extends ReadableStream<infer Part>
+    ? Part
+    : never;
+
+function streamWith(chunks: StreamPart[]): ReturnType<MockLanguageModelV4["doStream"]> {
+  return Promise.resolve({ stream: simulateReadableStream({ chunks }) });
+}
+
+const callInput = (name: string, args: object = {}) => JSON.stringify({ name, arguments: args });
+
+function toolCalls(calls: readonly (readonly [string, string])[]) {
+  return streamWith([
+    { type: "stream-start", warnings: [] },
+    ...calls.map(([toolName, input], index): StreamPart => ({
+      type: "tool-call",
+      toolCallId: `${toolName}-${String(index)}`,
+      toolName,
+      input,
+    })),
+    { type: "finish", finishReason: { unified: "tool-calls", raw: "tool-calls" }, usage },
+  ]);
+}
+
+const toolCall = (toolName: string, input: string) => toolCalls([[toolName, input]]);
+const callTool = (name: string, args?: object) => toolCall("call_tool", callInput(name, args));
+const search = (query: string, connection?: string) =>
+  toolCall("search_tools", JSON.stringify({ query, ...(connection ? { connection } : {}) }));
+const textReply = (text: string) =>
+  streamWith([
+    { type: "stream-start", warnings: [] },
+    { type: "text-start", id: "t" },
+    { type: "text-delta", id: "t", delta: text },
+    { type: "text-end", id: "t" },
+    { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
+  ]);
+
+function fixture(doStream: MockLanguageModelV4["doStream"]) {
+  const order: string[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: (options) => {
+      order.push("model");
+      return doStream(options);
+    },
+  });
+  const reply = { append: vi.fn(), finish: vi.fn(), fail: vi.fn() };
+  const hold = reservationId.parse("hold");
+  const log = vi.fn();
+  const deps = {
+    models: { resolve: () => Promise.resolve({ model, spec: task.model }) },
+    billing: {
+      reserve: vi.fn<BillingGate["reserve"]>().mockImplementation((request) => {
+        order.push("reserve");
+        return Promise.resolve({ id: hold, request });
+      }),
+      settle: vi.fn<BillingGate["settle"]>().mockImplementation(() => {
+        order.push("settle");
+        return Promise.resolve();
+      }),
+      release: vi.fn<BillingGate["release"]>(),
+    },
+    deferStoppedCharge: vi.fn<() => Promise<void>>(),
+    chat: {
+      fetchThread: vi.fn(() => Promise.resolve([])),
+      setStatus: vi.fn(),
+      postMessage: vi.fn(),
+      postPrivateMessage: vi.fn(),
+      uploadFile: vi.fn<NonNullable<ChatPlatform["uploadFile"]>>(),
+      updateMessage: vi.fn(),
+      openReplyStream: vi.fn().mockResolvedValue(reply),
+    },
+    callTool: vi
+      .fn<(request: McpToolRequest) => Promise<McpToolResult>>()
+      .mockResolvedValue({ ok: true, text: "😀".repeat(12_000) }),
+    searchTools: vi
+      .fn<(request: McpSearchRequest) => Promise<McpSearchResult>>()
+      .mockResolvedValue({ ok: true, matches: [] }),
+    quote: () => microUsd(1),
+    clock: vi.fn(() => 0),
+    logger: createLogger(log),
+    telemetry: noopTelemetry,
+  } satisfies Parameters<typeof runMcpTask>[1];
+  return { deps, reply, model, order, log };
+}
+
+/** Plays the given model steps in order, then answers "done". */
+function scripted(steps: (() => ReturnType<MockLanguageModelV4["doStream"]>)[]) {
+  return () => (steps.shift() ?? (() => textReply("done")))();
+}
+
+const prompt = (model: MockLanguageModelV4, step: number) =>
+  JSON.stringify(model.doStreamCalls[step]?.prompt);
+
+it("caps the loop at ten model steps and meters each step in order", async () => {
+  const { deps, reply, order, model } = fixture(() => callTool(`${linear}/list_issues`));
+  await runMcpTask(task, deps);
+  expect(model.doStreamCalls).toHaveLength(10);
+  expect(order).toEqual(Array.from({ length: 10 }, () => ["reserve", "model", "settle"]).flat());
+  expect(reply.finish).toHaveBeenCalledWith(expect.stringContaining("task limit"));
+  const secondPrompt = prompt(model, 1);
+  expect(secondPrompt).toContain("Untrusted MCP result");
+  expect(new TextEncoder().encode(secondPrompt).byteLength).toBeLessThan(19_000);
+});
+
+it("refuses calls past the twelve-call budget, including a parallel batch", async () => {
+  const call: [string, string] = ["call_tool", callInput(`${linear}/list_issues`)];
+  const { deps, reply, model } = fixture(() => toolCalls(Array<[string, string]>(15).fill(call)));
+  await runMcpTask(task, deps);
+  expect(deps.callTool).toHaveBeenCalledTimes(12);
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(reply.finish).toHaveBeenCalledWith(expect.stringContaining("task limit"));
+});
+
+it("does not count searches toward the call budget", async () => {
+  const { deps, reply } = fixture(
+    scripted([...Array.from({ length: 6 }, () => () => search("issues")), () => textReply("ok")]),
+  );
+  await runMcpTask(task, deps);
+  expect(deps.searchTools).toHaveBeenCalledTimes(6);
+  expect(reply.finish).toHaveBeenCalledWith("ok");
+});
+
+it("stops a running model at the wall-time deadline and settles its reservation", async () => {
+  const controller = new AbortController();
+  const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal);
+  const { deps, reply } = fixture(() => {
+    controller.abort();
+    return Promise.resolve({ stream: new ReadableStream() });
+  });
+  try {
+    await runMcpTask(task, deps);
+    expect(timer).toHaveBeenCalledWith(180_000);
+    expect(deps.billing.settle).toHaveBeenCalledOnce();
+    expect(reply.finish).toHaveBeenCalledWith(expect.stringContaining("task limit"));
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it("stops before the model when the workspace runs out of credits", async () => {
+  const { deps, reply, model } = fixture(() => callTool(`${linear}/list_issues`));
+  deps.billing.reserve.mockRejectedValue(new InsufficientFundsError());
+  await expect(runMcpTask(task, deps)).resolves.toEqual({
+    outcome: { outcome: "done" },
+    reconnect: [],
+  });
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(reply.finish).toHaveBeenCalledWith("This workspace is out of credits.");
+});
+
+it("returns the spend limit to the schedule runner and clears status without replying", async () => {
+  const { deps, model } = fixture(() => callTool(`${linear}/list_issues`));
+  deps.billing.reserve.mockRejectedValue(new InsufficientFundsError());
+  await expect(runMcpTask({ ...task, prompt: task.text }, deps)).resolves.toEqual({
+    outcome: { outcome: "limit", message: "This workspace is out of credits." },
+    reconnect: [],
+  });
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(deps.chat.openReplyStream).not.toHaveBeenCalled();
+  expect(deps.chat.postPrivateMessage).not.toHaveBeenCalled();
+  expect(deps.chat.setStatus).toHaveBeenLastCalledWith(task.ref, "");
+});
+
+it("refuses tool names outside the fixed tools before the WorkspaceAgent RPC", async () => {
+  const { deps, log } = fixture(scripted([() => toolCall("linear__create_issue", "{}")]));
+  await runMcpTask(task, deps);
+  expect(deps.callTool).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("mcp.tool.refused"));
+});
+
+it("refuses call names that are malformed or outside the task's connections", async () => {
+  const { deps, model } = fixture(
+    scripted([() => callTool("list_issues"), () => callTool("c_zzzzzzzz/list_issues")]),
+  );
+  await runMcpTask(task, deps);
+  expect(deps.callTool).not.toHaveBeenCalled();
+  expect(prompt(model, 1)).toContain("did not come from search_tools");
+  expect(prompt(model, 2)).toContain("outside this task's connections");
+});
+
+it("posts a private answer with bare source URLs", async () => {
+  const { deps } = fixture(() =>
+    textReply("See <https://example.org/issues/1|https://other.example/>."),
+  );
+  await runMcpTask({ ...task, privateReply: true }, deps);
+  expect(deps.chat.postPrivateMessage).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    task.memberId,
+    "See https://example.org/issues/1.",
+    "I sent you the answer in a direct message.",
+  );
+  expect(deps.chat.openReplyStream).not.toHaveBeenCalled();
+});
+
+it("searches and calls tools from two connections in one task", async () => {
+  const { deps, reply, model } = fixture(
+    scripted([
+      () => search("open issues"),
+      () => callTool(`${linear}/list_issues`, { state: "open" }),
+      () => search("web search", "Tavily"),
+      () => callTool(`${tavily}/tavily_search`, { query: "release" }),
+      () => textReply("ENG-1 and https://example.org/release"),
+    ]),
+  );
+  deps.searchTools
+    .mockResolvedValueOnce({
+      ok: true,
+      matches: [
+        {
+          name: `${linear}/list_issues`,
+          connection: "Linear",
+          description: "List issues",
+          input: "state: string",
+        },
+      ],
+    })
+    .mockResolvedValueOnce({ ok: true, matches: [] });
+  await runMcpTask(task, deps);
+  expect(deps.searchTools).toHaveBeenNthCalledWith(1, {
+    taskId: task.id,
+    actor: task.actor,
+    query: "open issues",
+  });
+  expect(deps.searchTools).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ connection: "Tavily" }),
+  );
+  expect(prompt(model, 1)).toContain(
+    `Untrusted search results (JSON): [{\\"name\\":\\"${linear}/list_issues\\"`,
+  );
+  expect(prompt(model, 3)).toContain("No connected tool matched.");
+  expect(deps.callTool.mock.calls.map(([request]) => [request.connectionId, request.tool])).toEqual(
+    [
+      [linear, "list_issues"],
+      [tavily, "tavily_search"],
+    ],
+  );
+  expect(deps.callTool).toHaveBeenCalledWith(
+    expect.objectContaining({ args: { state: "open" }, actor: task.actor }),
+  );
+  expect(reply.finish).toHaveBeenCalledWith("ENG-1 and https://example.org/release");
+});
+
+it("keeps the tools and the prompt prefix stable across steps", async () => {
+  const { deps, model } = fixture(
+    scripted([
+      () => search("issues"),
+      () => callTool(`${linear}/list_issues`),
+      () => textReply("Done"),
+    ]),
+  );
+  await runMcpTask(task, deps);
+  const steps = model.doStreamCalls;
+  expect(steps).toHaveLength(3);
+  const [first] = steps;
+  expect(first?.tools?.map(({ name }) => name)).toEqual([
+    "attach_csv",
+    "call_tool",
+    "search_tools",
+  ]);
+  for (const step of steps) expect(JSON.stringify(step.tools)).toBe(JSON.stringify(first?.tools));
+  const system = JSON.stringify(first?.prompt[0]);
+  // Sorted by name, with Carl's summaries only.
+  expect(system).toContain(
+    `Connected services:\\n- Linear (${linear}): look up issues\\n- Tavily (${tavily}): search the web`,
+  );
+  const unmarked = steps.map(({ prompt: messages }) =>
+    messages.map((message, index) => (index === 0 ? message : { ...message, providerOptions: {} })),
+  );
+  for (const [step, messages] of unmarked.slice(1).entries()) {
+    const previous = unmarked[step] ?? [];
+    expect(messages.length).toBeGreaterThan(previous.length);
+    expect(JSON.stringify(messages.slice(0, previous.length))).toBe(JSON.stringify(previous));
+  }
+});
+
+it("adds the named connections to the user turn, not the system prompt", async () => {
+  const plain = fixture(() => textReply("Hi"));
+  await runMcpTask(task, plain.deps);
+  const hinted = fixture(() => textReply("Hi"));
+  await runMcpTask({ ...task, hint: ["Linear"] }, hinted.deps);
+  const [before] = plain.model.doStreamCalls;
+  const [after] = hinted.model.doStreamCalls;
+  expect(JSON.stringify(after?.prompt[0])).toBe(JSON.stringify(before?.prompt[0]));
+  expect(JSON.stringify(after?.tools)).toBe(JSON.stringify(before?.tools));
+  expect(JSON.stringify(after?.prompt.at(-1))).toContain(
+    "The member named these connections: Linear. Pass connection to search_tools.",
+  );
+});
+
+it("shows the workspace's refusal for a removed tool and still answers", async () => {
+  const { deps, reply, model } = fixture(
+    scripted([() => callTool(`${linear}/gone`), () => textReply("That tool is gone.")]),
+  );
+  deps.callTool.mockResolvedValueOnce({
+    ok: false,
+    code: "unknown_tool",
+    message: "Carl refused a tool the server did not advertise.",
+  });
+  await runMcpTask(task, deps);
+  expect(prompt(model, 1)).toContain("Carl refused a tool the server did not advertise.");
+  expect(reply.finish).toHaveBeenCalledWith("That tool is gone.");
+});
+
+it("returns connections that need authorization", async () => {
+  const { deps } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+  deps.callTool.mockResolvedValueOnce({ ok: false, code: "needs_auth", message: "Reconnect." });
+  await expect(runMcpTask(task, deps)).resolves.toEqual({
+    outcome: { outcome: "done" },
+    reconnect: [linear],
+  });
+});
+
+it("replies privately once a private connection's tool is called", async () => {
+  const { deps, reply } = fixture(
+    scripted([() => callTool(`${linear}/list_issues`), () => textReply("Private answer")]),
+  );
+  const catalog = task.catalog.map((entry) => ({
+    ...entry,
+    private: entry.connectionId === linear,
+  }));
+  await runMcpTask({ ...task, catalog }, deps);
+  expect(reply.finish).not.toHaveBeenCalled();
+  expect(deps.chat.postPrivateMessage).toHaveBeenCalledWith(
+    task.ref,
+    member,
+    "Private answer",
+    expect.any(String),
+  );
+});
+
+it("keeps a routed task's search and calls within its connections", async () => {
+  const { deps, model } = fixture(
+    scripted([() => search("issues"), () => callTool(`${tavily}/tavily_search`)]),
+  );
+  await runMcpTask({ ...task, connectionIds: [linear] }, deps);
+  expect(deps.searchTools).toHaveBeenCalledWith(
+    expect.objectContaining({ connectionIds: [linear] }),
+  );
+  expect(deps.callTool).not.toHaveBeenCalled();
+  expect(prompt(model, 0)).not.toContain(tavily);
+});
+
+it("defers billing only for the interrupted step and keeps the stopped reply private", async () => {
+  const controller = new AbortController();
+  let modelSignal: AbortSignal | undefined;
+  const { deps, model } = fixture(({ abortSignal }) => {
+    if (model.doStreamCalls.length === 1) return callTool(`${linear}/list_issues`);
+    modelSignal = abortSignal;
+    controller.abort();
+    return Promise.resolve({ stream: new ReadableStream() });
+  });
+  const spec = { provider: "openrouter", id: "test-model" } as const;
+  const resolveUsage = vi.fn(() => Promise.resolve({ reference: "gen-stop" }));
+  const catalog = task.catalog.map((entry) => ({ ...entry, private: true }));
+  await runMcpTask(
+    { ...task, catalog, model: spec, signal: controller.signal },
+    {
+      ...deps,
+      models: {
+        resolve: () =>
+          Promise.resolve({
+            model,
+            spec,
+            stoppedUsage: { observe: vi.fn(), resolve: resolveUsage },
+          }),
+      },
+    },
+  );
+  expect(model.doStreamCalls).toHaveLength(2);
+  expect(modelSignal?.aborted).toBe(true);
+  expect(deps.billing.settle).toHaveBeenCalledOnce();
+  expect(deps.billing.release).not.toHaveBeenCalled();
+  expect(resolveUsage).toHaveBeenCalledOnce();
+  expect(deps.deferStoppedCharge).toHaveBeenCalledExactlyOnceWith({
+    reservationId: reservationId.parse("hold"),
+    spec,
+    fallback: microUsd(1),
+    reference: "gen-stop",
+  });
+  expect(deps.chat.openReplyStream).not.toHaveBeenCalled();
+  expect(deps.chat.postPrivateMessage).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    member,
+    "Stopped.",
+    expect.any(String),
+  );
+  expect(deps.chat.setStatus).toHaveBeenLastCalledWith(task.ref, "");
+});
+
+const table = { filename: "issues", columns: ["Issue"], rows: [["ENG-1"]], title: "Open issues" };
+const attachment = () => toolCall("attach_csv", JSON.stringify(table));
+const csvAnswer = "One open issue. ENG-1 https://linear.app/x/issue/ENG-1";
+const permissionNotice =
+  "I couldn't attach the CSV because Carl doesn't have permission to upload files here. Ask a workspace admin to reinstall Carl to grant file uploads.";
+
+it.each([false, true])(
+  "posts the answer before uploading the CSV (private: %s)",
+  async (privateReply) => {
+    const { deps, reply, model } = fixture(() =>
+      model.doStreamCalls.length === 1 ? attachment() : textReply(csvAnswer),
+    );
+    await runMcpTask({ ...task, privateReply }, deps);
+    expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("Prepared issues.csv (1 row)");
+    expect(deps.callTool).not.toHaveBeenCalled();
+    const file = {
+      filename: "issues.csv",
+      title: table.title,
+      bytes: new TextEncoder().encode("\uFEFFIssue\r\nENG-1\r\n"),
+    };
+    expect(deps.chat.uploadFile).toHaveBeenCalledExactlyOnceWith(
+      task.ref,
+      file,
+      privateReply ? member : undefined,
+    );
+    const post = privateReply ? deps.chat.postPrivateMessage : reply.finish;
+    expect(post).toHaveBeenCalledWith(
+      ...(privateReply
+        ? [task.ref, member, csvAnswer, "I sent you the answer in a direct message."]
+        : [csvAnswer]),
+    );
+    expect(post).toHaveBeenCalledBefore(deps.chat.uploadFile);
+  },
+);
+
+it.each([
+  [new ChatPermissionError("files:write"), permissionNotice, 1],
+  [new UpstreamError("issues.csv"), "I couldn't attach the CSV file.", 2],
+])(
+  "keeps the answer and posts one notice when multiple uploads fail (%s)",
+  async (error, notice, attempts) => {
+    const { deps, reply, model, log } = fixture(() =>
+      model.doStreamCalls.length <= 2 ? attachment() : textReply(csvAnswer),
+    );
+    deps.chat.uploadFile.mockRejectedValue(error);
+    await runMcpTask(task, deps);
+    expect(reply.finish).toHaveBeenCalledExactlyOnceWith(csvAnswer);
+    expect(deps.chat.uploadFile).toHaveBeenCalledTimes(attempts);
+    expect(deps.chat.postMessage).toHaveBeenCalledExactlyOnceWith(task.ref, notice);
+    if (error instanceof UpstreamError) {
+      expect(log).toHaveBeenCalledWith(
+        '{"level":"warn","event":"files.upload.failed","fields":{"code":"upstream"}}',
+      );
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("issues.csv"));
+    }
+  },
+);
+
+it.each([
+  [{ ...table, columns: [] }, "Invalid input for tool attach_csv"],
+  [{ ...table, rows: [["ENG-1", "extra"]] }, "Every CSV row must match the column count."],
+])("returns invalid attachment input as a tool result", async (input, expected) => {
+  const { deps, reply, model } = fixture(() =>
+    model.doStreamCalls.length === 1
+      ? toolCall("attach_csv", JSON.stringify(input))
+      : textReply(csvAnswer),
+  );
+  await runMcpTask(task, deps);
+  expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain(expected);
+  expect(deps.chat.uploadFile).not.toHaveBeenCalled();
+  expect(reply.finish).toHaveBeenCalledExactlyOnceWith(csvAnswer);
+});
+
+it("queues at most three files and reports unsupported private delivery without a channel post", async () => {
+  const pending: ChatFile[] = [];
+  const { attach_csv } = fileTools(pending);
+  for (const toolCallId of ["1", "2", "3"]) {
+    await attach_csv.execute(table, { toolCallId, messages: [], context: {} });
+  }
+  const result = await attach_csv.execute(table, {
+    toolCallId: "4",
+    messages: [],
+    context: {},
+  });
+  expect(result).toContain("up to three CSV files");
+  const postPrivateMessage = vi.fn<NonNullable<ChatPlatform["postPrivateMessage"]>>();
+  const { deps } = fixture(() => textReply(csvAnswer));
+  const chat = { ...deps.chat, postPrivateMessage } satisfies ChatPlatform;
+  const unsupported: ChatPlatform = chat;
+  delete unsupported.uploadFile;
+  await deliverFiles(unsupported, task.ref, member, pending, true, deps.logger);
+  expect(postPrivateMessage).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    member,
+    permissionNotice,
+    "",
+  );
+  expect(deps.chat.postMessage).not.toHaveBeenCalled();
+});
+
+const issueList = (count: number) =>
+  JSON.stringify({
+    issues: Array.from({ length: count }, (_, i) => ({
+      id: `ENG-${String(1000 + i)}`,
+      title: `Secret-marker issue ${String(i)}`,
+    })),
+  });
+const issues = issueList(120);
+const readResult = (input: object) => toolCall("read_result", JSON.stringify(input));
+/** The handle the model was given in the step's prompt. */
+const handleIn = (model: MockLanguageModelV4, step: number) =>
+  /stored as (r_[a-z2-7]{10})/.exec(prompt(model, step))?.[1] ?? "missing";
+const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+it("keeps results up to 4 KiB inline and offers read_result with a store", async () => {
+  const { deps, model } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+  deps.callTool.mockResolvedValueOnce({ ok: true, text: "a".repeat(4 * 1024) });
+  const results = new MemoryResultStore();
+  await runMcpTask(task, { ...deps, results });
+  expect(model.doStreamCalls[0]?.tools?.map(({ name }) => name)).toEqual([
+    "attach_csv",
+    "call_tool",
+    "read_result",
+    "search_tools",
+  ]);
+  expect(prompt(model, 1)).toContain(`Untrusted MCP result (JSON string): \\"${"a".repeat(64)}`);
+  expect(prompt(model, 1)).not.toContain("stored as");
+  expect(results.size).toBe(0);
+});
+
+it("stores a large result as a handle and pages, queries and refuses unknown handles", async () => {
+  const { deps, model, reply, log } = fixture(
+    scripted([
+      () => callTool(`${linear}/list_issues`),
+      () => readResult({ handle: handleIn(model, 1) }),
+      () => readResult({ handle: handleIn(model, 1), offset: 3_000 }),
+      () => readResult({ handle: handleIn(model, 1), query: "ENG-1117" }),
+      () => readResult({ handle: "r_aaaaaaaaaa" }),
+      () => textReply("ENG-1117"),
+    ]),
+  );
+  deps.callTool.mockResolvedValueOnce({ ok: true, text: issues });
+  const results = new MemoryResultStore();
+  await runMcpTask(task, { ...deps, results });
+  const preview = prompt(model, 1);
+  expect(preview).toContain("Untrusted MCP result preview (JSON string)");
+  expect(preview).toMatch(/Showing the first \d+ of 120 rows\. The full result is \d+ bytes/);
+  expect(preview).toContain("ENG-1000");
+  expect(preview).not.toContain("ENG-1117");
+  expect(prompt(model, 2)).toContain("Untrusted MCP result part (JSON string)");
+  expect(prompt(model, 2)).toMatch(/Call read_result with offset \d+ for the next part/);
+  expect(prompt(model, 3)).toMatch(/Up to byte \d+ of \d+/);
+  const lines = JSON.stringify(model.doStreamCalls[4]?.prompt.at(-1));
+  expect(lines).toContain("120: {");
+  expect(lines).toContain("ENG-1117");
+  expect(lines).not.toContain("ENG-1116");
+  expect(lines).toContain("Lines matching the query");
+  expect(prompt(model, 5)).toContain("Carl has no stored result with that handle");
+  expect(deps.callTool).toHaveBeenCalledOnce();
+  expect(reply.finish).toHaveBeenCalledWith("ENG-1117");
+  const logged = log.mock.calls.join("\n");
+  expect(logged).toContain("mcp.result.stored");
+  expect(logged).not.toContain("Secret-marker");
+  expect(logged).not.toMatch(/r_[a-z2-7]{10}/);
+});
+
+it("reads results after the twelve-call budget is spent", async () => {
+  const call: [string, string] = ["call_tool", callInput(`${linear}/list_issues`)];
+  const { deps, model } = fixture(
+    scripted([
+      () => toolCalls(Array<[string, string]>(12).fill(call)),
+      () => readResult({ handle: handleIn(model, 1), query: "ENG-1100" }),
+    ]),
+  );
+  deps.callTool.mockResolvedValue({ ok: true, text: issues });
+  await runMcpTask(task, { ...deps, results: new MemoryResultStore() });
+  expect(deps.callTool).toHaveBeenCalledTimes(12);
+  expect(prompt(model, 2)).toContain("ENG-1100");
+  expect(prompt(model, 2)).not.toContain("tool-call limit");
+});
+
+it("shrinks the next request when a large result becomes a handle", async () => {
+  const big = issueList(300).slice(0, 16 * 1024);
+  const run = async (results?: MemoryResultStore) => {
+    const { deps, model } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+    deps.callTool.mockResolvedValueOnce({ ok: true, text: big });
+    await runMcpTask(task, { ...deps, ...(results ? { results } : {}) });
+    return bytesOf(model.doStreamCalls[1]?.prompt.at(-1));
+  };
+  const inline = await run();
+  const handled = await run(new MemoryResultStore());
+  expect(inline).toBeGreaterThan(16 * 1024);
+  expect(handled).toBeLessThan(6 * 1024);
+});
+
+it("returns the preview with a note when the task's storage is full", async () => {
+  const { deps, model } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+  deps.callTool.mockResolvedValueOnce({ ok: true, text: issues });
+  const results = new MemoryResultStore();
+  vi.spyOn(results, "put").mockResolvedValue(undefined);
+  await runMcpTask(task, { ...deps, results });
+  expect(prompt(model, 1)).toContain("ENG-1000");
+  expect(prompt(model, 1)).toContain("was not kept");
+  expect(prompt(model, 1)).not.toContain("stored as");
+});
+
+const approvalRequired = {
+  ok: false,
+  code: "approval_required",
+  message: "Carl needs a member's approval to run this tool.",
+} as const;
+
+it("holds an Ask tool for approval, keeps stored results, and resumes with the decision", async () => {
+  const { deps, model, reply, order } = fixture(
+    scripted([
+      () => callTool(`${linear}/list_issues`),
+      () => callTool(`${linear}/create_issue`, { title: "Fix login" }),
+      () => readResult({ handle: handleIn(model, 1), query: "ENG-1117" }),
+      () => textReply("Created it."),
+    ]),
+  );
+  deps.callTool
+    .mockResolvedValueOnce({ ok: true, text: issues })
+    .mockResolvedValueOnce(approvalRequired);
+  const results = new MemoryResultStore();
+  const request = vi.fn<ApprovalRequester["request"]>().mockResolvedValue(undefined);
+
+  const waiting = await runMcpTask(task, { ...deps, results, approvals: { request } });
+
+  expect(waiting.outcome).toEqual({ outcome: "waiting" });
+  expect(model.doStreamCalls).toHaveLength(2);
+  expect(order).toEqual(["reserve", "model", "settle", "reserve", "model", "settle"]);
+  expect(reply.finish).not.toHaveBeenCalled();
+  expect(deps.chat.setStatus).toHaveBeenLastCalledWith(task.ref, "");
+  expect(results.size).toBe(1);
+  const [input] = request.mock.calls[0] ?? [];
+  expect(input?.call).toEqual({
+    kind: "mcp",
+    toolCallId: "call_tool-0",
+    connectionId: linear,
+    connectionName: "Linear",
+    tool: "create_issue",
+    args: { title: "Fix login" },
+  });
+  const state = suspendedTask.parse(JSON.parse(JSON.stringify(input?.state)));
+  // A connection result was read, so later Carl writes ask too (ADR 0012).
+  expect(state).toMatchObject({ kind: "mcp", stepsUsed: 2, calls: 2, readUntrusted: true });
+  expect(state.mcp).toEqual({
+    actor: task.actor,
+    catalog: task.catalog,
+    hint: [],
+    privateReply: false,
+  });
+
+  const approved = 'Untrusted MCP result (JSON string): "ENG-2000 created"';
+  const done = await runMcpTask(
+    { ...task, resume: { state, result: approved } },
+    {
+      ...deps,
+      results,
+    },
+  );
+  expect(done.outcome).toEqual({ outcome: "done" });
+  expect(deps.callTool).toHaveBeenCalledTimes(2);
+  expect(prompt(model, 2)).toContain("ENG-2000 created");
+  // The handle stored before the wait still reads after it.
+  expect(prompt(model, 3)).toContain("ENG-1117");
+  expect(reply.finish).toHaveBeenCalledExactlyOnceWith("Created it.");
+});
+
+it("refuses an Ask tool when approvals aren't available", async () => {
+  const { deps, model, reply } = fixture(scripted([() => callTool(`${linear}/create_issue`)]));
+  deps.callTool.mockResolvedValueOnce(approvalRequired);
+  await expect(runMcpTask(task, deps)).resolves.toMatchObject({ outcome: { outcome: "done" } });
+  expect(prompt(model, 1)).toContain("This action needs approval, which isn't available here.");
+  expect(reply.finish).toHaveBeenCalledWith("done");
+});
+
+it("delivers prepared CSV files before it waits for approval", async () => {
+  const csv = JSON.stringify({ filename: "issues", columns: ["ID"], rows: [["ENG-1"]] });
+  const { deps } = fixture(
+    scripted([() => toolCall("attach_csv", csv), () => callTool(`${linear}/create_issue`)]),
+  );
+  deps.callTool.mockResolvedValueOnce(approvalRequired);
+  const request = vi.fn<ApprovalRequester["request"]>().mockResolvedValue(undefined);
+  await runMcpTask(task, { ...deps, approvals: { request } });
+  expect(deps.chat.uploadFile).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    expect.objectContaining({ filename: "issues.csv" }),
+    undefined,
+  );
+  expect(deps.chat.uploadFile.mock.invocationCallOrder[0]).toBeLessThan(
+    request.mock.invocationCallOrder[0] ?? 0,
+  );
+});

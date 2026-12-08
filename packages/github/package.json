@@ -1,0 +1,28 @@
+{
+  "name": "@carl/github",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@carl/core": "workspace:*",
+    "@carl/db": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7",
+    "@octokit/core": "7.0.8",
+    "universal-github-app-jwt": "2.2.2"
+  },
+  "devDependencies": {
+    "@carl/tsconfig": "workspace:*",
+    "@cloudflare/vitest-plugin": "1.10.2",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,99 @@
+import { getAgentByName } from "agents";
+import { queueJob, scheduleThreadName, threadAgentName } from "./job.js";
+import type { ApprovalJob, ScheduleJob } from "./job.js";
+import { agentLogger, errorCode } from "./wiring/config.js";
+
+/** Decisions are idempotent, so a failed delivery is retried. */
+async function decideApproval(job: ApprovalJob, delivery: Message, env: Env) {
+  try {
+    const thread = await getAgentByName(env.THREAD_AGENT, job.thread);
+    await thread.decideApproval(job);
+    delivery.ack();
+  } catch (error) {
+    agentLogger().error("queue.approval.failed", {
+      workspaceId: job.workspaceId,
+      approvalId: job.approvalId,
+      code: errorCode(error),
+    });
+    delivery.retry();
+  }
+}
+
+async function runSchedule(job: ScheduleJob, delivery: Message, env: Env) {
+  try {
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, job.workspaceId);
+    const destination = await workspace.scheduleDestination(job);
+    if (destination) {
+      const thread = await getAgentByName(env.THREAD_AGENT, scheduleThreadName(job, destination));
+      await thread.runSchedule(job);
+    }
+    delivery.ack();
+  } catch (error) {
+    agentLogger().error("queue.schedule.failed", {
+      workspaceId: job.workspaceId,
+      scheduleId: job.scheduleId,
+      occurrence: job.occurrence,
+      code: errorCode(error),
+    });
+    delivery.retry();
+  }
+}
+
+async function processJob(delivery: Message, env: Env): Promise<void> {
+  const logger = agentLogger();
+  const job = queueJob.safeParse(delivery.body);
+  if (!job.success) {
+    logger.warn("queue.job.invalid", { deliveryId: delivery.id, code: "validation" });
+    delivery.ack();
+    return;
+  }
+  if (job.data.kind === "schedule") return runSchedule(job.data, delivery, env);
+  if (job.data.kind === "approval") return decideApproval(job.data, delivery, env);
+
+  if (job.data.kind === "knowledge") {
+    const { workspaceId, eventId } = job.data;
+    try {
+      const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId);
+      await workspace.observeKnowledge(job.data);
+      delivery.ack();
+    } catch (error) {
+      logger.error("knowledge.ingest.failed", { workspaceId, eventId, code: errorCode(error) });
+      // Stop transient learning jobs before the queue sends raw payloads to its dead-letter queue.
+      if (delivery.attempts < 3) delivery.retry();
+      else delivery.ack();
+    }
+    return;
+  }
+
+  const { eventId, message, retryNum } = job.data;
+  const { workspaceId } = message;
+  const fields = { eventId, workspaceId, retryNum };
+  logger.info("queue.job.received", fields);
+
+  let claimed: boolean;
+  try {
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId);
+    claimed = await workspace.claimEvent(eventId, workspaceId);
+  } catch (error) {
+    logger.error("queue.claim.failed", { ...fields, code: errorCode(error) });
+    delivery.retry();
+    return;
+  }
+
+  try {
+    if (claimed) {
+      const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(message));
+      await thread.run(job.data);
+    } else {
+      logger.info("event.duplicate", fields);
+    }
+  } catch (error) {
+    logger.error("queue.run.failed", { ...fields, code: errorCode(error) });
+  } finally {
+    delivery.ack();
+  }
+}
+
+export async function handleQueue(batch: MessageBatch, env: Env): Promise<void> {
+  await Promise.all(batch.messages.map((message) => processJob(message, env)));
+}

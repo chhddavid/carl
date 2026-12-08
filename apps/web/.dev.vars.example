@@ -1,0 +1,27 @@
+# Session signing and OAuth token encryption secret. Generate with openssl rand -base64 32.
+BETTER_AUTH_SECRET=
+# HTTPS origin of the web tunnel (HTTP is allowed on localhost).
+BETTER_AUTH_URL=
+# Client ID from Basic Information in your Slack app settings.
+SLACK_CLIENT_ID=
+# Client Secret from Basic Information in your Slack app settings.
+SLACK_CLIENT_SECRET=
+# Generate with openssl rand -base64 32 and use the same key in both Workers.
+SLACK_TOKEN_ENCRYPTION_KEY=
+# Secret API key from your Stripe test environment.
+STRIPE_SECRET_KEY=
+# Signing secret printed by stripe listen.
+STRIPE_WEBHOOK_SECRET=
+# Hosted markup in basis points. Use the same value in both Workers.
+CARL_FEE_BPS=
+
+# URL slug of the GitHub App.
+GITHUB_APP_SLUG=
+# Client ID from the GitHub App settings.
+GITHUB_CLIENT_ID=
+# OAuth client secret from the GitHub App settings.
+GITHUB_CLIENT_SECRET=
+# ID from the GitHub App settings.
+GITHUB_APP_ID=
+# PKCS#8 PEM key for the GitHub App. Escaped newlines are accepted.
+GITHUB_APP_PRIVATE_KEY=

@@ -1,0 +1,39 @@
+import type { ChatPlatform } from "../chat.js";
+import type { MemberId, TaskId, ThreadRef } from "../ids.js";
+import type { InboundMessage } from "../inbound.js";
+import type { ModelKeyProvider, ModelSpec } from "../model.js";
+import type { Telemetry } from "../telemetry.js";
+import type { ApprovalRequester, TaskResume } from "./approval.js";
+import type { CarlCommands } from "./carl-tools.js";
+import type { StoppedBilling } from "./stopped-spend.js";
+
+export interface TaskInput {
+  readonly id: TaskId;
+  readonly ref: ThreadRef;
+  readonly memberId: MemberId;
+  readonly model: ModelSpec;
+  readonly maxOutputTokens: number;
+  readonly trigger?: InboundMessage;
+  readonly prompt?: string;
+  /** Aborted when the member stops the run from Slack. */
+  readonly signal?: AbortSignal;
+  /** Carl's own commands, run as this task's member. Omitted where commands don't apply. */
+  readonly commands?: CarlCommands;
+  /** Continues a task that waited for an approval, instead of reading the conversation. */
+  readonly resume?: TaskResume;
+}
+
+/** `waiting`: the task stopped on an Ask call and resumes when a member decides it. */
+export type TaskOutcome =
+  { outcome: "done" } | { outcome: "limit"; message: string } | { outcome: "waiting" };
+
+export interface TaskDependencies extends StoppedBilling {
+  /** Pauses a task on an Ask call. Without it, Ask calls are refused. */
+  readonly approvals?: ApprovalRequester;
+  readonly chat: ChatPlatform;
+  readonly models: ModelKeyProvider;
+  readonly telemetry: Telemetry;
+  readonly clock: () => number;
+  readonly topUpUrl?: string;
+  readonly recall?: (ref: ThreadRef, request: string) => Promise<readonly string[]>;
+}

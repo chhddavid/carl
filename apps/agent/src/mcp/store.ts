@@ -1,0 +1,379 @@
+import {
+  connectionId,
+  mcpPreset,
+  memberId,
+  orgId,
+  searchWords,
+  toolSearchText,
+  workspaceId,
+} from "@carl/core";
+import { z } from "zod";
+
+const status = z.enum(["pending", "active", "needs_auth", "disabled", "failed"]);
+const connectionRow = z.object({
+  id: connectionId,
+  workspace_id: workspaceId,
+  org_id: orgId.nullable(),
+  name: z.string(),
+  preset: mcpPreset.nullable(),
+  url: z.url(),
+  auth: z.enum(["oauth", "bearer", "none"]),
+  visibility: z.enum(["private", "workspace"]),
+  owner_member_id: memberId,
+  status,
+  sdk_server_id: connectionId,
+  origin_channel: z.string().min(1),
+  origin_thread_ts: z.string().min(1),
+});
+export type McpConnection = z.output<typeof connectionRow>;
+export type McpStatus = z.output<typeof status>;
+
+export const toolAnnotations = z
+  .object({ destructiveHint: z.boolean().optional() })
+  .catchall(z.json());
+
+const toolRow = z.object({
+  name: z.string().min(1).max(128),
+  description: z.string(),
+  input_schema: z.string(),
+  annotations: z.string(),
+});
+
+export type McpToolRow = z.output<typeof toolRow>;
+const toolAccess = z.enum(["allow", "deny"]);
+export type ToolAccess = z.output<typeof toolAccess>;
+const accessRow = z.object({ tool_name: z.string(), access: toolAccess });
+const searchRow = toolRow.extend({ connection_id: connectionId });
+const countRow = z.object({ count: z.int() });
+const staleRow = z.object({ connection_id: connectionId });
+const columnRow = z.object({ name: z.string() });
+
+const valueRow = z.object({ sealed: z.string() });
+const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+const encoder = new TextEncoder();
+
+async function contentHash(tool: McpToolRow) {
+  const { name, description, input_schema, annotations } = tool;
+  const data = encoder.encode(JSON.stringify([name, description, input_schema, annotations]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `?, ?, …` for an `IN` list. */
+function placeholders(values: readonly unknown[]) {
+  return values.map(() => "?").join(", ");
+}
+
+export function newConnectionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return "c_" + Array.from(bytes, (byte) => alphabet[byte & 31]).join("");
+}
+
+export class McpStore {
+  private readonly sql: SqlStorage;
+  constructor(private readonly storage: DurableObjectStorage) {
+    const { sql } = storage;
+    this.sql = sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS mcp_connections (
+      id TEXT PRIMARY KEY NOT NULL, workspace_id TEXT NOT NULL, org_id TEXT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE, preset TEXT, url TEXT NOT NULL, auth TEXT NOT NULL,
+      visibility TEXT NOT NULL, owner_member_id TEXT NOT NULL, status TEXT NOT NULL,
+      sdk_server_id TEXT NOT NULL UNIQUE, origin_channel TEXT NOT NULL, origin_thread_ts TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_error_code TEXT,
+      link_nonce TEXT, oauth_state TEXT, oauth_expires INTEGER
+    )`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS mcp_credentials (
+      connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (connection_id, kind)
+    )`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS mcp_tools (
+      connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, description TEXT NOT NULL, input_schema TEXT NOT NULL, annotations TEXT NOT NULL,
+      allowed INTEGER NOT NULL, discovered_at INTEGER NOT NULL, PRIMARY KEY (connection_id, name)
+    )`);
+    // Durable Objects created before the tool index have the table without this column.
+    const columns = columnRow.array().parse(sql.exec("PRAGMA table_info(mcp_tools)").toArray());
+    if (!columns.some(({ name }) => name === "content_hash"))
+      sql.exec("ALTER TABLE mcp_tools ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''");
+    sql.exec(`CREATE TABLE IF NOT EXISTS mcp_tool_policy (
+      connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+      tool_name TEXT NOT NULL, decided_by TEXT NOT NULL, decided_at INTEGER NOT NULL,
+      PRIMARY KEY (connection_id, tool_name)
+    )`);
+    // Rows written before per-tool deny existed record an admin's allow.
+    const policyColumns = columnRow
+      .array()
+      .parse(sql.exec("PRAGMA table_info(mcp_tool_policy)").toArray());
+    if (!policyColumns.some(({ name }) => name === "access"))
+      sql.exec("ALTER TABLE mcp_tool_policy ADD COLUMN access TEXT NOT NULL DEFAULT 'allow'");
+    // FTS5 is supported in Durable Object SQLite. `search` weights name words highest.
+    sql.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS mcp_tool_search USING fts5(
+      connection_id UNINDEXED, name UNINDEXED, words_name, words_description, words_params,
+      tokenize = 'porter unicode61'
+    )`);
+    const count = (table: string) =>
+      countRow.parse(sql.exec(`SELECT COUNT(*) AS count FROM ${table}`).one()).count;
+    if (!count("mcp_tool_search") && count("mcp_tools")) {
+      storage.transactionSync(() => {
+        const rows = searchRow
+          .array()
+          .parse(
+            sql
+              .exec(
+                "SELECT connection_id, name, description, input_schema, annotations FROM mcp_tools",
+              )
+              .toArray(),
+          );
+        for (const row of rows) this.index(row.connection_id, row);
+      });
+    }
+  }
+
+  private index(id: string, tool: Pick<McpToolRow, "name" | "description" | "input_schema">) {
+    const words = toolSearchText(tool);
+    this.sql.exec(
+      `INSERT INTO mcp_tool_search
+      (connection_id, name, words_name, words_description, words_params) VALUES (?, ?, ?, ?, ?)`,
+      id,
+      tool.name,
+      words.name,
+      words.description,
+      words.params,
+    );
+  }
+
+  create(row: McpConnection) {
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO mcp_connections
+      (id, workspace_id, org_id, name, preset, url, auth, visibility, owner_member_id,
+        status, sdk_server_id, origin_channel, origin_thread_ts, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id,
+      row.workspace_id,
+      row.org_id,
+      row.name,
+      row.preset,
+      row.url,
+      row.auth,
+      row.visibility,
+      row.owner_member_id,
+      row.status,
+      row.sdk_server_id,
+      row.origin_channel,
+      row.origin_thread_ts,
+      now,
+      now,
+    );
+  }
+
+  list() {
+    return connectionRow
+      .array()
+      .parse(this.sql.exec("SELECT * FROM mcp_connections ORDER BY name").toArray());
+  }
+
+  get(id: string) {
+    const row = this.sql.exec("SELECT * FROM mcp_connections WHERE id = ?", id).toArray()[0];
+    return row && connectionRow.parse(row);
+  }
+
+  state(row: McpConnection, next: McpStatus, code: string | null = null) {
+    this.sql.exec(
+      `UPDATE mcp_connections SET status = ?, last_error_code = ?, updated_at = ?
+      WHERE id = ?`,
+      next,
+      code,
+      Date.now(),
+      row.id,
+    );
+  }
+
+  setAuth(row: McpConnection, auth: McpConnection["auth"]) {
+    this.sql.exec("UPDATE mcp_connections SET auth = ? WHERE id = ?", auth, row.id);
+  }
+
+  updateOrigin(row: McpConnection, channel: string, thread: string) {
+    this.sql.exec(
+      "UPDATE mcp_connections SET origin_channel = ?, origin_thread_ts = ? WHERE id = ?",
+      channel,
+      thread,
+      row.id,
+    );
+  }
+
+  delete(id: string) {
+    this.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM mcp_credentials WHERE connection_id = ?", id);
+      this.sql.exec("DELETE FROM mcp_tools WHERE connection_id = ?", id);
+      this.sql.exec("DELETE FROM mcp_tool_search WHERE connection_id = ?", id);
+      this.sql.exec("DELETE FROM mcp_tool_policy WHERE connection_id = ?", id);
+      this.sql.exec("DELETE FROM mcp_connections WHERE id = ?", id);
+    });
+  }
+
+  issueLink(id: string, nonce: string) {
+    this.sql.exec(
+      `UPDATE mcp_connections SET link_nonce = ?, oauth_state = NULL, oauth_expires = NULL
+      WHERE id = ?`,
+      nonce,
+      id,
+    );
+  }
+
+  checkLink(id: string, nonce: string, consume: boolean) {
+    const statement = consume
+      ? "UPDATE mcp_connections SET link_nonce = NULL WHERE id = ? AND link_nonce = ? RETURNING id"
+      : "SELECT id FROM mcp_connections WHERE id = ? AND link_nonce = ?";
+    return this.sql.exec(statement, id, nonce).toArray().length === 1;
+  }
+
+  setOAuthState(id: string, state: string, expires: number) {
+    this.sql.exec(
+      "UPDATE mcp_connections SET oauth_state = ?, oauth_expires = ? WHERE id = ?",
+      state,
+      expires,
+      id,
+    );
+  }
+
+  takeOAuthState(id: string, state: string) {
+    return (
+      this.sql
+        .exec(
+          `UPDATE mcp_connections SET oauth_state = NULL, oauth_expires = NULL
+      WHERE id = ? AND oauth_state = ? AND oauth_expires > ? RETURNING id`,
+          id,
+          state,
+          Date.now(),
+        )
+        .toArray().length === 1
+    );
+  }
+
+  saveBearer(id: string, sealed: string) {
+    this.sql.exec(
+      `INSERT INTO mcp_credentials (connection_id, kind, sealed, updated_at)
+      VALUES (?, 'bearer', ?, ?) ON CONFLICT (connection_id, kind) DO UPDATE SET
+      sealed = excluded.sealed, updated_at = excluded.updated_at`,
+      id,
+      sealed,
+      Date.now(),
+    );
+  }
+
+  bearer(id: string) {
+    const row = this.sql
+      .exec("SELECT sealed FROM mcp_credentials WHERE connection_id = ? AND kind = 'bearer'", id)
+      .toArray()[0];
+    return row && valueRow.parse(row).sealed;
+  }
+
+  async replaceTools(id: string, tools: ReadonlyMap<string, McpToolRow>) {
+    const hashed = await Promise.all(
+      [...tools.values()].map(async (tool) => ({ tool, hash: await contentHash(tool) })),
+    );
+    this.storage.transactionSync(() => {
+      const now = Date.now();
+      this.sql.exec("DELETE FROM mcp_tools WHERE connection_id = ?", id);
+      this.sql.exec("DELETE FROM mcp_tool_search WHERE connection_id = ?", id);
+      for (const { tool, hash } of hashed) {
+        // `allowed` is a legacy column; the tool policy is decided on read.
+        this.sql.exec(
+          `INSERT INTO mcp_tools (connection_id, name, description, input_schema, annotations,
+            allowed, discovered_at, content_hash) VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+          id,
+          tool.name,
+          tool.description,
+          tool.input_schema,
+          tool.annotations,
+          now,
+          hash,
+        );
+        this.index(id, tool);
+      }
+    });
+  }
+
+  /**
+   * Tools of these connections that match any word of the query, best first by BM25 with name
+   * words weighted highest. Each word is quoted, so no FTS syntax from the query reaches SQLite.
+   */
+  search(connectionIds: readonly string[], query: string, limit: number) {
+    const words = searchWords(query, 16);
+    if (!words.length || !connectionIds.length) return [];
+    const match = words.map((word) => `"${word}"`).join(" OR ");
+    return searchRow.array().parse(
+      this.sql
+        .exec(
+          `SELECT t.connection_id, t.name, t.description, t.input_schema, t.annotations
+          FROM mcp_tool_search AS s
+          JOIN mcp_tools AS t ON t.connection_id = s.connection_id AND t.name = s.name
+          WHERE mcp_tool_search MATCH ? AND s.connection_id IN (${placeholders(connectionIds)})
+          ORDER BY bm25(mcp_tool_search, 0, 0, 5.0, 1.0, 2.0) LIMIT ?`,
+          match,
+          ...connectionIds,
+          limit,
+        )
+        .toArray(),
+    );
+  }
+
+  /** Connections among these whose oldest cached tool was discovered before `cutoff`. */
+  discoveredBefore(connectionIds: readonly string[], cutoff: number) {
+    if (!connectionIds.length) return [];
+    return staleRow
+      .array()
+      .parse(
+        this.sql
+          .exec(
+            `SELECT connection_id FROM mcp_tools
+            WHERE connection_id IN (${placeholders(connectionIds)})
+            GROUP BY connection_id HAVING MIN(discovered_at) < ?`,
+            ...connectionIds,
+            cutoff,
+          )
+          .toArray(),
+      )
+      .map(({ connection_id }) => connection_id);
+  }
+
+  tools(id: string) {
+    return toolRow
+      .array()
+      .parse(
+        this.sql
+          .exec(
+            "SELECT name, description, input_schema, annotations FROM mcp_tools WHERE connection_id = ? ORDER BY name",
+            id,
+          )
+          .toArray(),
+      );
+  }
+
+  /** Admin overrides from `connection <id> allow|deny <tool>`, by tool name. */
+  toolAccess(id: string): Map<string, ToolAccess> {
+    const rows = accessRow
+      .array()
+      .parse(
+        this.sql
+          .exec("SELECT tool_name, access FROM mcp_tool_policy WHERE connection_id = ?", id)
+          .toArray(),
+      );
+    return new Map(rows.map(({ tool_name, access }) => [tool_name, access]));
+  }
+
+  setToolAccess(id: string, tool: string, member: string, access: ToolAccess) {
+    this.sql.exec(
+      `INSERT INTO mcp_tool_policy (connection_id, tool_name, decided_by, decided_at, access)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT (connection_id, tool_name) DO UPDATE SET
+      decided_by = excluded.decided_by, decided_at = excluded.decided_at, access = excluded.access`,
+      id,
+      tool,
+      member,
+      Date.now(),
+      access,
+    );
+  }
+}

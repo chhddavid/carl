@@ -1,0 +1,38 @@
+import { memberId } from "@carl/core";
+import { afterEach, expect, it, vi } from "vitest";
+import { sendWelcomeDm } from "./index.js";
+
+const welcome = {
+  botToken: "xoxb-fixture",
+  installerUserId: memberId.parse("UINSTALLER"),
+  teamName: "Design & <Friends>",
+  dashboardUrl: "https://example.test/app",
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("opens the installer's DM and posts a welcome as a top-level message", async () => {
+  const requests: { method: string; form: URLSearchParams }[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    const request = new Request(input, init);
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("authorization")).toBe(`Bearer ${welcome.botToken}`);
+    const method = new URL(request.url).pathname;
+    requests.push({ method, form: new URLSearchParams(await request.text()) });
+    return Response.json({ ok: true, channel: { id: "DDIRECT" } });
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  await sendWelcomeDm(welcome);
+
+  expect(requests.map(({ method }) => method)).toEqual([
+    "/api/conversations.open",
+    "/api/chat.postMessage",
+  ]);
+  expect(requests[0]?.form.get("users")).toBe(welcome.installerUserId);
+  expect(requests[1]?.form.get("channel")).toBe("DDIRECT");
+  expect(requests[1]?.form.has("thread_ts")).toBe(false);
+  const message = requests[1]?.form.get("text");
+  expect(message).toContain("Hi <@UINSTALLER>! Carl is set up in *Design &amp; &lt;Friends&gt;*.");
+  expect(message).toContain(`<${welcome.dashboardUrl}|Add credits in your dashboard>`);
+});

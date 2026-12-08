@@ -1,0 +1,634 @@
+import {
+  NotInstalledError,
+  UpstreamError,
+  ValidationError,
+  describePendingCall,
+  replyPrivately,
+  runCodeTask,
+  runMcpTask,
+  runTask,
+  taskId,
+} from "@carl/core";
+import type {
+  ApprovalRequester,
+  InboundMessage,
+  McpActor,
+  OrgId,
+  PendingCall,
+  SuspendedTask,
+  TaskDependencies,
+  TaskInput,
+  TaskOutcome,
+  ThreadRef,
+} from "@carl/core";
+import { parseGitHubReference } from "@carl/github";
+import { Agent, getAgentByName } from "agents";
+import { SerialJobExecutor } from "ai";
+import { z } from "zod";
+import { rejectedResult, runApprovedCall } from "./approvals/run-call.js";
+import { ApprovalStore } from "./approvals/store.js";
+import type { ApprovalRow } from "./approvals/store.js";
+import { carlCommands, scheduleCommands } from "./carl-commands.js";
+import {
+  approvalId,
+  approvalJob,
+  messageJob,
+  scheduleJob,
+  scheduleThreadName,
+  threadAgentName,
+  threadRef,
+} from "./job.js";
+import type { ApprovalJob, MessageJob, ScheduleJob } from "./job.js";
+import { knowledgeCommand } from "./knowledge-commands.js";
+import { commandHelp, parseMcpCommand, slackToolName } from "./mcp/commands.js";
+import { mcpSetupRequired } from "./mcp/workspace.js";
+import type { Selection } from "./mcp/workspace.js";
+import { memoryCommand } from "./memory-commands.js";
+import { scheduleCommand } from "./schedule-commands.js";
+import { shortSlackPrompt } from "./slack-text.js";
+import { usageCommand } from "./usage-commands.js";
+import { TaskResults } from "./task-results.js";
+import { agentLogger, errorCode } from "./wiring/config.js";
+import { wireThread } from "./wiring/thread.js";
+
+const recentMessageLimit = 1_024;
+
+type ThreadWiring = Awaited<ReturnType<typeof wireThread>>;
+
+/** What an approval request needs from the task that asked. */
+interface ApprovalContext {
+  readonly task: TaskInput;
+  readonly orgId: OrgId | undefined;
+  /** Set for a scheduled run, which has no member present: the creator decides by DM. */
+  readonly scheduleId?: string | undefined;
+}
+
+/** Where the approval message went: its thread, or the DM it was sent to. */
+function cardRef(row: ApprovalRow): ThreadRef {
+  const { thread, card_channel: channel } = row;
+  if (channel === null || channel === thread.channelId) return thread;
+  return { workspaceId: thread.workspaceId, channelId: channel, threadTs: "" };
+}
+
+async function selectMcpTools({ mcp, deps }: ThreadWiring, request: Selection) {
+  try {
+    return await mcp?.tools(request);
+  } catch (error) {
+    deps.logger.warn("mcp.selection.failed", { taskId: request.taskId, code: errorCode(error) });
+  }
+}
+
+export class ThreadAgent extends Agent<Env> {
+  private readonly executor = new SerialJobExecutor();
+  protected readonly wireTask = wireThread;
+  /** Aborts the run in progress when the member presses Stop in Slack. */
+  private running: AbortController | undefined;
+  /** Approval requests and the working state of the tasks waiting on them. */
+  private readonly approvals = new ApprovalStore(this.sql.bind(this));
+  /**
+   * Large MCP results of the running or waiting task. A crashed task's are deleted here after an
+   * hour; a task waiting on an approval keeps them until it ends or the approval expires.
+   */
+  private readonly results = new TaskResults(this.sql.bind(this), this.approvals.waitingTasks());
+
+  run(rawJob: MessageJob): Promise<void> {
+    const { message, eventId } = messageJob.parse(rawJob);
+    if (threadAgentName(message) !== this.name) {
+      throw new ValidationError("Job thread does not match this agent");
+    }
+
+    return this.executor.run(async () => {
+      const { workspaceId, channelId, threadTs, userId, messageTs } = message;
+      const ref = { workspaceId, channelId, threadTs };
+      try {
+        if (message.trigger === "follow-up" && !(await this.ctx.storage.get("engaged"))) return;
+        // Slack can deliver one post with different event IDs.
+        const key = "recent-message-ts";
+        const seen = (await this.ctx.storage.get<string[]>(key)) ?? [];
+        if (seen.includes(messageTs)) return;
+        await this.ctx.storage.put(key, [...seen.slice(1 - recentMessageLimit), messageTs]);
+
+        const wiring = await this.wireTask(this.env, workspaceId, undefined, message);
+        const {
+          deps,
+          chat,
+          workspace,
+          mcp,
+          orgId,
+          knowledge,
+          memory,
+          model,
+          maxOutputTokens,
+          admins,
+        } = wiring;
+        const input = {
+          id: taskId.parse(eventId),
+          ref,
+          memberId: userId,
+          model,
+          maxOutputTokens,
+          trigger: message,
+          text: message.text,
+          commands: carlCommands(message, wiring),
+        };
+        const command = parseMcpCommand(message);
+        const usage = command
+          ? undefined
+          : await usageCommand(message, {
+              store: workspace,
+              isAdmin: (member) => admins.isAdmin(member),
+            });
+        if (usage) {
+          await replyPrivately(deps.chat, ref, userId, usage);
+        } else if (command) {
+          if (!mcp) await deps.chat.postMessage(ref, mcpSetupRequired);
+          else if (command === "help") await deps.chat.postMessage(ref, commandHelp);
+          else {
+            const result = await mcp.command({
+              action: command,
+              actor: { memberId: userId, orgId },
+              channelId,
+              threadTs,
+            });
+            if (result.acknowledgment)
+              await replyPrivately(deps.chat, ref, userId, result.text, result.acknowledgment);
+            else await deps.chat.postMessage(ref, result.text);
+          }
+        } else {
+          const reply =
+            (await scheduleCommand(message, scheduleCommands(wiring, message))) ??
+            (await memoryCommand(message, memory(message))) ??
+            (await knowledgeCommand(message, knowledge(message)));
+          if (reply) await chat.postMessage(ref, reply);
+          else {
+            await this.whileRunning((signal) => this.executeTask({ ...input, signal }, wiring));
+          }
+        }
+        if (message.trigger !== "follow-up") await this.ctx.storage.put("engaged", true);
+      } catch (error) {
+        if (error instanceof NotInstalledError) {
+          agentLogger().info("workspace.not_installed", { workspaceId });
+          return;
+        }
+        agentLogger().error("task.failed", { eventId, workspaceId, code: errorCode(error) });
+      }
+    });
+  }
+
+  runSchedule(rawJob: ScheduleJob): Promise<void> {
+    const job = scheduleJob.parse(rawJob);
+    return this.executor.run(async () => {
+      const { workspaceId, scheduleId, occurrence } = job;
+      const workspace = await getAgentByName(this.env.WORKSPACE_AGENT, workspaceId);
+      const destination = await workspace.scheduleDestination(job);
+      if (!destination) return;
+      if (scheduleThreadName(job, destination) !== this.name) {
+        throw new ValidationError("Scheduled task destination does not match this agent");
+      }
+      const run = await workspace.startScheduleRun(job);
+      if (run.kind === "skip") return;
+
+      const attempt = { workspaceId, scheduleId, occurrence, attempt: run.attempt };
+      const { creator, channelId, prompt, orgId, connectionId } = run.schedule;
+      const id = taskId.parse(`schedule:${scheduleId}:${String(occurrence)}`);
+      let started = run.anchorTs !== null;
+      try {
+        const thread = await this.wireTask(this.env, workspaceId);
+        if ((thread.orgId ?? null) !== orgId) throw new NotInstalledError();
+        const { chat, model, maxOutputTokens } = thread;
+        const actor = { memberId: creator, orgId: orgId ?? undefined };
+        const route = connectionId ? { connectionIds: [connectionId], actor } : undefined;
+        if (route && connectionId) {
+          // Recheck access as the creator before posting or charging. RPC errors retry the run.
+          const selected = await thread.mcp?.tools({ ...route, taskId: id });
+          if (!selected?.tools.length || (selected.private && !channelId.startsWith("D"))) {
+            started = true;
+            agentLogger().warn("schedule.connection.unavailable", {
+              workspaceId,
+              taskId: id,
+              connectionId,
+            });
+            const reason = selected?.notices[0] ?? "MCP connections are not configured.";
+            try {
+              await chat.postPrivateMessage(
+                { workspaceId, channelId, threadTs: destination.threadTs ?? "" },
+                creator,
+                `Paused schedule ${scheduleId} because its connection \`${connectionId}\` is unavailable. ${reason}\nResume it with \`@carl schedule resume ${scheduleId}\` once the connection works.`,
+              );
+            } finally {
+              await workspace.finishScheduleRun({ ...attempt, outcome: "failed", pause: true });
+            }
+            return;
+          }
+        }
+        let threadTs = destination.threadTs ?? run.anchorTs;
+        if (threadTs === null) {
+          // Slack can post the anchor even if we never receive its timestamp.
+          started = true;
+          threadTs = await chat.postMessage(
+            { workspaceId, channelId, threadTs: "" },
+            `Scheduled task ${scheduleId}: ${shortSlackPrompt(prompt)}`,
+          );
+          await workspace.recordScheduleAnchor({ ...attempt, anchorTs: threadTs });
+        }
+        const ref = { workspaceId, channelId, threadTs };
+        const input = { id, ref, memberId: creator, model, maxOutputTokens, prompt };
+        started = true;
+        const result = await this.executeTask({ ...input, text: prompt }, thread, {
+          route,
+          scheduleId,
+        });
+        if (result.outcome === "limit") {
+          try {
+            await chat.postMessage(
+              ref,
+              `Paused schedule ${scheduleId}: ${result.message}\nResume it with \`@carl schedule resume ${scheduleId}\` after adding credits.`,
+            );
+          } finally {
+            await workspace.finishScheduleRun({ ...attempt, outcome: "limited" });
+          }
+        } else {
+          // A run waiting for its creator's approval counts as finished.
+          await workspace.finishScheduleRun({ ...attempt, outcome: "done" });
+        }
+      } catch (error) {
+        const logger = agentLogger();
+        const notInstalled = error instanceof NotInstalledError;
+        if (notInstalled) {
+          logger.info("workspace.not_installed", { workspaceId, taskId: id });
+        } else {
+          logger.error("schedule.run.failed", { workspaceId, taskId: id, code: errorCode(error) });
+        }
+        const retry = !started && !notInstalled;
+        try {
+          await workspace.finishScheduleRun({
+            ...attempt,
+            outcome: retry ? "queued" : "failed",
+            ...(notInstalled && { pause: true }),
+          });
+        } catch (finishError) {
+          logger.error("schedule.finish.failed", {
+            workspaceId,
+            taskId: id,
+            code: errorCode(finishError),
+          });
+        }
+        // RPC errors can reach platform logs, so keep provider details out of the rejection.
+        if (retry) throw new UpstreamError("Scheduled task setup failed");
+      }
+    });
+  }
+
+  /** Stops the run in progress. Returns false when nothing was running, such as a late stop. */
+  stop(rawRef: ThreadRef): boolean {
+    const ref = threadRef.parse(rawRef);
+    if (threadAgentName(ref) !== this.name) {
+      throw new ValidationError("Stop request does not match this agent");
+    }
+    if (!this.running || this.running.signal.aborted) return false;
+    this.running.abort();
+    return true;
+  }
+
+  /** A member clicked Approve or Reject. Slack retries and duplicate deliveries do nothing. */
+  decideApproval(rawJob: ApprovalJob): Promise<void> {
+    const job = approvalJob.parse(rawJob);
+    if (job.thread !== this.name) {
+      throw new ValidationError("Approval does not match this agent");
+    }
+    return this.executor.run(() => this.decide(job));
+  }
+
+  /** The approval's 24 hours passed without a decision. */
+  expireApproval(payload: unknown): Promise<void> {
+    const { id } = z.object({ id: approvalId }).parse(payload);
+    return this.executor.run(() => this.expire(id));
+  }
+
+  private async whileRunning<Result>(work: (signal: AbortSignal) => Promise<Result>) {
+    const running = new AbortController();
+    this.running = running;
+    try {
+      return await work(running.signal);
+    } finally {
+      this.running = undefined;
+    }
+  }
+
+  private async decide(job: ApprovalJob) {
+    const logger = agentLogger();
+    const fields = { approvalId: job.approvalId, workspaceId: job.workspaceId };
+    const row = this.approvals.get(job.approvalId);
+    if (row?.card_channel !== job.cardChannel || row.card_ts !== job.cardTs) {
+      logger.warn("approval.unknown", fields);
+      return;
+    }
+    if (row.status !== "pending") {
+      logger.info("approval.duplicate", fields);
+      return;
+    }
+    // A click after the deadline is treated as expiry.
+    if (row.expires_at <= Date.now()) return this.expire(row.id);
+    const wiring = await this.wireTask(
+      this.env,
+      job.workspaceId,
+      undefined,
+      row.trigger ?? undefined,
+    );
+    if ((wiring.orgId ?? null) !== row.org_id) {
+      logger.info("workspace.not_installed", fields);
+      return;
+    }
+    if (job.memberId !== row.requester && !(await wiring.admins.isAdmin(job.memberId))) {
+      await wiring.chat.postEphemeral(
+        cardRef(row),
+        job.memberId,
+        `Only <@${row.requester}> or a workspace admin can approve or reject this.`,
+      );
+      logger.info("approval.refused", { ...fields, code: "not_requester_or_admin" });
+      return;
+    }
+    const approve = job.decision === "approve";
+    const now = Date.now();
+    const decided = this.approvals.decide(
+      row.id,
+      approve ? "running" : "rejected",
+      job.memberId,
+      now,
+    );
+    if (!decided) {
+      if (this.approvals.get(row.id)?.status === "pending") return this.expire(row.id);
+      logger.info("approval.duplicate", fields);
+      return;
+    }
+    logger.info("approval.decided", { ...fields, taskId: row.task_id, decision: job.decision });
+    await this.updateCard(decided, wiring, {
+      kind: approve ? "approved" : "rejected",
+      by: job.memberId,
+    });
+    try {
+      const { state } = decided;
+      if (!state) return;
+      const decision = approve
+        ? await runApprovedCall(decided, state, wiring, this.results)
+        : { result: rejectedResult, untrusted: false };
+      const resumed = { ...state, readUntrusted: state.readUntrusted || decision.untrusted };
+      await this.resume(decided, resumed, decision.result, wiring);
+    } finally {
+      this.approvals.finish(row.id, approve ? "approved" : "rejected");
+      await this.clearResults(row.task_id);
+    }
+  }
+
+  private async expire(id: string) {
+    const logger = agentLogger();
+    const task = this.approvals.taskOf(id);
+    const row = this.approvals.expire(id);
+    if (task) await this.clearResults(task);
+    if (!row) {
+      logger.info("approval.duplicate", { approvalId: id });
+      return;
+    }
+    logger.info("approval.expired", { approvalId: id, taskId: row.task_id });
+    const wiring = await this.wireTask(this.env, row.thread.workspaceId);
+    await this.updateCard(row, wiring, { kind: "expired" });
+    const { tool } = describePendingCall(row.call);
+    await wiring.chat.postMessage(
+      cardRef(row),
+      `The request to run ${slackToolName(tool)} expired after 24 hours, so Carl didn't run it.`,
+    );
+  }
+
+  /** Deletes a task's stored results unless it waits on another approval. */
+  private async clearResults(task: ApprovalRow["task_id"]) {
+    if (!this.approvals.waitingTasks().includes(task)) await this.results.clear(task);
+  }
+
+  private async updateCard(
+    row: ApprovalRow,
+    { chat }: ThreadWiring,
+    decision: Parameters<ThreadWiring["chat"]["updateApprovalCard"]>[3],
+  ) {
+    if (row.card_channel === null || row.card_ts === null) return;
+    try {
+      const card = { call: row.call, requester: row.requester, value: "" };
+      const message = { channelId: row.card_channel, ts: row.card_ts };
+      await chat.updateApprovalCard(row.thread.workspaceId, message, card, decision);
+    } catch (error) {
+      // The decision stands; only the message shows stale buttons.
+      agentLogger().warn("approval.card.update_failed", {
+        approvalId: row.id,
+        code: errorCode(error),
+      });
+    }
+  }
+
+  /**
+   * Continues the paused task from its stored state, with Slack's Stop button working. Each model
+   * step reserves and settles again, so the member's spend limit applies to the rest of the task.
+   */
+  private async resume(
+    row: ApprovalRow,
+    state: SuspendedTask,
+    result: string,
+    wiring: ThreadWiring,
+  ) {
+    const { trigger } = row;
+    const task: TaskInput = {
+      id: row.task_id,
+      ref: row.thread,
+      memberId: row.requester,
+      model: wiring.model,
+      maxOutputTokens: wiring.maxOutputTokens,
+      resume: { state, result },
+      ...(trigger ? { trigger, commands: carlCommands(trigger, wiring) } : {}),
+    };
+    const context = {
+      task,
+      orgId: row.org_id ?? undefined,
+      scheduleId: row.schedule_id ?? undefined,
+    };
+    const deps = { ...wiring.deps, approvals: this.approvalsFor(context, wiring) };
+    await this.whileRunning(async (signal) => {
+      const { mcp } = state;
+      if (state.kind === "mcp" && mcp) {
+        const input = {
+          ...task,
+          signal,
+          text: trigger?.text ?? "",
+          actor: mcp.actor,
+          catalog: mcp.catalog,
+          hint: mcp.hint,
+          privateReply: mcp.privateReply,
+          ...(mcp.connectionIds ? { connectionIds: mcp.connectionIds } : {}),
+        };
+        return this.runMcp(input, wiring, deps);
+      }
+      return runTask({ ...task, signal }, deps);
+    });
+  }
+
+  private approvalsFor(context: ApprovalContext, wiring: ThreadWiring): ApprovalRequester {
+    return { request: (input) => this.requestApproval(context, wiring, input) };
+  }
+
+  /** Stores the paused task, posts the approval message and arms its 24-hour expiry. */
+  private async requestApproval(
+    { task, orgId, scheduleId }: ApprovalContext,
+    { chat }: ThreadWiring,
+    { call, state }: { readonly call: PendingCall; readonly state: SuspendedTask },
+  ) {
+    const { id, expiresAt } = this.approvals.create({
+      taskId: task.id,
+      requester: task.memberId,
+      orgId,
+      thread: task.ref,
+      trigger: task.trigger,
+      scheduleId,
+      call,
+      state,
+      now: Date.now(),
+    });
+    await this.schedule(new Date(expiresAt), "expireApproval", { id });
+    // A private reply or a scheduled run (no member present) asks the member by DM.
+    const direct = scheduleId !== undefined || state.mcp?.privateReply === true;
+    const card = {
+      call,
+      requester: task.memberId,
+      value: JSON.stringify({ thread: this.name, id }),
+    };
+    const posted = await chat.postApprovalCard(task.ref, card, direct ? task.memberId : undefined);
+    this.approvals.setCard(id, posted.channelId, posted.ts);
+    agentLogger().info("approval.requested", {
+      approvalId: id,
+      taskId: task.id,
+      tool: call.tool,
+      ...(call.kind === "mcp" ? { connectionId: call.connectionId } : {}),
+    });
+  }
+
+  // Slack attaches the viewed channel to most DMs; otherwise use the last one it reported for
+  // this member in this workspace. Never used outside a one-to-one DM with the member.
+  private async withViewedChannel(message: InboundMessage): Promise<InboundMessage> {
+    const { trigger, channelId, viewedChannelId, workspaceId, userId } = message;
+    if (trigger !== "direct" || !channelId.startsWith("D") || viewedChannelId) return message;
+    try {
+      const workspace = await getAgentByName(this.env.WORKSPACE_AGENT, workspaceId);
+      const viewed = await workspace.viewedChannel(workspaceId, userId);
+      return viewed ? { ...message, viewedChannelId: viewed } : message;
+    } catch (error) {
+      agentLogger().warn("slack.viewed_channel.lookup_failed", {
+        workspaceId,
+        code: errorCode(error),
+      });
+      return message;
+    }
+  }
+
+  private async runMcp(
+    input: Parameters<typeof runMcpTask>[0],
+    wiring: ThreadWiring,
+    deps: TaskDependencies,
+  ): Promise<TaskOutcome> {
+    const { mcp } = wiring;
+    if (!mcp) return { outcome: "done" };
+    let finished;
+    try {
+      finished = await runMcpTask(input, {
+        ...deps,
+        callTool: mcp.call,
+        searchTools: mcp.search,
+        results: this.results,
+      });
+    } finally {
+      // Stored results are task working memory, whether the task succeeded, failed or stopped.
+      // A task waiting for an approval keeps them until the approval is decided or expires.
+      if (finished?.outcome.outcome !== "waiting") await this.results.clear(input.id);
+    }
+    const { outcome, reconnect } = finished;
+    // After the reply, so a search never waits on a server's tool list.
+    this.ctx.waitUntil(
+      mcp.refresh().catch((error: unknown) => {
+        deps.logger.warn("mcp.tools.refresh_failed", { taskId: input.id, code: errorCode(error) });
+      }),
+    );
+    if (!reconnect.length || input.signal?.aborted) return outcome;
+    const update = await selectMcpTools(wiring, {
+      actor: input.actor,
+      connectionIds: reconnect,
+      taskId: input.id,
+    });
+    if (update?.notices.length)
+      await replyPrivately(deps.chat, input.ref, input.memberId, update.notices.join("\n"));
+    return outcome;
+  }
+
+  private async executeTask(
+    task: TaskInput & { readonly text: string },
+    wiring: ThreadWiring,
+    options: {
+      readonly route?:
+        { readonly connectionIds: readonly string[]; readonly actor: McpActor } | undefined;
+      readonly scheduleId?: string | undefined;
+    } = {},
+  ): Promise<TaskOutcome> {
+    const { mcp, orgId, coding } = wiring;
+    const { route, scheduleId } = options;
+    const reference = coding && parseGitHubReference(task.text);
+    const { ref, memberId, id } = task;
+    const trigger = task.trigger && (await this.withViewedChannel(task.trigger));
+    const routed = trigger ? { ...task, trigger } : task;
+    const approvals = this.approvalsFor({ task: routed, orgId, scheduleId }, wiring);
+    const deps = { ...wiring.deps, approvals };
+    if (mcp && (route || (!reference && task.prompt === undefined))) {
+      const actor = route?.actor ?? { memberId: task.memberId, orgId };
+      const selected = await selectMcpTools(wiring, {
+        actor,
+        taskId: id,
+        text: task.text,
+        ...(route ? { connectionIds: [...route.connectionIds] } : {}),
+      });
+      if (selected) {
+        if (selected.notices.length)
+          await replyPrivately(deps.chat, ref, memberId, selected.notices.join("\n"));
+        const connectionIds = route && [...route.connectionIds];
+        const catalog = selected.catalog.filter(
+          ({ connectionId }) => !connectionIds || connectionIds.includes(connectionId),
+        );
+        // The named connections that are usable: those with allowed tools.
+        const hint = catalog.filter(({ connectionId }) =>
+          selected.tools.some((tool) => tool.connectionId === connectionId),
+        );
+        if (catalog.length && (hint.length || !selected.selected)) {
+          return this.runMcp(
+            {
+              ...task,
+              actor,
+              catalog,
+              hint: hint.map(({ name }) => name),
+              privateReply: selected.private,
+              ...(connectionIds ? { connectionIds } : {}),
+            },
+            wiring,
+            deps,
+          );
+        }
+        // A named service that can't be used already got its notice.
+        if (selected.selected && !route) return { outcome: "done" };
+      }
+    }
+    if (route) {
+      await replyPrivately(deps.chat, ref, memberId, "This task's MCP connection is unavailable.");
+      return { outcome: "done" };
+    }
+    if (coding && reference) {
+      return (
+        (await runCodeTask(
+          { ...task, orgId: coding.orgId, reference },
+          { ...wiring.deps, ...coding, workspace: () => coding.workspace(this.name) },
+        )) ?? { outcome: "done" }
+      );
+    }
+    return runTask(routed, deps);
+  }
+}

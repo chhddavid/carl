@@ -1,0 +1,103 @@
+export type ErrorCode =
+  | "config"
+  | "validation"
+  | "chat_permission"
+  | "insufficient_funds"
+  | "installation_conflict"
+  | "not_installed"
+  | "spend_limit"
+  | "model_price_unavailable"
+  | "reservation"
+  | "upstream"
+  | "signature";
+
+export class CarlError<Code extends ErrorCode = ErrorCode> extends Error {
+  constructor(
+    readonly code: Code,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = new.target.name;
+  }
+}
+
+export class ConfigError extends CarlError<"config"> {
+  readonly keys: readonly string[];
+
+  constructor(keysOrMessage: readonly string[] | string) {
+    super(
+      "config",
+      typeof keysOrMessage === "string"
+        ? keysOrMessage
+        : `Missing or invalid configuration keys: ${keysOrMessage.join(", ")}`,
+    );
+    this.keys = typeof keysOrMessage === "string" ? [] : keysOrMessage;
+  }
+}
+
+export class ValidationError extends CarlError<"validation"> {
+  constructor(message: string) {
+    super("validation", message);
+  }
+}
+
+export class ChatPermissionError extends CarlError<"chat_permission"> {
+  constructor(
+    readonly scope: string,
+    options?: ErrorOptions,
+  ) {
+    super("chat_permission", `Chat permission required: ${scope}`, options);
+  }
+}
+
+export class InsufficientFundsError extends CarlError<"insufficient_funds"> {
+  constructor() {
+    super("insufficient_funds", "Insufficient available credits");
+  }
+}
+
+export class InstallationConflictError extends CarlError<"installation_conflict"> {
+  constructor() {
+    super("installation_conflict", "Slack workspace is already linked to another organization");
+  }
+}
+
+export class NotInstalledError extends CarlError<"not_installed"> {
+  constructor() {
+    super("not_installed", "Carl is not installed in this Slack workspace");
+  }
+}
+
+export class SpendLimitError extends CarlError<"spend_limit"> {
+  constructor(readonly scope: "workspace" | "member") {
+    super("spend_limit", `Monthly ${scope} spend limit reached`);
+  }
+}
+
+export class ModelPriceUnavailableError extends CarlError<"model_price_unavailable"> {
+  constructor() {
+    super(
+      "model_price_unavailable",
+      "Carl can't use the configured model because its pricing is unavailable.",
+    );
+  }
+}
+
+export class ReservationError extends CarlError<"reservation"> {
+  constructor(message: string) {
+    super("reservation", message);
+  }
+}
+
+export class UpstreamError extends CarlError<"upstream"> {
+  constructor(message: string, options?: ErrorOptions) {
+    super("upstream", message, options);
+  }
+}
+
+export class SignatureError extends CarlError<"signature"> {
+  constructor(options?: ErrorOptions) {
+    super("signature", "Invalid webhook signature", options);
+  }
+}

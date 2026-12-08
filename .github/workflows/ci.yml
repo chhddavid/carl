@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @carl/agent cf-typegen --check
+      - run: pnpm check
+      - name: Verify Worker bundles
+        shell: bash
+        run: |
+          for app in apps/*; do
+            if [[ -f "$app/wrangler.jsonc" || -f "$app/wrangler.json" || -f "$app/wrangler.toml" ]]; then
+              pnpm --filter "./$app" run --if-present build
+              pnpm --filter "./$app" exec wrangler deploy --dry-run --outdir dist
+            fi
+          done
+          pnpm --filter @carl/agent exec wrangler deploy --dry-run --outdir dist --env hosted

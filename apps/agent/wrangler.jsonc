@@ -1,0 +1,138 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "carl-agent",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "assets": { "directory": "./public" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "WORKSPACE_AGENT", "class_name": "WorkspaceAgent" },
+      { "name": "THREAD_AGENT", "class_name": "ThreadAgent" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["WorkspaceAgent", "ThreadAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["CodeSandbox"] },
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "CARL_JOBS", "queue": "carl-jobs" },
+      // The Deploy button provisions the dead letter queue through this binding.
+      { "binding": "CARL_JOBS_DLQ", "queue": "carl-jobs-dlq" },
+    ],
+    "consumers": [
+      {
+        "queue": "carl-jobs",
+        "max_batch_size": 5,
+        "max_batch_timeout": 1,
+        "max_retries": 2,
+        "dead_letter_queue": "carl-jobs-dlq",
+      },
+    ],
+  },
+  // Setup callback URLs contain a temporary GitHub code.
+  "observability": { "enabled": true, "redact_query_string": true },
+  "vars": {
+    "CARL_MODE": "selfhost",
+    // Override the provider and model together in .dev.vars for local development.
+    "MODEL_PROVIDER": "anthropic",
+    "MODEL_ID": "claude-sonnet-5-5",
+    "MAX_OUTPUT_TOKENS": 4096,
+  },
+  "env": {
+    "hosted": {
+      "triggers": { "crons": ["*/15 * * * *"] },
+      "vars": {
+        "CARL_MODE": "hosted",
+        "MODEL_PROVIDER": "openrouter",
+        "MODEL_ID": "google/gemini-4-hydrogen",
+        "MAX_OUTPUT_TOKENS": 4096,
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "heycarl",
+          "database_id": "a1a77566-0693-4cd7-b98d-05b1e1fc01cb",
+          "migrations_dir": "../../packages/db/migrations",
+        },
+      ],
+      "containers": [
+        {
+          "class_name": "CodeSandbox",
+          "scheduling_policy": "durable_object",
+          "images": { "coding": { "dockerfile": "./container/Dockerfile" } },
+        },
+      ],
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["WorkspaceAgent", "ThreadAgent"] },
+        { "tag": "v2", "new_sqlite_classes": ["CodeSandbox"] },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "WORKSPACE_AGENT", "class_name": "WorkspaceAgent" },
+          { "name": "THREAD_AGENT", "class_name": "ThreadAgent" },
+          { "name": "CODE_SANDBOX", "class_name": "CodeSandbox" },
+        ],
+      },
+      "queues": {
+        "producers": [{ "binding": "CARL_JOBS", "queue": "carl-hosted-jobs" }],
+        "consumers": [
+          {
+            "queue": "carl-hosted-jobs",
+            "max_batch_size": 5,
+            "max_batch_timeout": 1,
+            "max_retries": 2,
+            "dead_letter_queue": "carl-hosted-jobs-dlq",
+          },
+        ],
+      },
+      "observability": { "enabled": true },
+    },
+    "sandbox": {
+      "triggers": { "crons": ["*/15 * * * *"] },
+      "name": "carl-agent",
+      "vars": {
+        "CARL_MODE": "selfhost",
+        "MODEL_PROVIDER": "anthropic",
+        "MODEL_ID": "claude-sonnet-5-5",
+        "MAX_OUTPUT_TOKENS": 4096,
+      },
+      "containers": [
+        {
+          "class_name": "CodeSandbox",
+          "scheduling_policy": "durable_object",
+          "images": { "coding": { "dockerfile": "./container/Dockerfile" } },
+        },
+      ],
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["WorkspaceAgent", "ThreadAgent"] },
+        { "tag": "v2", "new_sqlite_classes": ["CodeSandbox"] },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "WORKSPACE_AGENT", "class_name": "WorkspaceAgent" },
+          { "name": "THREAD_AGENT", "class_name": "ThreadAgent" },
+          { "name": "CODE_SANDBOX", "class_name": "CodeSandbox" },
+        ],
+      },
+      "queues": {
+        "producers": [
+          { "binding": "CARL_JOBS", "queue": "carl-jobs" },
+          { "binding": "CARL_JOBS_DLQ", "queue": "carl-jobs-dlq" },
+        ],
+        "consumers": [
+          {
+            "queue": "carl-jobs",
+            "max_batch_size": 5,
+            "max_batch_timeout": 1,
+            "max_retries": 2,
+            "dead_letter_queue": "carl-jobs-dlq",
+          },
+        ],
+      },
+      "observability": { "enabled": true, "redact_query_string": true },
+    },
+  },
+}

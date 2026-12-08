@@ -1,0 +1,83 @@
+import { NotInstalledError, workspaceId } from "@carl/core";
+import type { WorkspaceId } from "@carl/core";
+import { slackBotWorkspace } from "@carl/slack";
+import { getAgentByName } from "agents";
+import { Hono } from "hono";
+import { agentConfig } from "../wiring/config.js";
+import { modeServices } from "../wiring/mode.js";
+import { connectLinkExpired } from "./browser.js";
+import { McpCrypto } from "./crypto.js";
+import { mcpCallbackState, mcpCallbackUrl, mcpClientMetadata, mcpClientUrl } from "./oauth.js";
+
+// A local tunnel can terminate TLS and forward plain HTTP, so compare hosts only.
+function sameHost(requestUrl: string | URL, baseUrl: string) {
+  return new URL(requestUrl).host === new URL(baseUrl).host;
+}
+
+// Give the workspace the public URL the link or callback was issued for.
+function publicRequest(request: Request, baseUrl: string) {
+  const url = new URL(request.url);
+  const base = new URL(baseUrl);
+  url.protocol = base.protocol;
+  url.port = base.port;
+  return new Request(url, request);
+}
+
+export const mcpRoutes = new Hono<{ Bindings: Env }>();
+
+async function installed(env: Env, config: ReturnType<typeof agentConfig>, workspace: WorkspaceId) {
+  if (config.CARL_MODE === "selfhost")
+    return (await slackBotWorkspace(config.SLACK_BOT_TOKEN)) === workspace;
+  try {
+    await modeServices(env, config).credentials(workspace);
+    return true;
+  } catch (error) {
+    if (error instanceof NotInstalledError) return false;
+    throw error;
+  }
+}
+
+mcpRoutes.on(["GET", "POST"], "/mcp/connect/:token", async (context) => {
+  if (context.req.raw.method === "HEAD") return context.body(null, 200);
+  const config = agentConfig(context.env).mcp;
+  if (!config || !sameHost(context.req.url, config.baseUrl)) return connectLinkExpired();
+  const token = context.req.param("token");
+  const claims = await new McpCrypto(config.secret).verify(token);
+  if (!claims) return connectLinkExpired();
+  const workspace = await getAgentByName(context.env.WORKSPACE_AGENT, claims.workspaceId);
+  return workspace.mcpConnectLink(publicRequest(context.req.raw, config.baseUrl), token);
+});
+
+mcpRoutes.get("/mcp/client/:workspaceId", (context) => {
+  const config = agentConfig(context.env).mcp;
+  const url = new URL(context.req.url);
+  const target = workspaceId.safeParse(context.req.param("workspaceId"));
+  if (
+    !config ||
+    !sameHost(url, config.baseUrl) ||
+    !config.baseUrl.startsWith("https:") ||
+    !target.success
+  )
+    return connectLinkExpired();
+  return Response.json({
+    client_id: mcpClientUrl(config.baseUrl, target.data).href,
+    ...mcpClientMetadata(mcpCallbackUrl(config.baseUrl, target.data)),
+  });
+});
+
+mcpRoutes.get("/mcp/callback/:workspaceId", async (context) => {
+  const config = agentConfig(context.env);
+  const baseUrl = config.mcp?.baseUrl;
+  const url = new URL(context.req.url);
+  const target = workspaceId.safeParse(context.req.param("workspaceId"));
+  if (
+    !baseUrl ||
+    !sameHost(url, baseUrl) ||
+    !target.success ||
+    !mcpCallbackState(url) ||
+    !(await installed(context.env, config, target.data))
+  )
+    return connectLinkExpired();
+  const workspace = await getAgentByName(context.env.WORKSPACE_AGENT, target.data);
+  return workspace.mcpCallback(publicRequest(context.req.raw, baseUrl));
+});

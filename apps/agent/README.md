@@ -1,0 +1,155 @@
+# Self-host Carl on Cloudflare
+
+You need a Slack workspace where you can install apps, a Cloudflare account with Workers, and a model API key. The base Worker handles Slack conversations. Coding is an optional add-on that requires Workers Paid.
+
+## 1. Create the Slack app
+
+1. In [Slack app settings](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**. Select your workspace and paste [slack-manifest.selfhost.json](slack-manifest.selfhost.json). You'll set up events and interactivity in step 3.
+2. Install the app in your workspace. Copy the signing secret from **Basic Information → App Credentials** and the Bot User OAuth Token from **OAuth & Permissions**.
+3. In **Basic Information → Display Information**, upload [Carl's icon](public/brand/carl.png). Slack's manifest has no icon field.
+
+## 2. Deploy the Worker
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chhddavid/carl)
+
+Enter the Slack signing secret, bot token, and `ANTHROPIC_API_KEY` from the Claude Console. Leave `OPENROUTER_API_KEY` blank unless you plan to use OpenRouter.
+
+For a CLI deploy, run these commands from the repository root. Wrangler prompts you for each secret.
+
+```sh
+pnpm install
+npx wrangler login
+npx wrangler secret put SLACK_SIGNING_SECRET
+npx wrangler secret put SLACK_BOT_TOKEN
+npx wrangler secret put ANTHROPIC_API_KEY
+pnpm run deploy
+```
+
+If Wrangler reports missing queues, create them and run `pnpm run deploy` again.
+
+```sh
+npx wrangler queues create carl-jobs
+npx wrangler queues create carl-jobs-dlq
+```
+
+## 3. Connect Slack
+
+Open `https://<worker>.workers.dev/setup` and replace your Slack app manifest with the prefilled JSON. If you prefer to set it up by hand, enable **Event Subscriptions** and **Interactivity & Shortcuts**, paste the two request URLs into those settings, and add the bot events listed in the prefilled manifest. Verify the Events API URL in Slack, then save the settings.
+
+The manifest requests `channels:read` and `channels:join` and subscribes to `channel_created` and `member_joined_channel`. Reinstall the app after updating an existing manifest, and update `SLACK_BOT_TOKEN` if Slack issues a new token. By installing with learning enabled, you authorize Carl to join public channels, process recent and new messages with your model provider, and keep short notes with Slack links. Tell your team before enabling it.
+
+Send Carl a DM or invite `@Carl` to a channel and mention it. Carl replies in the thread.
+
+## 4. Enable coding on Workers Paid
+
+Start Docker. From the repository root, run:
+
+```sh
+pnpm deploy:sandbox
+```
+
+The command reads the Worker name from the root `wrangler.jsonc` and checks that the queues match. If the Deploy button renamed your queues, copy the root `queues` block to `env.sandbox.queues` in `apps/agent/wrangler.jsonc`. For Deploy button installs, set the Workers Builds deploy command to `pnpm deploy:sandbox` so future builds keep the sandbox binding.
+
+1. Open `/setup`, select **Create GitHub App**, then register the private app on GitHub. Keep it private. Carl trusts every installation of the app you configure.
+2. Download the secrets file from the confirmation page. From the repository root for your deployment, run `npx wrangler secret bulk carl-github-secrets.json`, using the path to the downloaded file. You can also save the three values together as secrets under your Worker's **Settings → Variables and Secrets**. Delete the file after saving the secrets.
+3. Follow the install link. Select only repositories where you want Carl to open pull requests. Any member of the Slack workspace can request a PR on those repositories. Slack Connect guests can also mention Carl in shared channels. In GitHub App settings, upload [Carl's icon](public/brand/carl.png) as the app logo. GitHub's manifest has no logo field.
+4. Mention Carl with a GitHub repository or issue URL. Carl re-checks repository access, opens a pull request automatically on a new branch, and posts the link and test result in the thread. Default-branch writes and merges are blocked.
+
+**Cloudflare verification:** The Deploy button flow and running containers on Cloudflare still need a live test.
+
+## 5. Set spend limits or switch to OpenRouter
+
+Set `MONTHLY_CAP_USD` for the workspace and `DEFAULT_MEMBER_LIMIT_USD` for each member. Carl applies both limits to model and sandbox usage.
+
+To switch providers, add an [OpenRouter API key](https://openrouter.ai/keys) as `OPENROUTER_API_KEY`. For a CLI deployment, run `npx wrangler secret put OPENROUTER_API_KEY` from the root. Set `MODEL_PROVIDER=openrouter` and `MODEL_ID` to a [model Carl can price](../../packages/metering/src/prices.ts). Put these settings in the `vars` block of the Wrangler config that deploys your Worker. Keep the root config and both self-host var blocks in `apps/agent/wrangler.jsonc` in sync. For a Deploy button install, edit the configs in the repository Workers Builds uses.
+
+Workspace admins can also change these from Carl's **Home** tab in Slack. They can pick the default model from priced models that have a key, set member limits and the default member limit, and save an Anthropic or OpenRouter key. A saved key is encrypted with `MCP_TOKEN_ENCRYPTION_KEY` and takes precedence over the environment key for that provider. Without that secret, Home shows key status only. Home choices override `MODEL_PROVIDER` and `MODEL_ID`. Members see a read-only Home with their own spend.
+
+For local development, put the key and model settings in `apps/agent/.dev.vars` and restart Wrangler. A metered free model for development is `google/gemma-4-31b-it:free`. Free endpoints may log prompts or use them for training. Use non-sensitive Slack messages with those endpoints. [OpenRouter privacy policy](https://openrouter.ai/privacy)
+
+## Slack context and memory
+
+Carl learns from public channels and links back to the Slack messages that support each note. In a channel, tag Carl with `knowledge` to see recent facts or `forget <ID>` to remove a fact from future replies. Use `ideas off` or `ideas on` in a DM or tag Carl with the command in a channel. The setting applies to that DM recipient or channel.
+
+| Setting                    | Default    | What it controls                                                                                                                          |
+| -------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `CARL_CHANNEL_LEARNING`    | `true`     | Public channel discovery, backfill, extraction, and recall.                                                                               |
+| `CARL_PROACTIVE_IDEAS`     | `true`     | Ideas by DM and in public channels.                                                                                                       |
+| `CARL_ADMIN_USER_ID`       | Unset      | Slack member ID for self-hosted ideas DMs and background usage. Without it, Carl charges background usage to the bot and skips ideas DMs. |
+| `KNOWLEDGE_MODEL_ID`       | `MODEL_ID` | Model for extraction and ideas. It must have a price in Carl's price table.                                                               |
+| `BACKFILL_DAYS`            | `30`       | How far back Carl reads channel history.                                                                                                  |
+| `HISTORY_CALLS_PER_MINUTE` | `1`        | Background Slack history calls per workspace per minute. Self-hosters can raise it.                                                       |
+| `HISTORY_PAGE_SIZE`        | `15`       | Messages per history request. Self-hosters can raise it.                                                                                  |
+
+The backfill reads top-level messages. Carl also learns from new thread replies as Slack delivers them. Learning and ideas use the workspace's normal spend limits. Use a model provider and route that do not train on your data. See [Slack data and channel knowledge](../../PRIVACY.md).
+
+Reply in a thread and tag `@Carl` to include the original message and recent replies. A new channel mention includes up to 12 preceding messages from that channel. Paste a Slack message link from the same channel to include its thread.
+
+Carl is a Slack agent app (`agent_view` with the `assistant:write` scope), so it has a top-bar entry point and opens in split view next to the channel you're reading. In a one-to-one DM, Carl can include up to 30 recent messages from the channel you're viewing if it has access to that channel. It forgets a viewed channel 30 minutes after Slack last reported it. Opening the Messages tab sets suggested prompts at most every 10 minutes. Press **Stop** while Carl is replying to end the reply early. Carl charges for what the model generated before the stop, never more than the amount it held for the reply.
+
+The manifest subscribes to these bot events: `agent_session_stopped`, `agent_session_title_changed` (acknowledged and ignored), `app_context_changed`, `app_home_opened`, `app_mention`, the four `message.*` events, `app_uninstalled` and `tokens_revoked`. If you set up events by hand, add all of them. See [ADR 0027](../../docs/adr/0027-slack-agent-surfaces.md).
+
+Use these commands in a channel mention or a DM:
+
+- `@Carl remember that we deploy on Tuesdays` saves a fact for that conversation. Carl can use it in new threads there.
+- `@Carl memory` lists the saved facts and their IDs.
+- `@Carl memory edit 1 we deploy on Fridays` updates fact 1. `@Carl memory delete 1` removes it. Only the person who saved a fact can edit or delete it.
+
+## Scheduled tasks
+
+Mention `@carl` in Slack or send a DM with `remind me tomorrow at 9am to send the invoice` or `every Monday at 9 post a summary`. Carl shows what will run, where it will post, the next run in your Slack time zone, and an estimated cost. Reply `confirm` or `cancel` in that thread within 30 minutes.
+
+Use `@carl schedules` to see schedules you created and schedules that post to the current channel. Workspace admins and owners can see all schedules. The creator or a workspace admin or owner can use `@carl schedule run|pause|resume|delete <id>`. Charges count toward the creator's limits. If Carl pauses a schedule for a spending limit, address the limit before resuming. Mention `@carl` when starting a follow-up under a scheduled post in a new thread.
+
+## Connect Linear, Tavily or another MCP server
+
+Set `CARL_AGENT_URL` to the agent Worker's public HTTPS origin and add `MCP_TOKEN_ENCRYPTION_KEY` as a Worker secret in the same environment. Generate the dedicated key with `openssl rand -base64 32`. In local development you can set both values in `.dev.vars` and use `http://localhost:8787` or `http://127.0.0.1:8787` as the agent origin. Set `MCP_ALLOW_PRIVATE_HOSTS=true` only when testing against a local or private MCP server.
+
+A Slack workspace admin or owner can run `@Carl connect linear`, `@Carl connect tavily`, or `@Carl connect https://your-server.example/mcp as reports`. Add `private` to restrict access to your Slack account. Open Carl's DM link within 15 minutes. Choose read-only access on Linear's consent screen, or paste the Tavily API key in the browser. Carl posts workspace tool lists in the original thread and sends private tool lists by DM.
+
+Use `@Carl connections` to see IDs and status. Admins can use `@Carl disable <id>` and `@Carl enable <id>`. An admin or the owner of a private connection can use `@Carl disconnect <id>`. If authorization expires, a workspace admin or private connection owner can run `@Carl reconnect <id>`. For custom servers, an admin can use `@Carl connection <id> allow <tool>` after verifying that the tool is read-only, or `@Carl connection <id> deny <tool>` to turn it off.
+
+Full workspace members can ask `@Carl what are my open Linear issues this week?` or `@Carl use tavily to find recent reports`. For a custom connection, say `use <name>`, as in `@Carl use reports to find the latest summary`. Carl sends answers that use private connections by DM. Tavily bills your own API key for its tool usage.
+
+Ask for a table, as in `@Carl use tavily to compare three CI tools and give me a table`, and Carl answers with its sources and attaches a CSV to the thread (or to the DM for a private answer). Carl builds the file from structured rows, quotes cells per RFC 4180 and prefixes cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return so spreadsheets don't run them as formulas. A file holds at most 1,000 rows and 1 MiB. Uploads need the `files:write` bot scope. Workspaces that installed Carl before it was added keep the text answer and get a note asking an admin to reinstall Carl. For a self-hosted app, add `files:write` under **OAuth & Permissions** and reinstall it to the workspace.
+
+## Local development
+
+Create a Slack app in a development workspace using step 1. From the repository root, install dependencies and copy the local secrets template.
+
+```sh
+pnpm install
+cp apps/agent/.dev.vars.example apps/agent/.dev.vars
+```
+
+Fill in the Slack signing secret, bot token, and model key. Start the Worker, then start the tunnel in another terminal.
+
+```sh
+pnpm --filter @carl/agent dev
+cloudflared tunnel --url http://localhost:8787
+```
+
+Open `/setup` on the tunnel's HTTPS address and follow step 3. Update the Slack URLs whenever the tunnel address changes.
+
+## Hosted mode locally
+
+1. Copy `apps/agent/.dev.vars.example` to `apps/agent/.dev.vars.hosted`. Set the signing secret, model key, `CARL_FEE_BPS`, and `SLACK_TOKEN_ENCRYPTION_KEY`. Use the same encryption key in `apps/web` and leave `SLACK_BOT_TOKEN` empty.
+2. Start Docker. From the repository root, run:
+
+   ```sh
+   pnpm --filter @carl/agent db:migrate:local
+   pnpm --filter @carl/agent dev:hosted
+   ```
+
+3. Run the [web app](../web/README.md) on another port using the same repo-root `.wrangler/state` directory so both Workers share D1.
+4. Tunnel both Workers over HTTPS. Use [slack-manifest.json](slack-manifest.json) for the hosted Slack app. Point the request URLs at the agent tunnel and both OAuth callback URLs at the web tunnel. Sign in on the web app, buy test credits, and choose **Add to Slack**.
+
+### GitHub App setup
+
+For hosted mode, register the app using the [web setup guide](../web/README.md#github-app-setup). Set `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, and `CARL_WEB_URL` in the hosted agent. `CARL_WEB_URL` is the web app's HTTPS origin. Convert the downloaded key before setting the secret.
+
+```sh
+openssl pkcs8 -topk8 -nocrypt -in github-app.pem -out github-app-pkcs8.pem
+```
+
+Link the installation from the dashboard before sending a coding request. Carl re-checks access before opening a pull request automatically and posts its link and test result in the Slack thread.

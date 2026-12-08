@@ -1,0 +1,249 @@
+import type { FlexibleSchema, ToolExecuteFunction } from "ai";
+import { expect, it, vi } from "vitest";
+import { z } from "zod";
+import { ToolGate } from "./approval.js";
+import { carlTools, carlToolsEstimate, runApprovedCarlCall } from "./carl-tools.js";
+import type { CarlCommands } from "./carl-tools.js";
+
+function setup(untrusted = false) {
+  const commands = {
+    connect: vi.fn<CarlCommands["connect"]>().mockResolvedValue("setup link sent"),
+    listConnections: vi.fn<CarlCommands["listConnections"]>().mockResolvedValue("connections"),
+    manageConnection: vi.fn<CarlCommands["manageConnection"]>().mockResolvedValue("reconnected"),
+    setToolAccess: vi.fn<CarlCommands["setToolAccess"]>().mockResolvedValue("access updated"),
+    createSchedule: vi.fn<CarlCommands["createSchedule"]>().mockResolvedValue("draft created"),
+    listSchedules: vi.fn<CarlCommands["listSchedules"]>().mockResolvedValue("schedules"),
+    manageSchedule: vi.fn<CarlCommands["manageSchedule"]>().mockResolvedValue("schedule paused"),
+    remember: vi.fn<CarlCommands["remember"]>().mockResolvedValue("fact saved"),
+    listMemory: vi.fn<CarlCommands["listMemory"]>().mockResolvedValue("saved facts"),
+    editMemory: vi.fn<CarlCommands["editMemory"]>().mockResolvedValue("fact updated"),
+    deleteMemory: vi.fn<CarlCommands["deleteMemory"]>().mockResolvedValue("fact deleted"),
+  };
+  const gate = new ToolGate(true, untrusted);
+  return { commands, gate, tools: carlTools(commands, gate) };
+}
+
+function executeTool<Input, Output>(
+  execute: ToolExecuteFunction<Input, Output, Record<string, never>> | undefined,
+  input: NoInfer<Input>,
+) {
+  if (!execute) throw new Error("Expected the tool to have an executor");
+  return execute(input, { toolCallId: "t", messages: [], context: {} });
+}
+
+function expectNoCommandCalls(commands: ReturnType<typeof setup>["commands"]) {
+  for (const command of Object.values(commands)) {
+    expect(command).not.toHaveBeenCalled();
+  }
+}
+
+it("connects with private access off by default", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.connect.execute, { target: "linear" });
+  expect(commands.connect).toHaveBeenCalledExactlyOnceWith({ target: "linear", private: false });
+  expect(result).toBe("setup link sent");
+});
+
+it("passes the name and explicit private access when connecting", async () => {
+  const { commands, tools } = setup();
+  const input = { target: "linear", name: "Work Linear", private: true };
+  const result = await executeTool(tools.connect.execute, input);
+  expect(commands.connect).toHaveBeenCalledExactlyOnceWith(input);
+  expect(result).toBe("setup link sent");
+});
+
+it("lists connections", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.list_connections.execute, {});
+  expect(commands.listConnections).toHaveBeenCalledExactlyOnceWith();
+  expect(result).toBe("connections");
+});
+
+it("reconnects a connection", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.manage_connection.execute, {
+    id: "c_abcdefgh",
+    action: "reconnect",
+  });
+  expect(commands.manageConnection).toHaveBeenCalledExactlyOnceWith({
+    id: "c_abcdefgh",
+    action: "reconnect",
+  });
+  expect(result).toBe("reconnected");
+});
+
+it("sets tool access for a connection", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.set_tool_access.execute, {
+    id: "c_abcdefgh",
+    tool: "create_issue",
+    access: "deny",
+  });
+  expect(commands.setToolAccess).toHaveBeenCalledExactlyOnceWith({
+    id: "c_abcdefgh",
+    tool: "create_issue",
+    access: "deny",
+  });
+  expect(result).toBe("access updated");
+});
+
+it("creates a schedule draft", async () => {
+  const { commands, tools } = setup();
+  const input = { request: "Remind me tomorrow at 9am to send the invoice" };
+  const result = await executeTool(tools.create_schedule.execute, input);
+  expect(commands.createSchedule).toHaveBeenCalledExactlyOnceWith(input);
+  expect(result).toBe("draft created");
+});
+
+it("lists schedules", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.list_schedules.execute, {});
+  expect(commands.listSchedules).toHaveBeenCalledExactlyOnceWith();
+  expect(result).toBe("schedules");
+});
+
+it("pauses a schedule", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.manage_schedule.execute, {
+    id: "abcdef",
+    action: "pause",
+  });
+  expect(commands.manageSchedule).toHaveBeenCalledExactlyOnceWith({
+    id: "abcdef",
+    action: "pause",
+  });
+  expect(result).toBe("schedule paused");
+});
+
+it("saves a fact", async () => {
+  const { commands, tools } = setup();
+  const input = { fact: "The team meets on Mondays" };
+  const result = await executeTool(tools.remember.execute, input);
+  expect(commands.remember).toHaveBeenCalledExactlyOnceWith(input);
+  expect(result).toBe("fact saved");
+});
+
+it("lists saved facts", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.list_memory.execute, {});
+  expect(commands.listMemory).toHaveBeenCalledExactlyOnceWith();
+  expect(result).toBe("saved facts");
+});
+
+it("edits a saved fact", async () => {
+  const { commands, tools } = setup();
+  const result = await executeTool(tools.change_memory.execute, {
+    id: 3,
+    action: "edit",
+    fact: "The team meets on Tuesdays",
+  });
+  expect(commands.editMemory).toHaveBeenCalledExactlyOnceWith({
+    id: 3,
+    fact: "The team meets on Tuesdays",
+  });
+  expect(result).toBe("fact updated");
+});
+
+const waiting = "Waiting for a member to approve this call.";
+
+it("holds a disconnect for approval without running a command", async () => {
+  const { commands, gate, tools } = setup();
+  const args = { id: "c_abcdefgh", action: "disconnect" } as const;
+  expect(await executeTool(tools.manage_connection.execute, args)).toBe(waiting);
+  expectNoCommandCalls(commands);
+  expect(gate.pending).toEqual({ kind: "carl", toolCallId: "t", tool: "manage_connection", args });
+});
+
+it("holds a schedule deletion for approval without running a command", async () => {
+  const { commands, gate, tools } = setup();
+  const args = { id: "abcdef", action: "delete" } as const;
+  expect(await executeTool(tools.manage_schedule.execute, args)).toBe(waiting);
+  expectNoCommandCalls(commands);
+  expect(gate.pending).toMatchObject({ tool: "manage_schedule", args });
+});
+
+it("holds a memory deletion and refuses a second Ask call in the same run", async () => {
+  const { commands, gate, tools } = setup();
+  expect(await executeTool(tools.change_memory.execute, { id: 3, action: "delete" })).toBe(waiting);
+  expect(await executeTool(tools.change_memory.execute, { id: 4, action: "delete" })).toContain(
+    "only one approval at a time",
+  );
+  expectNoCommandCalls(commands);
+  expect(gate.pending).toMatchObject({ args: { id: 3, action: "delete" } });
+});
+
+it("asks before writes after untrusted content but still runs reads", async () => {
+  const { commands, gate, tools } = setup(true);
+  expect(await executeTool(tools.remember.execute, { fact: "x" })).toBe(waiting);
+  expect(await executeTool(tools.list_memory.execute, {})).toBe("saved facts");
+  expect(commands.remember).not.toHaveBeenCalled();
+  expect(gate.pending).toMatchObject({ tool: "remember", args: { fact: "x" } });
+});
+
+it("runs approved destructive calls through the matching command", async () => {
+  const { commands } = setup();
+  const call = { kind: "carl", toolCallId: "t" } as const;
+  await runApprovedCarlCall(commands, {
+    ...call,
+    tool: "manage_connection",
+    args: { id: "c_abcdefgh", action: "disconnect" },
+  });
+  await runApprovedCarlCall(commands, {
+    ...call,
+    tool: "manage_schedule",
+    args: { id: "abcdef", action: "delete" },
+  });
+  expect(
+    await runApprovedCarlCall(commands, {
+      ...call,
+      tool: "change_memory",
+      args: { id: 3, action: "delete" },
+    }),
+  ).toBe("fact deleted");
+  expect(commands.manageConnection).toHaveBeenCalledWith({
+    id: "c_abcdefgh",
+    action: "disconnect",
+  });
+  expect(commands.manageSchedule).toHaveBeenCalledWith({ id: "abcdef", action: "delete" });
+  expect(commands.deleteMemory).toHaveBeenCalledWith({ id: 3 });
+  expect(() =>
+    runApprovedCarlCall(commands, { ...call, tool: "change_memory", args: { id: 0 } }),
+  ).toThrow();
+});
+
+it("does not run a command when editing memory without a fact", async () => {
+  const { commands, tools } = setup();
+  await executeTool(tools.change_memory.execute, { id: 3, action: "edit" });
+  expectNoCommandCalls(commands);
+});
+
+function zodSchema(inputSchema: FlexibleSchema) {
+  if (!(inputSchema instanceof z.ZodType)) throw new Error("Expected a Zod input schema");
+  return inputSchema;
+}
+
+it("rejects an invalid connection ID", () => {
+  const { tools } = setup();
+  const schema = zodSchema(tools.manage_connection.inputSchema);
+  expect(schema.safeParse({ id: "bad-id", action: "reconnect" }).success).toBe(false);
+});
+
+it("rejects an invalid schedule ID", () => {
+  const { tools } = setup();
+  const schema = zodSchema(tools.manage_schedule.inputSchema);
+  expect(schema.safeParse({ id: "abc", action: "pause" }).success).toBe(false);
+});
+
+it("rejects a non-positive memory ID", () => {
+  const { tools } = setup();
+  const schema = zodSchema(tools.change_memory.inputSchema);
+  expect(schema.safeParse({ id: 0, action: "delete" }).success).toBe(false);
+});
+
+it("includes all ten tool definitions in the estimate and stays under 4,500 bytes", () => {
+  const { tools } = setup();
+  const definitions = JSON.parse(carlToolsEstimate) as { name: string }[];
+  expect(definitions).toHaveLength(10);
+  expect(definitions.map(({ name }) => name).sort()).toEqual(Object.keys(tools).sort());
+  expect(new TextEncoder().encode(carlToolsEstimate).byteLength).toBeLessThan(4_500);
+});

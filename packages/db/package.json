@@ -1,0 +1,25 @@
+{
+  "name": "@carl/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "migrations": "drizzle-kit generate",
+    "auth:schema": "pnpm dlx auth@1.7.29 generate --config ./auth.config.ts --output ./src/auth-schema.ts --yes"
+  },
+  "devDependencies": {
+    "@better-auth/drizzle-adapter": "1.7.29",
+    "@carl/tsconfig": "workspace:*",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "better-auth": "1.7.29",
+    "drizzle-kit": "0.31.11"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4"
+  }
+}

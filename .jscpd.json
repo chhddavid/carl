@@ -1,0 +1,7 @@
+{
+  "pattern": "{apps/*/src,packages/*/src,apps/web/app,apps/web/workers}/**/*.{ts,tsx}",
+  "ignore": ["**/*.test.ts", "**/fixtures/**", "**/migrations/**", "**/.react-router/**"],
+  "minTokens": 50,
+  "threshold": 0,
+  "reporters": ["console"]
+}

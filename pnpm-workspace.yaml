@@ -1,0 +1,22 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+overrides:
+  # Keep one Drizzle instance for D1. This workspace does not use its Kysely bridge.
+  "drizzle-orm@0.45.4>kysely": "-"
+allowBuilds:
+  core-js-pure: false
+  esbuild: true
+  workerd: true
+minimumReleaseAgeExclude:
+  - globster@1.0.0
+  - knip@6.50.0
+  - "@ai-sdk/gateway@4.0.160"
+  - "@ai-sdk/provider-utils@5.0.87"
+  - "@ai-sdk/provider@4.0.40"
+  - ai@7.0.187
+  - "@ai-sdk/anthropic@4.0.113"
+  - "@cloudflare/workers-types@5.20261201.1"
+  - "@cloudflare/workers-utils@0.60.0"
+  - miniflare@5.20261129.0-beta
+  - wrangler@4.170.0

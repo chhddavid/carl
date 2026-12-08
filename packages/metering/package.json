@@ -1,0 +1,23 @@
+{
+  "name": "@carl/metering",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@carl/tsconfig": "workspace:*",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "4.11.0",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@carl/core": "workspace:*"
+  }
+}

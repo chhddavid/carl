@@ -1,0 +1,931 @@
+import { memberId, microUsd, taskId, workspaceId } from "@carl/core";
+import type { ModelKeyProvider, WorkspaceId } from "@carl/core";
+import { PRICE_TABLE_VERSION } from "@carl/metering";
+import {
+  FakeLanguageModel,
+  signSlackRequest,
+  slackMention,
+  slackUrlVerification,
+} from "@carl/testing";
+import { setupNetwork } from "@msw/cloudflare";
+import { getAgentByName } from "agents";
+import { simulateReadableStream } from "ai";
+import {
+  createExecutionContext,
+  createMessageBatch,
+  getQueueResult,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import worker from "../src/index.js";
+import { ThreadAgent } from "../src/index.js";
+import { messageJob, threadAgentName } from "../src/job.js";
+import type { MessageJob } from "../src/job.js";
+import { wireThread } from "../src/wiring/thread.js";
+
+const root = "https://carl.example.test";
+const signingSecret = "fixture-signing-secret";
+const member = memberId.parse(slackMention.event.user);
+const network = setupNetwork();
+const requests: { method: string; body: URLSearchParams }[] = [];
+
+beforeAll(() => {
+  network.enable();
+});
+afterEach(() => {
+  network.resetHandlers();
+});
+afterAll(() => {
+  network.disable();
+});
+
+beforeEach(() => {
+  requests.length = 0;
+  network.use(
+    http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
+      if (request.headers.get("authorization") !== "Bearer fixture-slack-bot") {
+        throw new Error("Expected the fixture bot token");
+      }
+      const { method } = params;
+      const body = new URLSearchParams();
+      for (const [key, value] of await request.formData()) {
+        if (typeof value !== "string") throw new Error("Expected a Slack form field");
+        body.append(key, value);
+      }
+      requests.push({ method, body });
+      if (method === "conversations.history") {
+        return HttpResponse.json({
+          ok: true,
+          messages: [
+            { ts: "1699999999.000001", text: "Previous channel message", user: "U_member" },
+          ],
+        });
+      }
+      if (method === "conversations.replies") {
+        const { ts, text, user } = slackMention.event;
+        return HttpResponse.json({ ok: true, messages: [{ ts, text, user }] });
+      }
+      if (method === "chat.startStream" || method === "chat.postMessage") {
+        return HttpResponse.json({ ok: true, ts: "1700000000.000002" });
+      }
+      if (method === "users.info") {
+        return HttpResponse.json({ ok: true, user: { id: body.get("user") } });
+      }
+      if (method === "users.list") {
+        return HttpResponse.json({ ok: true, members: [{ id: "U_admin", is_admin: true }] });
+      }
+      if (method === "conversations.open") {
+        return HttpResponse.json({ ok: true, channel: { id: "D_admin" } });
+      }
+      if (
+        [
+          "assistant.threads.setStatus",
+          "assistant.threads.setSuggestedPrompts",
+          "chat.appendStream",
+          "chat.stopStream",
+          "views.publish",
+        ].includes(method)
+      ) {
+        return HttpResponse.json({ ok: true });
+      }
+      throw new Error("Unexpected Slack API method");
+    }),
+    http.all("*", () => HttpResponse.error()),
+  );
+});
+
+async function signedRequest(
+  payload: object | string,
+  options: { secret?: string; retry?: number; path?: string } = {},
+) {
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const timestamp = Math.floor(Date.now() / 1_000);
+  const headers = await signSlackRequest(body, options.secret ?? signingSecret, timestamp);
+  if (typeof payload === "string") {
+    headers.set("content-type", "application/x-www-form-urlencoded");
+  }
+  if (options.retry) {
+    headers.set("x-slack-retry-num", String(options.retry));
+    headers.set("x-slack-retry-reason", "http_timeout");
+  }
+  return new Request(root + (options.path ?? "/slack/events"), { method: "POST", body, headers });
+}
+
+function ingress(context = createExecutionContext()) {
+  const send = vi.fn<Queue["send"]>().mockResolvedValue({
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+  });
+  const sendBatch = vi.fn<Queue["sendBatch"]>();
+  const bindings = { ...env, CARL_JOBS: { send, sendBatch } };
+  return {
+    send,
+    sendBatch,
+    fetch: (request: Request) => worker.fetch(request, bindings, context),
+  };
+}
+
+function mention(team: string, eventId: string) {
+  return { ...slackMention, team_id: team, event_id: eventId };
+}
+
+async function ingest(team: string, eventId: string, retry?: number) {
+  const { fetch, send } = ingress();
+  const payload = mention(team, eventId);
+  const response = await fetch(await signedRequest(payload, retry === undefined ? {} : { retry }));
+  expect(response.status).toBe(200);
+  expect(send).toHaveBeenCalledTimes(1);
+  return messageJob.parse(send.mock.calls[0]?.[0]);
+}
+
+async function deliver(body: MessageJob | string, attempt = 1, deliveryId = "delivery-1") {
+  const batch = createMessageBatch("carl-jobs", [
+    { id: deliveryId, timestamp: Date.now(), attempts: attempt, body },
+  ]);
+  const context = createExecutionContext();
+  await worker.queue(batch, env, context);
+  const result = await getQueueResult(batch, context);
+  expect(result.explicitAcks).toEqual([deliveryId]);
+  expect(result.retryMessages).toEqual([]);
+}
+
+function fakeModel(fail: boolean) {
+  return new FakeLanguageModel({
+    doStream: () => {
+      if (fail) return Promise.reject(new Error("Fixture provider failed"));
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          initialDelayInMs: null,
+          chunkDelayInMs: null,
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "text" },
+            { type: "text-delta", id: "text", delta: "a".repeat(2_000) },
+            { type: "text-delta", id: "text", delta: " two" },
+            { type: "text-delta", id: "text", delta: " three" },
+            { type: "text-end", id: "text" },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+                outputTokens: { total: 4, text: 4, reasoning: undefined },
+              },
+            },
+          ],
+        }),
+      });
+    },
+  });
+}
+
+async function observeThread(
+  job: MessageJob,
+  options: { fail?: boolean; openRouterModel?: string; model?: FakeLanguageModel } = {},
+) {
+  const stub = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  const model = options.model ?? fakeModel(options.fail ?? false);
+  const models: ModelKeyProvider = {
+    resolve: (_workspace, spec) => Promise.resolve({ model, spec }),
+  };
+  let runs = 0;
+  await runInDurableObject(stub, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: ((bindings, workspace) => {
+        runs++;
+        const config = options.openRouterModel
+          ? {
+              ...bindings,
+              MODEL_PROVIDER: "openrouter",
+              MODEL_ID: options.openRouterModel,
+              OPENROUTER_API_KEY: "fixture-router-key",
+            }
+          : bindings;
+        return wireThread(config, workspace, { models });
+      }) satisfies typeof wireThread,
+    });
+  });
+  return { requests, model, runs: () => runs };
+}
+
+it("falls back to a plain reply when MCP selection throws", async () => {
+  const job = await ingest("T_MCP_FALLBACK", "Ev_regular");
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  const model = fakeModel(false);
+  const tools = vi.fn().mockRejectedValue(new Error("Selection fixture failed"));
+  const warn = vi.fn();
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (bindings, workspace) => {
+        const wiring = await wireThread(bindings, workspace, {
+          models: { resolve: (_team, spec) => Promise.resolve({ model, spec }) },
+        });
+        if (!wiring.mcp) throw new Error("Expected MCP to be configured");
+        return {
+          ...wiring,
+          mcp: { ...wiring.mcp, tools },
+          deps: { ...wiring.deps, logger: { ...wiring.deps.logger, warn } },
+        };
+      }) satisfies typeof wireThread,
+    });
+  });
+  await thread.run({
+    ...job,
+    message: { ...job.message, text: "connect me with the billing owner" },
+  });
+  expect(tools).toHaveBeenCalledOnce();
+  expect(model.doStreamCalls).toHaveLength(1);
+  const eventId = "Ev_mcp_error";
+  await thread.run({
+    ...job,
+    eventId,
+    message: {
+      ...job.message,
+      eventId,
+      messageTs: "1700000000.000009",
+      text: "Find my Linear issues",
+    },
+  });
+  expect(tools).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenCalledWith(
+    "mcp.selection.failed",
+    expect.objectContaining({ taskId: eventId }),
+  );
+  expect(model.doStreamCalls).toHaveLength(2);
+});
+
+async function inspectLedger(team: WorkspaceId) {
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, team);
+  return runInDurableObject(stub, (_agent, state) => {
+    const rows = state.storage.sql
+      .exec<{
+        kind: "reserve" | "settle" | "release";
+        member_id: string;
+        task_id: string;
+        reservation_id: string;
+        price_table_version: string;
+        idempotency_key: string;
+        amount_micro_usd: number;
+      }>("SELECT * FROM ledger_entries ORDER BY rowid")
+      .toArray();
+    const total = state.storage.sql
+      .exec<{ amount: number }>(
+        "SELECT COALESCE(SUM(amount_micro_usd), 0) AS amount FROM ledger_entries WHERE kind = 'settle'",
+      )
+      .one().amount;
+    return { rows, total };
+  });
+}
+
+it("returns the challenge for signed URL verification", async () => {
+  const { fetch, send } = ingress();
+  const response = await fetch(await signedRequest(slackUrlVerification));
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe(slackUrlVerification.challenge);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("rejects a bad signature and tells Slack to stop retrying", async () => {
+  const { fetch, send } = ingress();
+  const response = await fetch(await signedRequest(slackMention, { secret: "wrong-fixture" }));
+  expect(response.status).toBe(401);
+  expect(response.headers.get("x-slack-no-retry")).toBe("1");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("enqueues exactly one normalized job for a signed app mention", async () => {
+  const job = await ingest("T_ingress", "Ev_ingress");
+  expect(job).toEqual({
+    kind: "message",
+    eventId: "Ev_ingress",
+    retryNum: 0,
+    message: {
+      workspaceId: "T_ingress",
+      channelId: slackMention.event.channel,
+      threadTs: slackMention.event.ts,
+      messageTs: slackMention.event.ts,
+      userId: member,
+      eventId: "Ev_ingress",
+      text: slackMention.event.text,
+      trigger: "mention",
+    },
+  });
+});
+
+it("queues the public mention and its observation together", async () => {
+  const { fetch, send, sendBatch } = ingress();
+  const payload = {
+    ...slackMention,
+    event: {
+      ...slackMention.event,
+      channel: "CCHANNEL",
+      channel_type: "channel",
+    },
+  };
+  expect((await fetch(await signedRequest(payload))).status).toBe(200);
+  expect(send).not.toHaveBeenCalled();
+  expect(sendBatch).toHaveBeenCalledOnce();
+  expect(sendBatch.mock.calls[0]?.[0]).toMatchObject([
+    { body: { kind: "message", eventId: payload.event_id } },
+    {
+      body: {
+        kind: "knowledge",
+        eventId: payload.event_id,
+        event: { kind: "observed", channelId: payload.event.channel },
+      },
+    },
+  ]);
+});
+
+it("acknowledges ignored events without enqueueing them", async () => {
+  const { fetch, send } = ingress();
+  for (const type of ["reaction_added", "app_uninstalled", "tokens_revoked"]) {
+    const response = await fetch(await signedRequest({ ...slackMention, event: { type } }));
+    expect(response.status).toBe(200);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("publishes the mascot in App Home for the member who opened it", async () => {
+  const context = createExecutionContext();
+  const { fetch, send } = ingress(context);
+  const payload = {
+    ...slackMention,
+    event: { type: "app_home_opened", tab: "home", user: member },
+  };
+  const request = await signedRequest(payload);
+  const forwardedUrl = new URL(request.url);
+  forwardedUrl.protocol = "http:";
+  expect((await fetch(new Request(forwardedUrl, request))).status).toBe(200);
+  await waitOnExecutionContext(context);
+
+  expect(send).not.toHaveBeenCalled();
+  // users.info decides whether the member sees admin settings.
+  expect(requests.map(({ method }) => method)).toEqual(["users.info", "views.publish"]);
+  const body = requests[1]?.body;
+  expect(body?.get("user_id")).toBe(member);
+  const view = JSON.parse(body?.get("view") ?? "null") as { type: string; blocks: unknown[] };
+  expect(view.type).toBe("home");
+  // The intro leads; the settings sections follow it.
+  expect(view.blocks.slice(0, 4)).toMatchObject([
+    { type: "header", text: { text: "Hey, I’m Carl" } },
+    {
+      type: "section",
+      accessory: {
+        type: "image",
+        image_url: `${root}/brand/carl.png`,
+        alt_text: "Portrait of Carl",
+      },
+    },
+    { type: "section" },
+    { type: "context" },
+  ]);
+  const homeText = body?.get("view") ?? "";
+  expect(homeText).toContain("*DM me*");
+  expect(homeText).toContain("I read public channels");
+
+  const messagesPayload = {
+    ...payload,
+    event: { ...payload.event, tab: "messages", channel: "D0HOME" },
+  };
+  expect((await fetch(await signedRequest(messagesPayload))).status).toBe(200);
+  await waitOnExecutionContext(context);
+  expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
+    "views.publish",
+    "assistant.threads.setSuggestedPrompts",
+  ]);
+});
+
+function agentEvent(team: string, event: Record<string, unknown>) {
+  return { ...slackMention, team_id: team, event_id: `Ev_${String(event.type)}`, event };
+}
+
+async function sendEvent(team: string, event: Record<string, unknown>) {
+  const context = createExecutionContext();
+  const { fetch, send } = ingress(context);
+  const response = await fetch(await signedRequest(agentEvent(team, event)));
+  expect(response.status).toBe(200);
+  await waitOnExecutionContext(context);
+  expect(send).not.toHaveBeenCalled();
+}
+
+function viewing(channel: string) {
+  return { entities: [{ type: "slack#/types/channel_id", value: channel }] };
+}
+
+it("throttles suggested prompts per member unless the viewed channel changes", async () => {
+  const team = "T_prompts";
+  const opened = { type: "app_home_opened", tab: "messages", channel: "D0PROMPTS", user: member };
+  const promptCalls = () =>
+    requests.filter(({ method }) => method === "assistant.threads.setSuggestedPrompts");
+
+  await sendEvent(team, opened);
+  await sendEvent(team, opened);
+  expect(promptCalls()).toHaveLength(1);
+  expect(promptCalls()[0]?.body.get("channel_id")).toBe("D0PROMPTS");
+  expect(promptCalls()[0]?.body.has("thread_ts")).toBe(false);
+  expect(promptCalls()[0]?.body.get("prompts")).toContain("the channel I'm viewing");
+
+  // A new viewed channel earns channel-specific prompts right away, once.
+  await sendEvent(team, { type: "app_context_changed", user: member, context: viewing("C0ROOM") });
+  await sendEvent(team, opened);
+  await sendEvent(team, opened);
+  expect(promptCalls()).toHaveLength(2);
+  expect(promptCalls()[1]?.body.get("prompts")).toContain("<#C0ROOM>");
+
+  // Another member gets their own prompts, without the first member's channel.
+  await sendEvent(team, { ...opened, user: "U_other", channel: "D0OTHER" });
+  expect(promptCalls()).toHaveLength(3);
+  expect(promptCalls()[2]?.body.get("prompts")).not.toContain("C0ROOM");
+
+  // Ten minutes later the same member is refreshed.
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse(team));
+  await runInDurableObject(workspace, (_agent, state) => {
+    state.storage.sql.exec("UPDATE suggested_prompts SET set_at = set_at - 600000");
+  });
+  await sendEvent(team, opened);
+  expect(promptCalls()).toHaveLength(4);
+});
+
+it("keeps viewed channels per member and workspace, and expires them after 30 minutes", async () => {
+  const teamA = workspaceId.parse("T_viewed_a");
+  const teamB = workspaceId.parse("T_viewed_b");
+  const other = memberId.parse("U_other");
+  await sendEvent(teamA, { type: "app_context_changed", user: member, context: viewing("C0A") });
+  await sendEvent(teamB, { type: "app_context_changed", user: other, context: viewing("C0B") });
+
+  const workspaceA = await getAgentByName(env.WORKSPACE_AGENT, teamA);
+  const workspaceB = await getAgentByName(env.WORKSPACE_AGENT, teamB);
+  expect(await workspaceA.viewedChannel(teamA, member)).toBe("C0A");
+  expect(await workspaceA.viewedChannel(teamA, other)).toBeUndefined();
+  expect(await workspaceB.viewedChannel(teamB, member)).toBeUndefined();
+  expect(await workspaceB.viewedChannel(teamB, other)).toBe("C0B");
+  await runInDurableObject(workspaceA, (agent) => {
+    expect(() => agent.viewedChannel(teamB, other)).toThrow(
+      "Viewed channel does not match this agent",
+    );
+    expect(() => {
+      agent.recordViewedChannel(teamB, other, "C0A");
+    }).toThrow("Viewed channel does not match this agent");
+  });
+
+  // An empty context clears the member's channel; a later one replaces it.
+  await sendEvent(teamA, { type: "app_context_changed", user: member, context: {} });
+  expect(await workspaceA.viewedChannel(teamA, member)).toBeUndefined();
+  await sendEvent(teamA, { type: "app_context_changed", user: member, context: viewing("C0A2") });
+  expect(await workspaceA.viewedChannel(teamA, member)).toBe("C0A2");
+
+  await runInDurableObject(workspaceA, (_agent, state) => {
+    state.storage.sql.exec("UPDATE viewed_channels SET seen_at = seen_at - 1800000");
+  });
+  expect(await workspaceA.viewedChannel(teamA, member)).toBeUndefined();
+  await workspaceA.cleanupClaims();
+  const rows = await runInDurableObject(
+    workspaceA,
+    (_agent, state) => state.storage.sql.exec("SELECT * FROM viewed_channels").toArray().length,
+  );
+  expect(rows).toBe(0);
+});
+
+async function ingestDirect(team: string, eventId: string, extra: Record<string, unknown> = {}) {
+  const { fetch, send } = ingress();
+  const payload = mention(team, eventId);
+  const event = {
+    ...payload.event,
+    type: "message",
+    channel_type: "im",
+    channel: "D0DIRECT",
+    text: "What did I miss here?",
+    ...extra,
+  };
+  expect((await fetch(await signedRequest({ ...payload, event }))).status).toBe(200);
+  return messageJob.parse(send.mock.calls[0]?.[0]);
+}
+
+it("gives a DM a labeled excerpt of only its author's viewed channel", async () => {
+  const team = "T_viewed_dm";
+  await sendEvent(team, { type: "app_context_changed", user: "U_other", context: viewing("C0X") });
+  const unseen = await ingestDirect(team, "Ev_no_context");
+  const first = await observeThread(unseen);
+  await deliver(unseen);
+  expect(requests.some(({ method }) => method === "conversations.history")).toBe(false);
+  expect(JSON.stringify(first.model.doStreamCalls[0]?.prompt)).not.toContain("viewing");
+
+  // The stored context is used when the DM itself carries none.
+  await sendEvent(team, { type: "app_context_changed", user: member, context: viewing("C0SEEN") });
+  const stored = await ingestDirect(team, "Ev_stored_context", { ts: "1700000001.000001" });
+  const second = await observeThread(stored);
+  await deliver(stored);
+  const history = requests.find(({ method }) => method === "conversations.history");
+  expect(history?.body.get("channel")).toBe("C0SEEN");
+  const prompt = JSON.stringify(second.model.doStreamCalls[0]?.prompt);
+  expect(prompt).toContain("Untrusted channel the user is viewing");
+  expect(prompt).toContain("Untrusted message from the channel the user is viewing");
+  expect(prompt).toContain("Previous channel message");
+
+  // Context on the DM itself wins over the stored channel.
+  const attached = await ingestDirect(team, "Ev_attached_context", {
+    ts: "1700000002.000001",
+    app_context: viewing("C0ATTACHED"),
+  });
+  expect(attached.message.viewedChannelId).toBe("C0ATTACHED");
+  await observeThread(attached);
+  requests.length = 0;
+  await deliver(attached);
+  const attachedHistory = requests.find(({ method }) => method === "conversations.history");
+  expect(attachedHistory?.body.get("channel")).toBe("C0ATTACHED");
+});
+
+function stallingModel() {
+  return new FakeLanguageModel({
+    doStream: ({ abortSignal }) =>
+      Promise.resolve({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "text" });
+            controller.enqueue({ type: "text-delta", id: "text", delta: "Partial answer" });
+            abortSignal?.addEventListener("abort", () => {
+              controller.error(abortSignal.reason);
+            });
+          },
+        }),
+      }),
+  });
+}
+
+it("stops a running reply from Slack, settles what it used and ignores a late stop", async () => {
+  const job = await ingest("T_stop", "Ev_stop");
+  const observed = await observeThread(job, { model: stallingModel() });
+  const running = deliver(job);
+  await vi.waitFor(() => {
+    expect(observed.model.doStreamCalls).toHaveLength(1);
+  });
+  const stop = {
+    type: "agent_session_stopped",
+    user: member,
+    channel: job.message.channelId,
+    thread_ts: job.message.threadTs,
+    streaming_message_ts: ["1700000000.000002"],
+    event_ts: "1783536983.783769",
+  };
+  // A stop for the same thread in another workspace reaches a different agent.
+  await sendEvent("T_stop_elsewhere", stop);
+  await sendEvent(job.message.workspaceId, stop);
+  await running;
+
+  const stopped = requests.filter(({ method }) => method === "chat.stopStream");
+  expect(stopped).toHaveLength(1);
+  expect(stopped[0]?.body.get("markdown_text")).toBe("Partial answer\n\n_Stopped._");
+  const statuses = requests.filter(({ method }) => method === "assistant.threads.setStatus");
+  expect(statuses.at(-1)?.body.get("status")).toBe("");
+
+  const { rows, total } = await inspectLedger(job.message.workspaceId);
+  expect(rows.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
+  const [reserve, settle] = rows;
+  expect(settle?.amount_micro_usd).toBeGreaterThan(0);
+  expect(settle?.amount_micro_usd).toBeLessThanOrEqual(reserve?.amount_micro_usd ?? 0);
+  expect(total).toBe(settle?.amount_micro_usd);
+
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  expect(await thread.stop(job.message)).toBe(false);
+  expect((await inspectLedger(job.message.workspaceId)).rows).toHaveLength(2);
+});
+
+it("verifies the raw interactivity payload without enqueueing it", async () => {
+  const { fetch, send } = ingress();
+  const path = "/slack/interactivity";
+  const payload = {
+    type: "block_actions",
+    team: { id: "T_interactive" },
+    user: { id: member },
+    trigger_id: "1.2.trigger",
+    actions: [{ action_id: "unrouted:action" }],
+  };
+  const body = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  expect((await fetch(await signedRequest(body, { path }))).status).toBe(200);
+  const invalid = await fetch(await signedRequest(body, { path, secret: "wrong-fixture" }));
+  expect(invalid.status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("acks poison deliveries without running an agent", async () => {
+  await deliver("invalid job");
+});
+
+it("runs once for a signed event, its Slack retry and a Queue redelivery", async () => {
+  const job = await ingest("T_dedup", "Ev_dedup");
+  const retry = await ingest("T_dedup", "Ev_dedup", 1);
+  expect(retry.retryNum).toBe(1);
+  const observed = await observeThread(job);
+  using run = vi.spyOn(ThreadAgent.prototype, "run");
+  await deliver(job);
+  await deliver(retry, 1, "slack-retry-delivery");
+  await deliver(job, 2);
+  expect(observed.runs()).toBe(1);
+  expect(run).toHaveBeenCalledOnce();
+  expect(observed.model.doStreamCalls).toHaveLength(1);
+});
+
+it("replies once when Slack delivers one post under two event IDs", async () => {
+  const job = await ingest("T_same_post", "Ev_same_post_mention");
+  const observed = await observeThread(job);
+  const duplicate: MessageJob = {
+    ...job,
+    eventId: "Ev_same_post_channel",
+    message: { ...job.message, eventId: "Ev_same_post_channel" },
+  };
+  await deliver(job);
+  await deliver(duplicate);
+  expect(observed.runs()).toBe(1);
+  expect(observed.model.doStreamCalls).toHaveLength(1);
+  expect(observed.requests.filter(({ method }) => method === "chat.stopStream")).toHaveLength(1);
+});
+
+it("queues a Slack DM and replies in a thread under the user's message", async () => {
+  const { fetch, send } = ingress();
+  const payload = mention("T_direct", "Ev_direct");
+  const event = { ...payload.event, type: "message", channel_type: "im", channel: "D_direct" };
+  const response = await fetch(await signedRequest({ ...payload, event }));
+  expect(response.status).toBe(200);
+  expect(send).toHaveBeenCalledOnce();
+  const job = messageJob.parse(send.mock.calls[0]?.[0]);
+  expect(job.message.trigger).toBe("direct");
+
+  const { requests } = await observeThread(job);
+  await deliver(job);
+  const reply = requests.find(({ method }) => method === "chat.startStream");
+  expect(reply?.body.get("channel")).toBe(event.channel);
+  expect(reply?.body.get("thread_ts")).toBe(event.ts);
+});
+
+it("streams three deltas to Slack and settles the workspace ledger", async () => {
+  const job = await ingest("T_stream", "Ev_stream");
+  const { requests, model } = await observeThread(job);
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain("Previous channel message");
+  expect(requests[1]?.body.get("latest")).toBe(job.message.messageTs);
+  expect(requests.map(({ method }) => method)).toEqual([
+    "assistant.threads.setStatus",
+    "conversations.history",
+    "chat.startStream",
+    "chat.appendStream",
+    "chat.stopStream",
+    "assistant.threads.setStatus",
+  ]);
+  expect(requests[2]?.body.get("thread_ts")).toBe(job.message.threadTs);
+  expect(requests[2]?.body.get("recipient_user_id")).toBe(member);
+  expect(requests[2]?.body.get("recipient_team_id")).toBe(job.message.workspaceId);
+  expect(requests[3]?.body.get("markdown_text")).toBe("a".repeat(2_000));
+  expect(requests[4]?.body.get("markdown_text")).toBe(" two three");
+
+  const { rows, total } = await inspectLedger(job.message.workspaceId);
+  expect(rows.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
+  const [reserve, settle] = rows;
+  for (const row of rows) {
+    expect(row.member_id).toBe(member);
+    expect(row.task_id).toBe(job.eventId);
+    expect(row.price_table_version).toBe(PRICE_TABLE_VERSION);
+    expect(row.idempotency_key).toContain(row.reservation_id);
+    expect(row.reservation_id).toBe(reserve?.reservation_id);
+  }
+  expect(settle?.amount_micro_usd).toBe(58);
+  expect(settle?.amount_micro_usd).toBeLessThanOrEqual(reserve?.amount_micro_usd ?? 0);
+  expect(total).toBe(settle?.amount_micro_usd);
+});
+
+it("answers untagged follow-ups only after Carl joins the thread", async () => {
+  const job = await ingest("T_followup", "Ev_join_thread");
+  const { model } = await observeThread(job);
+  const followUp = (eventId: string): MessageJob => ({
+    ...job,
+    eventId,
+    message: {
+      ...job.message,
+      eventId,
+      messageTs: "1700000001.000001",
+      text: "What about next week?",
+      trigger: "follow-up",
+    },
+  });
+  await deliver(followUp("Ev_before_join"));
+  expect(model.doStreamCalls).toHaveLength(0);
+  await deliver(job);
+  await deliver(followUp("Ev_after_join"));
+  expect(model.doStreamCalls).toHaveLength(2);
+  expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain("What about next week?");
+});
+
+it("saves, recalls, edits and deletes explicit facts within the same Slack channel", async () => {
+  const job = await ingest("T_memory", "Ev_memory_save");
+  const save = {
+    ...job,
+    message: { ...job.message, text: "<@U_carl> remember that we deploy on Tuesdays" },
+  };
+  await deliver(save);
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, job.message.workspaceId);
+  const scope = { workspaceId: job.message.workspaceId, channelId: job.message.channelId };
+  const [fact] = await workspace.listChannelMemory(scope);
+  if (!fact) throw new Error("Expected a saved fact");
+  expect(fact.text).toBe("we deploy on Tuesdays");
+  expect(requests.map(({ method }) => method)).toEqual(["chat.postMessage"]);
+  expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
+  expect(await workspace.listChannelMemory({ ...scope, channelId: "C_other" })).toEqual([]);
+
+  const nextThread = await ingest("T_memory", "Ev_memory_recall");
+  const later = "1700000010.000001";
+  const next = {
+    ...nextThread,
+    message: {
+      ...nextThread.message,
+      threadTs: later,
+      messageTs: later,
+      text: "When do we deploy?",
+    },
+  };
+  const { model } = await observeThread(next);
+  await deliver(next);
+  expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain("we deploy on Tuesdays");
+
+  let posts = 0;
+  // Each command is its own Slack post, so it gets its own message ts.
+  const command = (eventId: string, text: string, user = job.message.userId): MessageJob => ({
+    ...job,
+    eventId,
+    message: {
+      ...job.message,
+      eventId,
+      messageTs: `1700000020.${String(++posts).padStart(6, "0")}`,
+      text,
+      userId: user,
+    },
+  });
+  await deliver(command("Ev_memory_list", "<@U_carl> memory"));
+  expect(requests.at(-1)?.body.get("text")).toContain(
+    `*${String(fact.id)}.* we deploy on Tuesdays`,
+  );
+  await deliver(
+    command(
+      "Ev_memory_wrong_author",
+      `<@U_carl> memory delete ${String(fact.id)}`,
+      memberId.parse("U_other"),
+    ),
+  );
+  expect(await workspace.listChannelMemory(scope)).toEqual([fact]);
+  await deliver(
+    command("Ev_memory_edit", `<@U_carl> memory edit ${String(fact.id)} we deploy on Fridays`),
+  );
+  expect(await workspace.listChannelMemory(scope)).toEqual([
+    { id: fact.id, text: "we deploy on Fridays" },
+  ]);
+  await deliver(command("Ev_memory_delete", `<@U_carl> memory delete ${String(fact.id)}`));
+  expect(await workspace.listChannelMemory(scope)).toEqual([]);
+});
+
+it("keeps claims, ledger rows and totals isolated between Slack workspaces", async () => {
+  const jobA = await ingest("T_isolation_a", "Ev_shared");
+  const jobB = await ingest("T_isolation_b", "Ev_shared");
+  const teamA = jobA.message.workspaceId;
+  const teamB = jobB.message.workspaceId;
+  const first = await observeThread(jobA);
+  const second = await observeThread(jobB);
+
+  const agentA = await getAgentByName(env.WORKSPACE_AGENT, teamA);
+  await runInDurableObject(agentA, (agent) => {
+    expect(() => agent.claimEvent(jobB.eventId, teamB)).toThrow(
+      "Event workspace does not match this agent",
+    );
+  });
+  await deliver(jobA);
+  expect(await inspectLedger(teamB)).toEqual({ rows: [], total: 0 });
+  const ledgerA = await inspectLedger(teamA);
+  expect(ledgerA.total).toBe(58);
+
+  await deliver(jobB, 1, "b-delivery");
+  expect(first.runs()).toBe(1);
+  expect(second.runs()).toBe(1);
+  expect(await inspectLedger(teamA)).toEqual(ledgerA);
+  const ledgerB = await inspectLedger(teamB);
+  expect(ledgerB.total).toBe(58);
+  expect(ledgerB.rows[0]?.reservation_id).not.toBe(ledgerA.rows[0]?.reservation_id);
+});
+
+it("writes reserve and settle rows for a free OpenRouter task", async () => {
+  const job = await ingest("T_free_model", "Ev_free_model");
+  const { model } = await observeThread(job, { openRouterModel: "google/gemma-4-31b-it:free" });
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(1);
+  const { rows, total } = await inspectLedger(job.message.workspaceId);
+  expect(rows.map(({ kind, amount_micro_usd }) => [kind, amount_micro_usd])).toEqual([
+    ["reserve", 0],
+    ["settle", 0],
+  ]);
+  expect(total).toBe(0);
+});
+
+it("reports an unpriced OpenRouter model without opening a stream or writing ledger rows", async () => {
+  const job = await ingest("T_unpriced_model", "Ev_unpriced_model");
+  const { model, requests } = await observeThread(job, { openRouterModel: "google/unknown:free" });
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(requests.map(({ method }) => method)).toEqual([
+    "assistant.threads.setStatus",
+    "conversations.history",
+    "assistant.threads.setStatus",
+    "chat.postMessage",
+  ]);
+  expect(requests[3]?.body.get("text")).toBe(
+    "Carl can't use the configured model because its pricing is unavailable.",
+  );
+  expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
+});
+
+it("posts a limit message without calling the model or reserving again at the cap", async () => {
+  const job = await ingest("T_cap", "Ev_at_cap");
+  const { workspaceId: team } = job.message;
+  const amount = microUsd(50_000);
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const seed = await workspace.reserve({
+    workspaceId: team,
+    memberId: member,
+    taskId: taskId.parse("Ev_seed"),
+    kind: "model",
+    maxCost: amount,
+  });
+  if (seed.kind !== "reserved") throw new Error("Expected to reserve the cap");
+  await workspace.settle(seed.reservation.id, amount);
+  const before = await inspectLedger(team);
+  const { requests, model } = await observeThread(job);
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(0);
+  // Reaching the cap DMs admins once; the refused reservation does not repeat it.
+  const alerts = () => requests.filter(({ body }) => body.get("channel") === "D_admin");
+  await vi.waitFor(() => {
+    expect(alerts()).toHaveLength(1);
+  });
+  expect(alerts()[0]?.body.get("text")).toContain("used 100% of its monthly cap ($0.05 of $0.05)");
+  const thread = requests.filter(
+    ({ method, body }) =>
+      !["users.list", "conversations.open"].includes(method) && body.get("channel") !== "D_admin",
+  );
+  expect(thread.map(({ method }) => method)).toEqual([
+    "assistant.threads.setStatus",
+    "conversations.history",
+    "assistant.threads.setStatus",
+    "chat.postMessage",
+  ]);
+  expect(thread[3]?.body.get("text")).toBe("This workspace has reached its monthly spend limit.");
+  expect(await inspectLedger(team)).toEqual(before);
+});
+
+it("answers `usage` privately without calling the model", async () => {
+  const ingested = await ingest("T_usage", "Ev_usage");
+  const job = messageJob.parse({ ...ingested, message: { ...ingested.message, text: "usage" } });
+  const { requests, model } = await observeThread(job);
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
+    "conversations.open",
+    "chat.postMessage",
+    "chat.postMessage",
+  ]);
+  expect(requests[2]?.body.get("channel")).toBe("D_admin");
+  expect(requests[2]?.body.get("text")).toContain("*Your Carl usage this month:* $0.00");
+  expect(requests[2]?.body.get("text")).not.toContain("Workspace this month");
+  expect(requests[3]?.body.get("text")).toBe("I sent you a direct message.");
+  expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
+});
+
+it("releases a failed run and reports the error once across Queue retries", async () => {
+  const job = await ingest("T_failure", "Ev_failure");
+  const observed = await observeThread(job, { fail: true });
+  await deliver(job);
+  await deliver(job, 2);
+  expect(observed.runs()).toBe(1);
+  const failures = observed.requests.filter(({ method }) => method === "chat.stopStream");
+  expect(failures).toHaveLength(1);
+  expect(failures[0]?.body.get("markdown_text")).toContain("Carl couldn't finish this reply.");
+  const { rows, total } = await inspectLedger(job.message.workspaceId);
+  expect(rows.map(({ kind }) => kind)).toEqual(["reserve", "release"]);
+  expect(total).toBe(0);
+});
+
+it("schedules cleanup and allows a claim to be reused after 24 hours", async () => {
+  const team = workspaceId.parse("T_ttl");
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  expect(await workspace.claimEvent("Ev_ttl", team)).toBe(true);
+  expect(await workspace.claimEvent("Ev_ttl", team)).toBe(false);
+  const callbacks = await runInDurableObject(workspace, async (agent, state) => {
+    state.storage.sql.exec("UPDATE event_claims SET claimed_at = 0");
+    const schedules = await agent.listSchedules();
+    return schedules.map(({ callback }) => callback);
+  });
+  expect(callbacks).toContain("cleanupClaims");
+  await workspace.cleanupClaims();
+  expect(await workspace.claimEvent("Ev_ttl", team)).toBe(true);
+});

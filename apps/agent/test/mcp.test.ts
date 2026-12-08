@@ -1,0 +1,1038 @@
+import { encodeBase64Url, inboundMessage, memberId, taskId, workspaceId } from "@carl/core";
+import { FakeLanguageModel } from "@carl/testing";
+import { setupNetwork } from "@msw/cloudflare";
+import { getAgentByName } from "agents";
+import { simulateReadableStream } from "ai";
+import type { JSONSchema7 } from "ai";
+import { createExecutionContext, listDurableObjectIds, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import worker from "../src/index.js";
+import { threadAgentName } from "../src/job.js";
+import { parseMcpCommand } from "../src/mcp/commands.js";
+import { McpCrypto } from "../src/mcp/crypto.js";
+import { wireThread } from "../src/wiring/thread.js";
+import type { WorkspaceAgent } from "../src/workspace-agent.js";
+import { fileId, slackFileUpload } from "./fixtures/slack-file-upload.js";
+
+const root = "https://carl.example.test";
+const tavilyUrl = "https://mcp.tavily.com/mcp/";
+const linearUrl = "https://mcp.linear.app/mcp";
+const accessToken = "fixture-tavily-key";
+const oauthToken = "fixture-linear-access";
+const oauthRefresh = "fixture-linear-refresh";
+const clientSecret = "fixture-client-secret";
+const admin = { memberId: memberId.parse("U_ADMIN") };
+const member = { memberId: memberId.parse("U_MEMBER") };
+const anchor = { channelId: "C_MCP", threadTs: "130.001" };
+const network = setupNetwork();
+const messages: { method: string; text: string; user: string; thread: string; channel: string }[] =
+  [];
+const calls: string[] = [];
+let mcpRequests = 0;
+const rpc = z.object({
+  id: z.union([z.string(), z.number()]).optional(),
+  method: z.string(),
+  params: z
+    .object({ name: z.string().optional(), protocolVersion: z.string().optional() })
+    .optional(),
+});
+
+beforeAll(() => {
+  network.enable();
+});
+afterEach(() => {
+  network.resetHandlers();
+});
+afterAll(() => {
+  network.disable();
+});
+beforeEach(() => {
+  messages.length = 0;
+  calls.length = 0;
+  mcpRequests = 0;
+  network.use(
+    http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
+      const body = await request.formData();
+      const field = (key: string) => z.string().safeParse(body.get(key)).data ?? "";
+      messages.push({
+        method: params.method,
+        text: field("text") || field("markdown_text"),
+        user: field("user") || field("users"),
+        thread: field("thread_ts"),
+        channel: field("channel"),
+      });
+      if (params.method === "users.info") {
+        return HttpResponse.json({
+          ok: true,
+          user: { is_admin: field("user") === admin.memberId },
+        });
+      }
+      if (params.method === "conversations.open") {
+        return HttpResponse.json({ ok: true, channel: { id: "D_MCP" } });
+      }
+      if (params.method === "auth.test") {
+        return HttpResponse.json({ ok: true, team_id: "T_MCP_OAUTH" });
+      }
+      return HttpResponse.json({ ok: true, ts: "130.002" });
+    }),
+    http.all("*", () => HttpResponse.error()),
+  );
+});
+
+interface FixtureTool {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema: JSONSchema7;
+  readonly annotations?: { readonly readOnlyHint?: boolean; readonly destructiveHint?: boolean };
+}
+
+const tools: readonly FixtureTool[] = [
+  {
+    name: "tavily_search",
+    description: "Search the web",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string" } },
+      required: ["query"],
+    },
+  },
+  {
+    name: "tavily_extract",
+    inputSchema: { type: "object" },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "delete_everything",
+    inputSchema: { type: "object" },
+    annotations: { readOnlyHint: true },
+  },
+];
+
+function mockMcp(
+  url: string,
+  authorize: (request: Pick<Request, "headers">) => Response | undefined,
+  offered: readonly FixtureTool[] = tools,
+  beforeToolCall?: () => Promise<void>,
+) {
+  network.use(
+    http.get(url, () => {
+      mcpRequests++;
+      return new HttpResponse(null, { status: 405 });
+    }),
+    http.post(url, async ({ request }) => {
+      mcpRequests++;
+      const denied = authorize(request);
+      if (denied) return denied;
+      const { id, method, params } = rpc.parse(await request.json());
+      calls.push(method);
+      const reply = (result: object) => HttpResponse.json({ jsonrpc: "2.0", id, result });
+      switch (method) {
+        case "initialize":
+          return reply({
+            protocolVersion: params?.protocolVersion,
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: "fixture", version: "1.0" },
+          });
+        case "notifications/initialized":
+          return new HttpResponse(null, { status: 202 });
+        case "tools/list":
+          return reply({ tools: offered });
+        case "tools/call":
+          await beforeToolCall?.();
+          expect(params?.name).toBe(offered[0]?.name);
+          return reply({
+            content: [
+              { type: "text", text: "Example source https://example.org/report" },
+              { type: "image", mimeType: "image/png", data: "aQ==" },
+            ],
+          });
+        default:
+          return HttpResponse.json({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: "Unknown method" },
+          });
+      }
+    }),
+  );
+}
+
+function fakeTavily(accepted = true) {
+  mockMcp(tavilyUrl, (request) => {
+    expect(request.headers.get("authorization")).toBe(`Bearer ${accessToken}`);
+    if (!accepted) return HttpResponse.json({ message: "Unauthorized" }, { status: 401 });
+  });
+}
+
+function makeJob(workspace: string, text: string, eventId: string) {
+  const message = inboundMessage.parse({
+    workspaceId: workspace,
+    ...anchor,
+    messageTs: `130.${eventId}`,
+    userId: admin.memberId,
+    eventId,
+    text,
+    trigger: "mention",
+  });
+  return { kind: "message" as const, eventId, retryNum: 0, message };
+}
+
+function browser(url: string, init?: RequestInit) {
+  return worker.fetch(new Request(url, init), env, createExecutionContext());
+}
+
+async function restart(stub: DurableObjectStub<WorkspaceAgent>) {
+  await expect(
+    runInDurableObject(stub, async (_agent, state) => {
+      await state.storage.sync();
+      state.abort("Restart workspace for test");
+    }),
+  ).rejects.toThrow("Restart workspace for test");
+}
+
+function connectUrl(text: string) {
+  return z.url().parse(/<(https?:[^|>]+)\|/.exec(text)?.[1]);
+}
+
+function tokenOf(url: string) {
+  return new URL(url).pathname.split("/").at(-1) ?? "";
+}
+
+function submit(url: string, site = "same-origin", token = tokenOf(url)) {
+  return browser(url, {
+    method: "POST",
+    headers: { origin: "null", "sec-fetch-site": site },
+    body: new URLSearchParams({ token, key: accessToken }),
+  });
+}
+
+async function startTavily(workspace = "T_MCP", visibility = false) {
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, workspace);
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "tavily", private: visibility },
+  });
+  const url = connectUrl(start.text);
+  const payload = await new McpCrypto(env.MCP_TOKEN_ENCRYPTION_KEY).verify(tokenOf(url));
+  if (!payload) throw new Error("Expected signed link");
+  return { stub, url, id: payload.connectionId };
+}
+
+it("connects Tavily in Slack, then replies with a cited answer and CSV", async () => {
+  fakeTavily();
+  const job = makeJob("T_MCP_END_TO_END", "<@U_CARL> connect tavily", "1");
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await thread.run(job);
+  expect(messages).toContainEqual(
+    expect.objectContaining({
+      method: "conversations.open",
+      user: admin.memberId,
+    }),
+  );
+  const link = messages.find(
+    ({ method, channel }) => method === "chat.postMessage" && channel === "D_MCP",
+  );
+  expect(link?.thread).toBe("");
+  expect(messages).toContainEqual(
+    expect.objectContaining({
+      method: "chat.postMessage",
+      channel: anchor.channelId,
+      thread: anchor.threadTs,
+      text: "I sent you a setup link in a direct message.",
+    }),
+  );
+  expect(messages.some(({ method }) => method === "chat.postEphemeral")).toBe(false);
+  const url = connectUrl(link?.text ?? "");
+  const form = await browser(url);
+  expect(form.status).toBe(200);
+  expect(await form.text()).toContain('name="token"');
+  expect(form.headers.get("referrer-policy")).toBe("no-referrer");
+  expect((await submit(url, "cross-site")).status).toBe(400);
+  expect((await submit(url, "same-origin", "different-token")).status).toBe(400);
+  const connected = await submit(url);
+  expect(connected.status).toBe(200);
+  expect(await connected.text()).toContain("Return to Slack");
+  expect((await submit(url)).status).toBe(400);
+  const discovery = messages.find(({ text }) => text.includes("is connected"));
+  expect(discovery?.text).toContain("Mention Tavily and Carl can search the web");
+  expect(discovery?.text).toContain("Tools: 1 run automatically, 2 ask first.");
+  expect(discovery?.text).not.toContain("delete_everything");
+  expect(discovery?.thread).toBe(anchor.threadTs);
+
+  await thread.run(makeJob(job.message.workspaceId, "<@U_CARL> connections", "2"));
+  expect(messages.at(-1)?.text).toContain("1 run automatically, 2 ask first");
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, job.message.workspaceId);
+  const chosen = await stub.mcpTools({ actor: member, text: "use tavily" });
+  // Curated order first; the destructive and the uncurated read-only-hinted tool ask.
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["tavily_search", "auto"],
+    ["tavily_extract", "ask"],
+    ["delete_everything", "ask"],
+  ]);
+  const spec = chosen.tools[0];
+  if (!spec) throw new Error("Expected discovered tool");
+
+  const makeCall = (tool: string, args = {}) =>
+    stub.callMcpTool({
+      taskId: taskId.parse("policy-fixture"),
+      actor: member,
+      connectionId: spec.connectionId,
+      tool,
+      args,
+    });
+  await expect(makeCall("delete_everything")).resolves.toMatchObject({
+    ok: false,
+    code: "approval_required",
+  });
+  await expect(makeCall("tavily_extract")).resolves.toMatchObject({
+    ok: false,
+    code: "approval_required",
+  });
+  await expect(makeCall("create_new")).resolves.toMatchObject({ ok: false, code: "unknown_tool" });
+  await expect(makeCall("tavily_search")).resolves.toMatchObject({
+    ok: false,
+    code: "invalid_arguments",
+  });
+  expect(calls).not.toContain("tools/call");
+
+  const raw = await runInDurableObject(stub, async (_agent, state) => ({
+    bearer: state.storage.sql.exec("SELECT sealed FROM mcp_credentials").toArray(),
+    sdk: state.storage.sql.exec("SELECT server_options FROM cf_agents_mcp_servers").toArray(),
+    kv: [...(await state.storage.list()).entries()],
+  }));
+  expect(raw.bearer).toHaveLength(1);
+  expect(raw.sdk).toHaveLength(1);
+  expect(JSON.stringify(raw).includes(accessToken)).toBe(false);
+  await restart(stub);
+  const beforeWake = mcpRequests;
+  const cold = await getAgentByName(env.WORKSPACE_AGENT, job.message.workspaceId);
+  expect((await cold.mcpTools({ actor: member, text: "use tavily" })).tools).toEqual(chosen.tools);
+  expect(await runInDurableObject(cold, (agent) => Object.keys(agent.mcp.mcpConnections))).toEqual(
+    [],
+  );
+  expect(mcpRequests).toBe(beforeWake);
+
+  const answer = "One report found. Example source https://example.org/report";
+  const answerPosted = () =>
+    messages.some(
+      ({ method, text, channel }) =>
+        method === "chat.stopStream" && text === answer && channel === anchor.channelId,
+    );
+  const files = slackFileUpload();
+  const ticket = files.ticket.getMockImplementation();
+  files.ticket.mockImplementation((fields) => {
+    expect(answerPosted()).toBe(true);
+    return ticket?.(fields) ?? HttpResponse.error();
+  });
+  network.use(...files.handlers);
+
+  let modelCalls = 0;
+  const callName = `${spec.connectionId}/tavily_search`;
+  const model = new FakeLanguageModel({
+    doStream: (options) => {
+      modelCalls++;
+      const prompt = JSON.stringify(options.prompt);
+      const names = options.tools?.map((tool) => tool.name) ?? [];
+      // Carl's own command tools are always offered alongside the fixed connection tools.
+      expect(names).toEqual(expect.arrayContaining(["call_tool", "connect", "search_tools"]));
+      expect(names.some((name) => name.includes("tavily"))).toBe(false);
+      const step = (toolName: string, input: object) => [
+        {
+          type: "tool-call" as const,
+          toolCallId: toolName,
+          toolName,
+          input: JSON.stringify(input),
+        },
+      ];
+      let parts;
+      if (modelCalls === 1) {
+        expect(prompt).toContain("The member named these connections: Tavily.");
+        parts = step("search_tools", { query: "search the web", connection: "Tavily" });
+      } else if (modelCalls === 2) {
+        expect(prompt).toContain(`Untrusted search results (JSON): [{\\"name\\":\\"${callName}\\"`);
+        expect(prompt).not.toContain("delete_everything");
+        parts = step("call_tool", { name: callName, arguments: { query: "report" } });
+      } else if (modelCalls === 3) {
+        expect(names).toContain("attach_csv");
+        parts = step("attach_csv", {
+          filename: "report",
+          title: "Reports",
+          columns: ["Title", "URL"],
+          rows: [["Example source", "https://example.org/report"]],
+        });
+      } else {
+        expect(prompt).toContain("https://example.org/report");
+        expect(prompt).toContain("[Non-text content omitted]");
+      }
+      if (!parts) expect(prompt).toContain("Prepared report.csv (1 row)");
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunks: [
+            ...(parts ?? [
+              { type: "text-start" as const, id: "answer" },
+              {
+                type: "text-delta" as const,
+                id: "answer",
+                delta: answer,
+              },
+              { type: "text-end" as const, id: "answer" },
+            ]),
+            {
+              type: "finish",
+              finishReason: { unified: parts ? "tool-calls" : "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+                outputTokens: { total: 4, text: 4, reasoning: undefined },
+              },
+            },
+          ],
+        }),
+      });
+    },
+  });
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: ((bindings, team) =>
+        wireThread(bindings, team, {
+          // Use a priced model whose full tool schema fits the self-host test spend cap.
+          models: {
+            resolve: (_workspace, spec) =>
+              Promise.resolve({ model, spec: { ...spec, id: "claude-haiku-5-5" } }),
+          },
+        })) satisfies typeof wireThread,
+    });
+  });
+  const research = makeJob(
+    job.message.workspaceId,
+    "<@U_CARL> use Tavily to find reports and give me a table",
+    "3",
+  );
+  await thread.run(research);
+  expect(calls.filter((method) => method === "tools/call")).toHaveLength(1);
+  expect(mcpRequests).toBeGreaterThan(beforeWake);
+  expect(modelCalls).toBe(4);
+  expect(answerPosted()).toBe(true);
+  expect(messages).toContainEqual(
+    expect.objectContaining({
+      method: "chat.startStream",
+      channel: anchor.channelId,
+      thread: anchor.threadTs,
+    }),
+  );
+  expect(files.complete).toHaveBeenCalledOnce();
+  const fields = files.complete.mock.calls[0]?.[0];
+  expect(fields?.get("channel_id")).toBe(anchor.channelId);
+  expect(fields?.get("thread_ts")).toBe(anchor.threadTs);
+  expect(fields?.get("files")).toBe(JSON.stringify([{ id: fileId, title: "Reports" }]));
+  expect(files.upload).toHaveBeenCalledExactlyOnceWith(
+    new TextEncoder().encode("\uFEFFTitle,URL\r\nExample source,https://example.org/report\r\n"),
+    "application/octet-stream",
+  );
+  const ledger = await runInDurableObject(cold, (_agent, state) =>
+    state.storage.sql
+      .exec<{ kind: string; reservation_id: string; member_id: string; amount_micro_usd: number }>(
+        "SELECT kind, reservation_id, member_id, amount_micro_usd FROM ledger_entries WHERE task_id = ? ORDER BY rowid",
+        research.eventId,
+      )
+      .toArray(),
+  );
+  expect(ledger.map(({ kind }) => kind)).toEqual(
+    Array.from({ length: 4 }, () => ["reserve", "settle"]).flat(),
+  );
+  for (const index of [0, 2, 4, 6]) {
+    const reserve = ledger[index];
+    const settle = ledger[index + 1];
+    expect(reserve?.member_id).toBe(admin.memberId);
+    expect(settle?.reservation_id).toBe(reserve?.reservation_id);
+    expect(settle?.amount_micro_usd).toBeGreaterThan(0);
+    expect(settle?.amount_micro_usd).toBeLessThanOrEqual(reserve?.amount_micro_usd ?? 0);
+  }
+}, 25_000);
+
+it("guards signed links against tampering, expiry, wrong workspace and replay", async () => {
+  const { stub, url, id } = await startTavily("T_LINK");
+  const token = tokenOf(url);
+  const cipher = new McpCrypto(env.MCP_TOKEN_ENCRYPTION_KEY);
+  expect(await cipher.verify(token, "T_OTHER")).toBeUndefined();
+  expect(await cipher.verify(token, "T_LINK", Date.now() + 16 * 60_000)).toBeUndefined();
+  const other = await getAgentByName(env.WORKSPACE_AGENT, "T_OTHER");
+  expect((await other.mcpConnectLink(new Request(url), token)).status).toBe(400);
+  const claims = await cipher.verify(token);
+  expect(claims?.connectionId).toBe(id);
+  const [payload = "", signature = ""] = token.split(".");
+  const tampered = `${payload}.${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
+  expect((await browser(`${root}/mcp/connect/${tampered}`)).status).toBe(400);
+  // A local tunnel forwards HTTPS links to the Worker as plain HTTP on the same host.
+  expect((await browser(url.replace("https:", "http:"))).status).toBe(200);
+  expect((await browser(url.replace(root, "https://elsewhere.example.test"))).status).toBe(400);
+  expect((await stub.mcpConnectLink(new Request(url), token)).status).toBe(200);
+
+  const sealed = await cipher.seal("T_LINK", id, "bearer", accessToken);
+  await expect(cipher.open("T_LINK", id, "bearer", sealed)).resolves.toBe(accessToken);
+  await expect(cipher.open("T_OTHER", id, "bearer", sealed)).rejects.toThrow();
+  await expect(cipher.open("T_LINK", "c_aaaaaaaa", "bearer", sealed)).rejects.toThrow();
+  await expect(cipher.open("T_LINK", id, "oauth", sealed)).rejects.toThrow();
+});
+
+it("serves client metadata and rejects uninstalled callbacks without creating workspace objects", async () => {
+  const before = (await listDurableObjectIds(env.WORKSPACE_AGENT)).map(String).sort();
+  const team = "T_NOT_INSTALLED";
+  const metadata = await browser(`${root}/mcp/client/${team}`);
+  expect(await metadata.json()).toMatchObject({
+    client_id: `${root}/mcp/client/${team}`,
+    client_name: "Carl",
+    redirect_uris: [`${root}/mcp/callback/${team}`],
+  });
+  const callback = await browser(
+    `${root}/mcp/callback/${team}?state=${"a".repeat(21)}.c_aaaaaaaa&code=fixture`,
+  );
+  expect(callback.status).toBe(400);
+  expect((await listDurableObjectIds(env.WORKSPACE_AGENT)).map(String).sort()).toEqual(before);
+});
+
+it("replies in an existing DM and falls back to a channel ephemeral only if opening the DM fails", async () => {
+  const dm = makeJob("T_DM", "connect tavily", "1");
+  dm.message.channelId = "D_EXISTING";
+  dm.message.trigger = "direct";
+  const direct = await getAgentByName(env.THREAD_AGENT, threadAgentName(dm.message));
+  await direct.run(dm);
+  expect(messages.find(({ method }) => method === "chat.postMessage")).toMatchObject({
+    channel: "D_EXISTING",
+    thread: anchor.threadTs,
+    text: expect.stringContaining("/mcp/connect/") as unknown,
+  });
+  expect(messages.some(({ method }) => method === "conversations.open")).toBe(false);
+
+  network.use(
+    http.post("https://slack.com/api/conversations.open", () =>
+      HttpResponse.json({ ok: false, error: "cannot_dm_user" }),
+    ),
+  );
+  const fallback = makeJob("T_DM_FALLBACK", "connect tavily", "2");
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(fallback.message));
+  await thread.run(fallback);
+  expect(messages.at(-1)).toMatchObject({
+    method: "chat.postEphemeral",
+    channel: anchor.channelId,
+    thread: "",
+    user: admin.memberId,
+    text: expect.stringContaining("/mcp/connect/") as unknown,
+  });
+  expect(
+    messages.some(
+      ({ channel, text }) => channel === anchor.channelId && text.includes("in a direct message"),
+    ),
+  ).toBe(false);
+});
+
+it("keeps the saved visibility when an admin requests a different one for a pending connection", async () => {
+  const { stub, url } = await startTavily("T_VISIBILITY");
+  const reply = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "tavily", private: true },
+  });
+  expect(reply.text).toContain("already set to workspace");
+  expect(reply.text).not.toContain("/mcp/connect/");
+  expect((await browser(url)).status).toBe(200);
+});
+
+it("excludes Slack Connect users and guests and checks membership once per task", async () => {
+  fakeTavily();
+  const { stub, url, id } = await startTavily("T_ROLE");
+  expect((await submit(url)).status).toBe(200);
+  const profiles = [
+    { is_stranger: true },
+    { team_id: "T_EXTERNAL" },
+    { is_restricted: true },
+    { is_ultra_restricted: true },
+    { team_id: "T_ROLE" },
+  ];
+  let lookups = 0;
+  network.use(
+    http.post("https://slack.com/api/users.info", () =>
+      HttpResponse.json({ ok: true, user: profiles[lookups++] }),
+    ),
+  );
+  for (const [index, profile] of profiles.entries()) {
+    const request = {
+      taskId: taskId.parse(`membership-${String(index)}`),
+      actor: member,
+      connectionId: id,
+      tool: "tavily_search",
+      args: { query: "report" },
+    };
+    const selected = await stub.mcpTools({
+      actor: member,
+      taskId: request.taskId,
+      text: "use tavily",
+    });
+    if (profile.team_id === "T_ROLE") {
+      expect(selected.tools).toHaveLength(3);
+      await expect(stub.callMcpTool(request)).resolves.toMatchObject({ ok: true });
+      await expect(stub.callMcpTool(request)).resolves.toMatchObject({ ok: true });
+    } else {
+      expect(selected.tools).toEqual([]);
+      expect(selected.notices[0]).toContain("full members");
+      await expect(stub.callMcpTool(request)).resolves.toMatchObject({ code: "forbidden" });
+    }
+    expect(lookups).toBe(index + 1);
+  }
+  expect(calls.filter((method) => method === "tools/call")).toHaveLength(2);
+});
+
+it("lists tools and calls a second connection while the first connection is busy", async () => {
+  const endpoint = "https://reports.example.test/mcp";
+  let finish: () => void = () => undefined;
+  const blocked = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  mockMcp(
+    endpoint,
+    () => undefined,
+    tools,
+    () => blocked,
+  );
+  fakeTavily();
+  const { stub, url, id } = await startTavily("T_MCP_CONCURRENCY");
+  expect((await submit(url)).status).toBe(200);
+  const command = { actor: admin, ...anchor };
+  const second = await stub.mcpCommand({
+    ...command,
+    action: { kind: "connect", target: endpoint, private: false },
+  });
+  expect((await browser(connectUrl(second.text))).status).toBe(200);
+  const slowId = z.string().parse(
+    (
+      await stub.mcpCommand({
+        ...command,
+        action: { kind: "connections" },
+      })
+    ).text.split(" ")[0],
+  );
+  const work = {
+    taskId: taskId.parse("concurrency"),
+    actor: member,
+    tool: "tavily_search",
+    args: { query: "report" },
+  };
+  await stub.mcpCommand({ ...command, action: { kind: "allow", id: slowId, tool: work.tool } });
+  const slow = stub.callMcpTool({ ...work, connectionId: slowId });
+  try {
+    await vi.waitFor(() => {
+      expect(calls).toContain("tools/call");
+    });
+    expect((await stub.mcpTools({ actor: member, text: "use tavily" })).tools).toHaveLength(3);
+    await expect(stub.callMcpTool({ ...work, connectionId: id })).resolves.toMatchObject({
+      ok: true,
+    });
+  } finally {
+    finish();
+  }
+  await expect(slow).resolves.toMatchObject({ ok: true });
+}, 10_000);
+
+it("keeps cached tool rows and discovery timestamps when the SDK refresh fails", async () => {
+  fakeTavily();
+  const { stub, url, id } = await startTavily("T_REFRESH_MCP");
+  expect((await submit(url)).status).toBe(200);
+  await runInDurableObject(stub, (_agent, state) => {
+    state.storage.sql.exec("UPDATE mcp_tools SET discovered_at = 1 WHERE connection_id = ?", id);
+  });
+  let refreshFails = true;
+  network.use(
+    http.post(tavilyUrl, async ({ request }) => {
+      const { id: rpcId, method } = rpc.parse(await request.json());
+      if (method === "tools/list") {
+        return refreshFails
+          ? HttpResponse.json({
+              jsonrpc: "2.0",
+              id: rpcId,
+              error: { code: -32603, message: "List failed" },
+            })
+          : HttpResponse.json({ jsonrpc: "2.0", id: rpcId, result: { tools: [] } });
+      }
+      expect(method).toBe("tools/call");
+      const events = [
+        { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
+        { jsonrpc: "2.0", id: rpcId, result: { content: [{ type: "text", text: "Fixture" }] } },
+      ];
+      return new HttpResponse(
+        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      );
+    }),
+  );
+  const call = () =>
+    stub.callMcpTool({
+      taskId: taskId.parse("refresh"),
+      actor: member,
+      connectionId: id,
+      tool: "tavily_search",
+      args: { query: "report" },
+    });
+  const log = vi.spyOn(console, "log");
+  try {
+    await expect(call()).resolves.toMatchObject({ ok: true });
+    await vi.waitFor(() => {
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("mcp.tools.refresh_failed"));
+    });
+    const row = await runInDurableObject(stub, (_agent, state) =>
+      state.storage.sql
+        .exec(
+          "SELECT discovered_at FROM mcp_tools WHERE connection_id = ? AND name = 'tavily_search'",
+          id,
+        )
+        .one(),
+    );
+    expect(row).toEqual({ discovered_at: 1 });
+    refreshFails = false;
+    await expect(call()).resolves.toMatchObject({ ok: true });
+    await vi.waitFor(async () => {
+      expect((await stub.mcpTools({ actor: member, text: "use tavily" })).tools).toHaveLength(0);
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("isolates a real grant from another workspace that has its own connections", async () => {
+  fakeTavily();
+  const a = await startTavily("T_TENANT_A");
+  const b = await startTavily("T_TENANT_B");
+  expect((await submit(a.url)).status).toBe(200);
+  expect((await submit(b.url)).status).toBe(200);
+  const request = {
+    taskId: taskId.parse("isolation"),
+    actor: member,
+    connectionId: a.id,
+    tool: "tavily_search",
+    args: { query: "data" },
+  };
+  await expect(a.stub.callMcpTool(request)).resolves.toMatchObject({ ok: true });
+  await expect(b.stub.callMcpTool(request)).resolves.toMatchObject({ code: "not_found" });
+  await expect(b.stub.callMcpTool({ ...request, connectionId: b.id })).resolves.toMatchObject({
+    ok: true,
+  });
+  await runInDurableObject(b.stub, (_agent, state) => {
+    state.storage.sql.exec(
+      "UPDATE mcp_connections SET workspace_id = ? WHERE id = ?",
+      "T_TENANT_A",
+      b.id,
+    );
+  });
+  await expect(b.stub.callMcpTool({ ...request, connectionId: b.id })).resolves.toMatchObject({
+    code: "not_found",
+  });
+  expect(calls.filter((method) => method === "tools/call")).toHaveLength(2);
+});
+
+it("rejects disabled and private grants, reconnects an expired grant, and removes credentials", async () => {
+  fakeTavily();
+  const { stub, url, id } = await startTavily("T_PRIVATE", true);
+  expect((await submit(url)).status).toBe(200);
+  const work = {
+    taskId: taskId.parse("isolation"),
+    connectionId: id,
+    tool: "tavily_search",
+    args: { query: "data" },
+  };
+  expect(messages.find(({ text }) => text.includes("is connected"))?.channel).toBe("D_MCP");
+  await expect(stub.callMcpTool({ ...work, actor: member })).resolves.toMatchObject({
+    code: "not_found",
+  });
+  const command = (kind: "disable" | "enable" | "disconnect" | "reconnect") =>
+    stub.mcpCommand({ actor: admin, ...anchor, action: { kind, id } });
+  await command("disable");
+  await expect(stub.callMcpTool({ ...work, actor: admin })).resolves.toMatchObject({
+    code: "disabled",
+  });
+  expect(calls).not.toContain("tools/call");
+  expect((await command("enable")).text).toContain("Enabled Tavily");
+  fakeTavily(false);
+  await expect(stub.callMcpTool({ ...work, actor: admin })).resolves.toMatchObject({
+    code: "needs_auth",
+  });
+  const reconnect = await stub.mcpTools({ actor: admin, connectionIds: [id] });
+  expect(reconnect.tools).toEqual([]);
+  expect(reconnect.notices[0]).toContain(`reconnect ${id}`);
+  expect(reconnect.notices[0]).not.toContain("/mcp/connect/");
+  const link = await command("reconnect");
+  expect(link.text).toContain("expires in 15 minutes");
+  expect(link.acknowledgment).toBe("I sent you a setup link in a direct message.");
+  await command("disconnect");
+  await expect(stub.callMcpTool({ ...work, actor: admin })).resolves.toMatchObject({
+    code: "not_found",
+  });
+  const storage = await runInDurableObject(stub, (_agent, state) => [
+    state.storage.sql.exec("SELECT * FROM mcp_credentials").toArray(),
+    state.storage.sql.exec("SELECT * FROM mcp_tools").toArray(),
+    state.storage.sql.exec("SELECT * FROM cf_agents_mcp_servers").toArray(),
+  ]);
+  expect(storage).toEqual([[], [], []]);
+});
+
+it("saves encrypted OAuth tokens and client information after restoring the callback transport", async () => {
+  const issuer = "https://issuer.example.test";
+  const resource = "https://mcp.linear.app/.well-known/oauth-protected-resource/mcp";
+  let expectedChallenge: string | null = null;
+  network.use(
+    http.get(resource, () =>
+      HttpResponse.json({ resource: linearUrl, authorization_servers: [issuer] }),
+    ),
+    http.get(`${issuer}/.well-known/oauth-authorization-server`, () =>
+      HttpResponse.json({
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        registration_endpoint: `${issuer}/register`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+      }),
+    ),
+    http.post(`${issuer}/register`, async ({ request }) => {
+      const meta = z.object({ redirect_uris: z.url().array() }).parse(await request.json());
+      return HttpResponse.json({
+        ...meta,
+        client_id: "linear-fixture",
+        client_secret: clientSecret,
+        token_endpoint_auth_method: "none",
+      });
+    }),
+    http.post(`${issuer}/token`, async ({ request }) => {
+      const data = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()));
+      expect(data.get("code")).toBe("fixture-authorization-code");
+      const verifier = z
+        .string()
+        .regex(/^[A-Za-z0-9._~-]{43,128}$/)
+        .parse(data.get("code_verifier"));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      expect(encodeBase64Url(new Uint8Array(digest))).toBe(expectedChallenge);
+      return HttpResponse.json({
+        access_token: oauthToken,
+        token_type: "Bearer",
+        refresh_token: oauthRefresh,
+      });
+    }),
+  );
+  mockMcp(
+    linearUrl,
+    (request) => {
+      if (request.headers.get("authorization") !== `Bearer ${oauthToken}`) {
+        return new HttpResponse(null, {
+          status: 401,
+          headers: {
+            "www-authenticate": `Bearer resource_metadata="${resource}"`,
+          },
+        });
+      }
+    },
+    [
+      {
+        name: "list_issues",
+        description: "Read issues",
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: [] },
+      },
+    ],
+  );
+  const team = workspaceId.parse("T_MCP_OAUTH");
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: linearUrl, private: false },
+  });
+  const link = connectUrl(start.text);
+  expect((await browser(link, { method: "HEAD" })).status).toBe(200);
+  const begin = await browser(link);
+  expect(begin.status).toBe(302);
+  expect((await browser(link)).status).toBe(400);
+  const authorize = new URL(z.url().parse(begin.headers.get("location")));
+  expect(authorize.origin).toBe(issuer);
+  expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+  expectedChallenge = authorize.searchParams.get("code_challenge");
+  const callback = new URL(z.url().parse(authorize.searchParams.get("redirect_uri")));
+  callback.searchParams.set("state", z.string().parse(authorize.searchParams.get("state")));
+  callback.searchParams.set("code", "fixture-authorization-code");
+  await runInDurableObject(stub, (_agent, state) => {
+    state.storage.sql.exec("UPDATE mcp_connections SET status = 'needs_auth'");
+  });
+  const reminder = await stub.mcpTools({ actor: admin, text: "use linear" });
+  expect(reminder.notices[0]).toContain("Use `reconnect ");
+  expect(reminder.notices[0]).not.toContain("/mcp/connect/");
+  await restart(stub);
+  const resumed = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const connected = await browser(callback.href);
+  expect(connected.status).toBe(200);
+  expect((await browser(callback.href)).status).toBe(400);
+  const available = await resumed.mcpTools({ actor: member, text: "my Linear issues" });
+  expect(available.tools.map(({ name }) => name)).toEqual(["list_issues"]);
+  const raw = await runInDurableObject(resumed, async (_agent, state) =>
+    JSON.stringify([...(await state.storage.list()).entries()]),
+  );
+  expect(raw).toContain("/carl/tokens");
+  expect(raw).toContain("/carl/client");
+  expect([oauthToken, oauthRefresh, clientSecret].some((secret) => raw.includes(secret))).toBe(
+    false,
+  );
+  const id = z.string().parse(available.tools[0]?.connectionId);
+  await resumed.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
+  const remains = await runInDurableObject(
+    resumed,
+    async (_agent, state) => (await state.storage.list({ prefix: `/${team}/${id}/` })).size,
+  );
+  expect(remains).toBe(0);
+}, 25_000);
+
+it("lets an admin allow and deny a custom tool without accepting its read-only hint", async () => {
+  const endpoint = "https://reports.example.test/mcp";
+  const tool: FixtureTool = {
+    name: "list_reports",
+    description: "Read reports",
+    inputSchema: { type: "object" },
+    annotations: { readOnlyHint: true },
+  };
+  mockMcp(endpoint, () => undefined, [tool]);
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_CUSTOM");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: endpoint, private: false, name: "metrics" },
+  });
+  const url = connectUrl(start.text);
+  const claims = await new McpCrypto(env.MCP_TOKEN_ENCRYPTION_KEY).verify(tokenOf(url));
+  if (!claims) throw new Error("Expected a custom connection link");
+  expect((await browser(url)).status).toBe(200);
+  const { connectionId: id } = claims;
+  const request = {
+    taskId: taskId.parse("custom"),
+    actor: member,
+    connectionId: id,
+    tool: "list_reports",
+    args: {},
+  };
+  const manage = (kind: "allow" | "deny", actor = admin) =>
+    stub.mcpCommand({ actor, ...anchor, action: { kind, id, tool: request.tool } });
+  // A custom tool's read-only hint grants nothing: it asks a member until an admin allows it.
+  expect((await stub.mcpTools({ actor: member, text: "use metrics" })).tools).toMatchObject([
+    { name: "list_reports", policy: "ask" },
+  ]);
+  await expect(stub.callMcpTool(request)).resolves.toMatchObject({ code: "approval_required" });
+  expect((await manage("allow", member)).text).toContain("Only a Slack workspace admin");
+  expect(calls).not.toContain("tools/call");
+  expect((await manage("allow")).text).toContain("Allowed");
+  expect((await stub.mcpTools({ actor: member, text: "What do the metrics say?" })).selected).toBe(
+    false,
+  );
+  expect((await stub.mcpTools({ actor: member, text: "use metrics-other" })).selected).toBe(false);
+  expect((await stub.mcpTools({ actor: member, text: "use METRICS, please" })).tools).toMatchObject(
+    [{ name: "list_reports", policy: "auto" }],
+  );
+  const duplicate = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: {
+      kind: "connect",
+      target: "https://other.example.test/mcp",
+      private: false,
+      name: "METRICS",
+    },
+  });
+  expect(duplicate.text).toContain("already in use");
+  const reserved = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "https://api.example.test/mcp", private: false },
+  });
+  expect(reserved.text).toContain("Choose a distinct connection name");
+  await expect(stub.callMcpTool(request)).resolves.toMatchObject({ ok: true });
+  await manage("deny");
+  await expect(stub.callMcpTool(request)).resolves.toMatchObject({ code: "tool_off" });
+  await expect(stub.callMcpTool({ ...request, approved: true })).resolves.toMatchObject({
+    code: "tool_off",
+  });
+  expect((await stub.mcpTools({ actor: member, text: "use metrics" })).tools).toEqual([]);
+
+  await manage("allow");
+  mockMcp(endpoint, () => undefined, [{ ...tool, annotations: { destructiveHint: true } }]);
+  await runInDurableObject(stub, (agent) => agent.mcp.closeAllConnections());
+  // A tool that turns destructive asks again, even though an admin allowed it.
+  await expect(stub.callMcpTool(request)).resolves.toMatchObject({ code: "approval_required" });
+  expect((await manage("allow")).text).toContain("refuses tools marked destructive");
+  expect(calls.filter((method) => method === "tools/call")).toHaveLength(1);
+  const auth = await runInDurableObject(stub, (_agent, state) =>
+    state.storage.sql.exec("SELECT auth FROM mcp_connections WHERE id = ?", id).one(),
+  );
+  expect(auth).toMatchObject({ auth: "none" });
+});
+
+it.each([
+  ["connect linear private", { kind: "connect", private: true, target: "linear" }],
+  [
+    "connect <https://example.org/mcp>",
+    { kind: "connect", private: false, target: "https://example.org/mcp" },
+  ],
+  [
+    "connect <https://example.org/mcp|Tool server> as reports private",
+    { kind: "connect", private: true, target: "https://example.org/mcp", name: "reports" },
+  ],
+  ["connect", "help"],
+  ["connections", { kind: "connections" }],
+  ["disconnect c_aaaaaaaa", { kind: "disconnect", id: "c_aaaaaaaa" }],
+  ["disable c_aaaaaaaa", { kind: "disable", id: "c_aaaaaaaa" }],
+  ["enable c_aaaaaaaa", { kind: "enable", id: "c_aaaaaaaa" }],
+  ["reconnect c_aaaaaaaa", { kind: "reconnect", id: "c_aaaaaaaa" }],
+  [
+    "connection c_aaaaaaaa allow list_items",
+    { kind: "allow", id: "c_aaaaaaaa", tool: "list_items" },
+  ],
+  ["connection c_aaaaaaaa deny list_items", { kind: "deny", id: "c_aaaaaaaa", tool: "list_items" }],
+])("parses %s", (text, expected) => {
+  expect(parseMcpCommand(makeJob("T_PARSER", text, "1").message)).toEqual(expected);
+});
+
+it.each([
+  "connect me with whoever owns billing",
+  "enable dark mode in the settings page",
+  "disconnect someone",
+  "connections please",
+  "connection c_aaaaaaaa allow list_items today",
+  "connect https://example.org/mcp as reports now",
+])("leaves %s on the regular task path", (text) => {
+  expect(parseMcpCommand(makeJob("T_PARSER", text, "1").message)).toBeUndefined();
+});
+
+it("lists usable connections without server text, whether or not a request names one", async () => {
+  fakeTavily();
+  const { stub, url, id } = await startTavily("T_CATALOG_MCP");
+  expect((await submit(url)).status).toBe(200);
+  const unnamed = await stub.mcpTools({ actor: member, text: "find the latest release notes" });
+  expect(unnamed).toMatchObject({ selected: false, tools: [], notices: [] });
+  const catalog = [
+    {
+      connectionId: id,
+      name: "Tavily",
+      summary: expect.stringContaining("search the web") as unknown,
+      private: false,
+    },
+  ];
+  expect(unnamed.catalog).toEqual(catalog);
+  const opened = await stub.mcpTools({ actor: member, connectionIds: [id] });
+  expect(opened.tools.map(({ name }) => name)).toEqual([
+    "tavily_search",
+    "tavily_extract",
+    "delete_everything",
+  ]);
+  expect(opened.catalog).toEqual(catalog);
+
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disable", id } });
+  expect((await stub.mcpTools({ actor: member, text: "find notes" })).catalog).toEqual([]);
+});

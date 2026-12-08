@@ -1,0 +1,56 @@
+{
+  "name": "heycarl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.10.1",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dup": "jscpd",
+    "knip": "knip --include files,dependencies,unlisted,unresolved,exports,types,duplicates",
+    "deps": "depcruise --config .dependency-cruiser.cjs apps packages eslint.config.js",
+    "check": "pnpm format:check && turbo run typecheck lint test && pnpm dup && pnpm knip && pnpm deps",
+    "changeset": "changeset",
+    "deploy": "wrangler deploy",
+    "deploy:sandbox": "pnpm --filter @carl/agent deploy:sandbox"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.1.0",
+    "@types/node": "22.20.7",
+    "dependency-cruiser": "18.9.0",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-import-x": "4.18.1",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "jscpd": "5.4.3",
+    "knip": "6.50.0",
+    "prettier": "3.10.1",
+    "turbo": "2.11.13",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "8.74.0",
+    "wrangler": "4.170.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SLACK_SIGNING_SECRET": {
+        "description": "Signing secret from Basic Information in the Slack app settings."
+      },
+      "SLACK_BOT_TOKEN": {
+        "description": "Bot User OAuth Token from OAuth & Permissions after installing the Slack app."
+      },
+      "ANTHROPIC_API_KEY": {
+        "description": "API key from the Claude Console. Required when MODEL_PROVIDER is anthropic."
+      },
+      "OPENROUTER_API_KEY": {
+        "description": "Optional API key from OpenRouter. Required when MODEL_PROVIDER is openrouter."
+      }
+    }
+  }
+}

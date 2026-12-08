@@ -1,0 +1,263 @@
+import { ConfigError, ValidationError, addMicroUsd, usd } from "@carl/core";
+import { DEFAULT_MODEL_ID, applyFee } from "@carl/metering";
+import { z } from "zod";
+
+const mode = z.enum(["selfhost", "hosted"]).default("selfhost");
+export type CarlMode = z.output<typeof mode>;
+
+export const MINIMUM_TOP_UP = usd(10);
+export const CREDIT_PACKS = Object.freeze([MINIMUM_TOP_UP, usd(25), usd(50)]);
+export const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
+export const SLACK_ACK_BUDGET_MS = 3_000;
+
+// source: https://stripe.com/pricing (US domestic cards).
+const stripeCardFeeBps = 290;
+const stripeFixedFee = usd("0.30");
+
+export function coversStripeFee(feeBps: number): boolean {
+  if (!Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps > 10_000) return false;
+
+  const stripeFee = addMicroUsd(applyFee(MINIMUM_TOP_UP, stripeCardFeeBps), stripeFixedFee);
+  // Prepaid credits pay for both the provider cost and our markup.
+  const fee = BigInt(feeBps);
+  const earned = (BigInt(MINIMUM_TOP_UP) * fee) / (10_000n + fee);
+  return earned >= BigInt(stripeFee);
+}
+
+const secret = z.string().trim().min(1);
+const optionalSecret = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  secret.optional(),
+);
+
+/** Standard base64 encoding of a 32-byte Slack token encryption key. */
+export const slackTokenEncryptionKey = z
+  .base64()
+  .length(44)
+  .regex(/[^=]=$/);
+
+const dollars = z.union([z.string(), z.number()]).transform((value, context) => {
+  try {
+    return usd(value);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    context.addIssue({ code: "custom", message: "Invalid USD amount" });
+    return z.NEVER;
+  }
+});
+
+function envInteger(min: number, max: number) {
+  return z
+    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.int().min(min).max(max));
+}
+
+const feeBps = envInteger(0, 10_000).pipe(z.number().refine(coversStripeFee));
+const optionalHttpsUrl = optionalSecret.pipe(z.url({ protocol: /^https$/ }).optional());
+
+const githubAppId = optionalSecret.pipe(
+  z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .optional(),
+);
+const githubAppSlug = optionalSecret.pipe(
+  z
+    .string()
+    .regex(/^[a-z\d]+(?:-[a-z\d]+)*$/)
+    .optional(),
+);
+const githubPrivateKey = optionalSecret.pipe(
+  z
+    .string()
+    .transform((key) => key.replace(/\\n/g, "\n").replace(/\r\n/g, "\n"))
+    .pipe(
+      z
+        .string()
+        .regex(/^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PRIVATE KEY-----$/),
+    )
+    .optional(),
+);
+const githubAppFields = {
+  GITHUB_APP_ID: githubAppId,
+  GITHUB_APP_SLUG: githubAppSlug,
+  GITHUB_APP_PRIVATE_KEY: githubPrivateKey,
+};
+const githubAppKeys: readonly (keyof typeof githubAppFields)[] = [
+  "GITHUB_APP_ID",
+  "GITHUB_APP_SLUG",
+  "GITHUB_APP_PRIVATE_KEY",
+];
+
+function requireGitHubFields<Env>(
+  env: Env,
+  context: z.RefinementCtx,
+  keys: readonly (keyof Env & string)[],
+) {
+  if (!keys.some((key) => env[key])) return;
+  for (const key of keys) {
+    if (!env[key])
+      context.addIssue({ code: "custom", path: [key], message: "Required for GitHub App setup" });
+  }
+}
+
+const agentUrl = optionalSecret.pipe(
+  z
+    .url()
+    .transform((value) => new URL(value))
+    .refine(
+      (url) =>
+        (url.protocol === "https:" ||
+          (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) &&
+        url.pathname === "/" &&
+        !url.search &&
+        !url.hash &&
+        !url.username &&
+        !url.password,
+    )
+    .transform((url) => url.origin)
+    .optional(),
+);
+
+const mcpFields = z
+  .object({
+    CARL_AGENT_URL: agentUrl,
+    MCP_TOKEN_ENCRYPTION_KEY: optionalSecret.pipe(slackTokenEncryptionKey.optional()),
+    MCP_ALLOW_PRIVATE_HOSTS: z.literal("true").optional().catch(undefined).transform(Boolean),
+  })
+  .transform(({ CARL_AGENT_URL, MCP_TOKEN_ENCRYPTION_KEY, MCP_ALLOW_PRIVATE_HOSTS }) => ({
+    /** Also seals model keys saved from App Home; needs no agent origin. */
+    secretsKey: MCP_TOKEN_ENCRYPTION_KEY,
+    mcp:
+      CARL_AGENT_URL && MCP_TOKEN_ENCRYPTION_KEY
+        ? {
+            baseUrl: CARL_AGENT_URL,
+            secret: MCP_TOKEN_ENCRYPTION_KEY,
+            allowPrivate: MCP_ALLOW_PRIVATE_HOSTS,
+          }
+        : undefined,
+  }));
+
+const agentFields = {
+  HISTORY_CALLS_PER_MINUTE: envInteger(1, 50).default(1),
+  HISTORY_PAGE_SIZE: envInteger(1, 1000).default(15),
+  BACKFILL_DAYS: envInteger(1, 365).default(30),
+  KNOWLEDGE_MODEL_ID: optionalSecret,
+  CARL_CHANNEL_LEARNING: z.union([z.boolean(), z.stringbool()]).default(true),
+  CARL_PROACTIVE_IDEAS: z.union([z.boolean(), z.stringbool()]).default(true),
+  CARL_ADMIN_USER_ID: optionalSecret,
+  SLACK_SIGNING_SECRET: secret,
+  MAX_OUTPUT_TOKENS: envInteger(1, Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_OUTPUT_TOKENS),
+  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+};
+
+const agentEnv = z.intersection(
+  mcpFields,
+  z.intersection(
+    z.discriminatedUnion("CARL_MODE", [
+      z
+        .object({
+          ...agentFields,
+          ...githubAppFields,
+          CARL_MODE: z.literal("selfhost").default("selfhost"),
+          SLACK_BOT_TOKEN: secret,
+          MONTHLY_CAP_USD: dollars.optional(),
+          DEFAULT_MEMBER_LIMIT_USD: dollars.optional(),
+        })
+        .superRefine((env, context) => {
+          requireGitHubFields(env, context, githubAppKeys);
+        }),
+      z.object({
+        ...agentFields,
+        CARL_MODE: z.literal("hosted"),
+        ...githubAppFields,
+        SLACK_BOT_TOKEN: optionalSecret.pipe(z.undefined()),
+        SLACK_TOKEN_ENCRYPTION_KEY: slackTokenEncryptionKey,
+        CARL_FEE_BPS: feeBps,
+        AI_GATEWAY_BASE_URL: optionalHttpsUrl,
+        CARL_WEB_URL: optionalHttpsUrl,
+      }),
+    ]),
+    z
+      .object({
+        CARL_MODE: mode,
+        MODEL_PROVIDER: z.enum(["anthropic", "openai", "openrouter"]).default("anthropic"),
+        MODEL_ID: secret.default(DEFAULT_MODEL_ID),
+        ANTHROPIC_API_KEY: optionalSecret,
+        OPENAI_API_KEY: optionalSecret,
+        OPENROUTER_API_KEY: optionalSecret,
+      })
+      .superRefine((env, context) => {
+        const requiredKeys = {
+          anthropic: "ANTHROPIC_API_KEY",
+          openai: env.CARL_MODE === "hosted" ? "OPENAI_API_KEY" : undefined,
+          openrouter: "OPENROUTER_API_KEY",
+        } satisfies Record<typeof env.MODEL_PROVIDER, keyof typeof env | undefined>;
+        const requiredKey = requiredKeys[env.MODEL_PROVIDER];
+        if (requiredKey && !env[requiredKey]) {
+          context.addIssue({
+            code: "custom",
+            path: [requiredKey],
+            message: "Required for the selected model provider",
+          });
+        }
+      }),
+  ),
+);
+
+const stripeEnv = z.object({
+  STRIPE_SECRET_KEY: secret,
+  STRIPE_WEBHOOK_SECRET: secret,
+  CARL_FEE_BPS: feeBps,
+});
+
+const webEnv = stripeEnv
+  .extend({
+    ...githubAppFields,
+    GITHUB_CLIENT_ID: optionalSecret,
+    GITHUB_CLIENT_SECRET: optionalSecret,
+    BETTER_AUTH_SECRET: secret.min(32),
+    BETTER_AUTH_URL: z
+      .url()
+      .transform((value) => new URL(value))
+      .refine(
+        (url) =>
+          (url.protocol === "https:" ||
+            (url.protocol === "http:" && url.hostname === "localhost")) &&
+          url.pathname === "/" &&
+          !url.search &&
+          !url.hash &&
+          !url.username &&
+          !url.password,
+      )
+      .transform((url) => url.origin),
+    SLACK_CLIENT_ID: secret,
+    SLACK_CLIENT_SECRET: secret,
+    SLACK_TOKEN_ENCRYPTION_KEY: slackTokenEncryptionKey,
+  })
+  .superRefine((env, context) => {
+    requireGitHubFields(env, context, [
+      ...githubAppKeys,
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+    ]);
+  });
+
+function parse<Output>(schema: z.ZodType<Output>, env: unknown): Output {
+  const result = schema.safeParse(env);
+  if (result.success) return result.data;
+  const keys = new Set(result.error.issues.map(({ path }) => String(path[0] ?? "env")));
+  throw new ConfigError([...keys].sort());
+}
+
+export function parseAgentEnv(env: unknown) {
+  return parse(agentEnv, env);
+}
+
+export function parseWebEnv(env: unknown) {
+  return parse(webEnv, env);
+}
+
+export function parseStripeEnv(env: unknown) {
+  return parse(stripeEnv, env);
+}

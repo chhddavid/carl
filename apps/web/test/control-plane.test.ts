@@ -1,0 +1,702 @@
+import { D1LedgerRepository } from "@carl/billing";
+import { parseWebEnv } from "@carl/config";
+import { microUsd } from "@carl/core";
+import { createDb } from "@carl/db";
+import { signStripeWebhook } from "@carl/testing";
+import { setupNetwork } from "@msw/cloudflare";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createWebAuth } from "../src/auth.js";
+import { authForm } from "../src/auth-form.js";
+import { wireWeb } from "../src/index.js";
+import { appPage, usagePage } from "../src/page-data.js";
+import { webServices } from "../src/services.js";
+
+const origin = "https://example.test";
+const network = setupNetwork();
+const access = "xoxp-fixture";
+const identityToken = "slack-id-token-fixture";
+const botToken = "xoxb-fixture";
+const webhookPath = "/webhooks/stripe";
+const app = wireWeb((request, services) => {
+  const { pathname } = new URL(request.url);
+  if (request.method === "POST") {
+    if (pathname === "/" && new URL(request.url).searchParams.has("index")) {
+      return authForm(request, services(), "signIn");
+    }
+    if (pathname === "/app") return authForm(request, services(), "signOut");
+  }
+  return new Response(null, { status: 404 });
+});
+const cookiePairs = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+
+function send(path: string, init?: RequestInit, context?: ExecutionContext) {
+  return app.fetch(new Request(new URL(path, origin), init), env, context);
+}
+
+beforeAll(() => {
+  network.enable();
+});
+afterEach(() => {
+  network.resetHandlers();
+});
+afterAll(() => {
+  network.disable();
+});
+
+async function startSignIn(cookie = "") {
+  const response = await send("/?index", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "cf-connecting-ip": "192.0.2.4" },
+  });
+  expect(response.status).toBe(303);
+  const authorization = new URL(response.headers.get("Location") ?? "");
+  expect(authorization.origin + authorization.pathname).toBe(
+    "https://slack.com/openid/connect/authorize",
+  );
+  expect(authorization.searchParams.get("scope")).toBe("openid profile email");
+  expect(authorization.searchParams.get("redirect_uri")).toBe(`${origin}/api/auth/callback/slack`);
+  const state = authorization.searchParams.get("state");
+  if (!state) throw new Error("Expected Slack sign-in state");
+  return { state, cookie: cookiePairs(response) };
+}
+
+async function signIn(name: string, priorCookie?: string) {
+  network.use(
+    http.post("https://slack.com/api/openid.connect.token", () =>
+      HttpResponse.json({
+        ok: true,
+        access_token: access,
+        id_token: identityToken,
+        token_type: "Bearer",
+        scope: "openid,profile,email",
+      }),
+    ),
+    http.get("https://slack.com/api/openid.connect.userInfo", () =>
+      HttpResponse.json({
+        ok: true,
+        "https://slack.com/user_id": `U${name}`,
+        email: `${name}@example.test`,
+        email_verified: true,
+        name,
+      }),
+    ),
+  );
+  const attempt = await startSignIn(priorCookie);
+  const query = new URLSearchParams({ state: attempt.state, code: "slack-code-fixture" });
+  const callback = await send(`/api/auth/callback/slack?${query.toString()}`, {
+    headers: { Cookie: attempt.cookie, "cf-connecting-ip": "192.0.2.4" },
+  });
+  expect(callback.status).toBe(302);
+  expect(new URL(callback.headers.get("Location") ?? "", origin).pathname).toBe("/app");
+  expect(callback.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+
+  const cookie = cookiePairs(callback);
+  const session = await webServices(env, Date.now).auth.session(new Headers({ Cookie: cookie }));
+  if (!session?.org) throw new Error("Expected a session with an organization");
+  return { cookie, org: session.org.id };
+}
+
+function startCheckout(cookie: string, pack: string, requestOrigin = origin) {
+  return send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: requestOrigin, Cookie: cookie },
+    body: new URLSearchParams({ pack }),
+  });
+}
+
+async function startInstall(session: { cookie: string }, learn = false) {
+  const response = await send("/slack/install", {
+    headers: { Cookie: session.cookie, ...(learn && { Origin: origin }) },
+    ...(learn && { method: "POST", body: new URLSearchParams({ channel_learning: "allow" }) }),
+  });
+  expect(response.status).toBe(learn ? 303 : 302);
+  const url = new URL(response.headers.get("Location") ?? "");
+  expect(url.origin + url.pathname).toBe("https://slack.com/oauth/v2/authorize");
+  expect(url.searchParams.get("redirect_uri")).toBe(`${origin}/slack/oauth/callback`);
+  expect(response.headers.getSetCookie()[0]).toMatch(
+    /^(?=.*Path=\/slack)(?=.*HttpOnly)(?=.*Secure)(?=.*SameSite=Lax)(?=.*Max-Age=600)carl_slack_install=/,
+  );
+  const state = url.searchParams.get("state");
+  if (!state) throw new Error("Expected Slack install state");
+  return { state, cookie: `${session.cookie}; ${cookiePairs(response)}` };
+}
+
+function installCallback(
+  cookie: string,
+  state: string,
+  result = "code=fixture-install",
+  context?: ExecutionContext,
+) {
+  return send(
+    `/slack/oauth/callback?state=${state}&${result}`,
+    { headers: { Cookie: cookie } },
+    context,
+  );
+}
+
+it("returns failed Slack sign-ins to the home page and accepts a fresh sign-in with an old state cookie", async () => {
+  const abandoned = await startSignIn();
+  const cancelled = await startSignIn(abandoned.cookie);
+  expect(cancelled.state).not.toBe(abandoned.state);
+  const query = new URLSearchParams({ state: cancelled.state, error: "access_denied" });
+  for (const [suffix, cookie] of [
+    ["", ""],
+    [`?${query.toString()}`, cancelled.cookie],
+  ] as const) {
+    const failed = await send(`/api/auth/callback/slack${suffix}`, { headers: { Cookie: cookie } });
+    expect(failed.status).toBe(302);
+    const location = new URL(failed.headers.get("Location") ?? "", origin);
+    expect(location.pathname).toBe("/");
+    expect(location.searchParams.get("error")).toBe("signin");
+  }
+  expect((await signIn("Retry", abandoned.cookie)).org).toEqual(expect.any(String));
+});
+
+it("provisions a single owner organization with zero credits and seals the Slack OAuth tokens", async () => {
+  const first = await signIn("Ada");
+  const again = await signIn("Ada");
+  expect(again.org).toBe(first.org);
+  const row = await env.DB.prepare(
+    "SELECT organization.name, member.role, orgs.id FROM orgs JOIN organization USING (id) JOIN member ON member.organization_id = orgs.id WHERE orgs.id = ?",
+  )
+    .bind(first.org)
+    .first();
+  expect(row).toEqual({ id: first.org, name: "Ada's team", role: "owner" });
+  expect(await new D1LedgerRepository(env.DB).balance(first.org)).toBe(0);
+  expect(
+    await env.DB.prepare("SELECT count(*) AS total FROM member WHERE organization_id = ?")
+      .bind(first.org)
+      .first("total"),
+  ).toBe(1);
+  const tokens = await env.DB.prepare("SELECT access_token, id_token FROM account").first();
+  expect(tokens).not.toBeNull();
+  expect(typeof tokens?.access_token).toBe("string");
+  expect(typeof tokens?.id_token).toBe("string");
+  expect(JSON.stringify(tokens)).not.toContain(access);
+  expect(JSON.stringify(tokens)).not.toContain(identityToken);
+  expect(await env.DB.prepare("SELECT ip_address FROM session").first("ip_address")).toBe(
+    "192.0.2.4",
+  );
+
+  const signOut = await send("/app", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: again.cookie },
+  });
+  expect(signOut.status).toBe(303);
+  expect(signOut.headers.get("Location")).toBe("/");
+  expect((await startCheckout(again.cookie, "25000000")).headers.get("Location")).toBe("/");
+});
+
+it("creates the matching billing row for an organization created through the plugin", async () => {
+  const signedIn = await signIn("Plugin");
+  const db = createDb(env.DB);
+  const auth = createWebAuth(db, parseWebEnv(env), Date.now);
+  const { user } =
+    (await auth.api.getSession({
+      headers: new Headers({ Cookie: signedIn.cookie }),
+      query: { disableRefresh: true },
+    })) ?? {};
+  if (!user) throw new Error("Expected Better Auth user");
+  const created = await auth.api.createOrganization({
+    body: { userId: user.id, name: "Other team", slug: "other-team" },
+  });
+  const id = created.id;
+  expect(id).toEqual(expect.any(String));
+  expect(await env.DB.prepare("SELECT id FROM orgs WHERE id = ?").bind(id).first("id")).toBe(id);
+});
+
+it("requires a session, a known pack and the site's Origin for checkout", async () => {
+  const guest = await startCheckout("", "25000000");
+  expect(guest.status).toBe(303);
+  expect(guest.headers.get("Location")).toBe("/");
+  const { cookie } = await signIn("Buyer");
+  expect((await startCheckout(cookie, "20000000")).status).toBe(400);
+  expect((await startCheckout(cookie, "25000000", "https://other.example.test")).status).toBe(403);
+});
+
+it("creates one customer and credits a paid Checkout session once", async () => {
+  const { cookie, org } = await signIn("Stripe");
+  const customerKeys: (string | null)[] = [];
+  const checkoutKeys: (string | null)[] = [];
+  const sessions: {
+    id: string;
+    client_reference_id: string;
+    amount_subtotal: number;
+    currency: string;
+    payment_status: string;
+    object: string;
+    url: string;
+  }[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("email")).toBe("stripe@example.test");
+      expect(fields.get("metadata[org_id]")).toBe(org);
+      customerKeys.push(request.headers.get("Idempotency-Key"));
+      return HttpResponse.json({ id: "cus_fixture" });
+    }),
+    http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      expect(Object.fromEntries(fields)).toEqual({
+        mode: "payment",
+        "line_items[0][quantity]": "1",
+        "line_items[0][price_data][currency]": "usd",
+        "line_items[0][price_data][unit_amount]": "2500",
+        "line_items[0][price_data][product_data][name]": "Carl credits ($25)",
+        client_reference_id: org,
+        customer: "cus_fixture",
+        "payment_intent_data[setup_future_usage]": "off_session",
+        "metadata[org_id]": org,
+        success_url: `${origin}/app?checkout=success`,
+        cancel_url: `${origin}/app?checkout=cancelled`,
+      });
+      const clientReference = fields.get("client_reference_id");
+      const currency = fields.get("line_items[0][price_data][currency]");
+      if (typeof clientReference !== "string" || typeof currency !== "string") {
+        throw new Error("Expected a Stripe Checkout reference and currency");
+      }
+      checkoutKeys.push(request.headers.get("Idempotency-Key"));
+      const id = `cs_fixture_${String(sessions.length + 1)}`;
+      const session = {
+        id,
+        object: "checkout.session",
+        client_reference_id: clientReference,
+        amount_subtotal: Number(fields.get("line_items[0][price_data][unit_amount]")),
+        currency,
+        payment_status: "unpaid",
+        url: `https://checkout.stripe.com/c/pay/${id}`,
+      };
+      sessions.push(session);
+      return HttpResponse.json(session);
+    }),
+  );
+  for (const number of [1, 2]) {
+    const response = await startCheckout(cookie, "25000000");
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe(
+      `https://checkout.stripe.com/c/pay/cs_fixture_${String(number)}`,
+    );
+  }
+  expect(customerKeys).toEqual([`carl-customer:${org}`]);
+  expect(checkoutKeys).toEqual([expect.any(String), expect.any(String)]);
+  expect(new Set(checkoutKeys).size).toBe(2);
+
+  const ledger = new D1LedgerRepository(env.DB);
+  expect(await ledger.balance(org)).toBe(0);
+  for (const eventId of ["evt_paid", "evt_replayed_session"]) {
+    const payload = {
+      id: eventId,
+      type: "checkout.session.completed",
+      data: { object: { ...sessions[0], payment_status: "paid" } },
+    };
+    const delivery = await signStripeWebhook(`${origin}${webhookPath}`, payload, "whsec_fixture");
+    expect((await app.fetch(delivery, env)).status).toBe(200);
+  }
+  expect(await ledger.balance(org)).toBe(25_000_000);
+  expect(await ledger.entries(org, {})).toHaveLength(1);
+});
+
+it("rejects missing or mismatched state, another session, a member and cancelled consent", async () => {
+  const owner = await signIn("Installer");
+  const install = await startInstall(owner);
+  const missing = await installCallback(owner.cookie, install.state);
+  expect(missing.headers.get("Location")).toBe("/app?error=slack-state");
+  expect(missing.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  expect((await installCallback(install.cookie, crypto.randomUUID())).headers.get("Location")).toBe(
+    "/app?error=slack-state",
+  );
+  const differentSession = await signIn("Installer");
+  const stateCookie = install.cookie.slice(owner.cookie.length);
+  expect(
+    (await installCallback(differentSession.cookie + stateCookie, install.state)).headers.get(
+      "Location",
+    ),
+  ).toBe("/app?error=slack-state");
+  expect(
+    (await installCallback(install.cookie, install.state, "error=access_denied")).headers.get(
+      "Location",
+    ),
+  ).toBe("/app?error=slack-denied");
+
+  await env.DB.prepare("UPDATE member SET role = 'member' WHERE organization_id = ?")
+    .bind(owner.org)
+    .run();
+  expect(
+    (await send("/slack/install", { headers: { Cookie: owner.cookie } })).headers.get("Location"),
+  ).toBe("/app?error=not-allowed");
+  expect((await installCallback(install.cookie, install.state)).headers.get("Location")).toBe(
+    "/app?error=not-allowed",
+  );
+});
+
+function mockSlackInstall(teamId: string, post: () => Response, learning = false) {
+  network.use(
+    http.post("https://slack.com/api/oauth.v2.access", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("code")).toBe("fixture-install");
+      expect(fields.get("redirect_uri")).toBe(`${origin}/slack/oauth/callback`);
+      return HttpResponse.json({
+        ok: true,
+        app_id: "ACARL",
+        access_token: botToken,
+        token_type: "bot",
+        bot_user_id: "UBOT",
+        team: { id: teamId, name: "Workshop" },
+        authed_user: { id: "UOWNER" },
+        scope: learning ? "chat:write,im:write,channels:read,channels:join" : "chat:write,im:write",
+      });
+    }),
+    http.post("https://slack.com/api/conversations.open", async ({ request }) => {
+      expect(request.headers.get("authorization")).toBe(`Bearer ${botToken}`);
+      expect((await request.formData()).get("users")).toBe("UOWNER");
+      return HttpResponse.json({ ok: true, channel: { id: "DDIRECT" } });
+    }),
+    http.post("https://slack.com/api/chat.postMessage", async ({ request }) => {
+      expect(request.headers.get("authorization")).toBe(`Bearer ${botToken}`);
+      const fields = await request.formData();
+      expect(fields.get("channel")).toBe("DDIRECT");
+      expect(fields.get("text")).toContain("Hi <@UOWNER>! Carl is set up in *Workshop*.");
+      if (learning) expect(fields.get("text")).toContain("I read public channels");
+      return post();
+    }),
+  );
+}
+
+it("links an installation, welcomes the installer once and prevents another org from taking it", async () => {
+  const owner = await signIn("SlackOwner");
+  const other = await signIn("SlackOther");
+  const post = vi.fn(() => HttpResponse.json({ ok: true }));
+  mockSlackInstall("TWORK", post);
+  const install = await startInstall(owner);
+  const context = createExecutionContext();
+  const waitUntil = vi.spyOn(context, "waitUntil");
+  const response = await installCallback(install.cookie, install.state, undefined, context);
+  const installed = "/app?installed=1&app=ACARL&team=TWORK";
+  expect(response.headers.get("Location")).toBe(installed);
+  expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  expect(waitUntil).toHaveBeenCalledOnce();
+  await waitOnExecutionContext(context);
+  expect(post).toHaveBeenCalledOnce();
+
+  const reinstall = await startInstall(owner);
+  expect((await installCallback(reinstall.cookie, reinstall.state)).headers.get("Location")).toBe(
+    installed,
+  );
+  const duplicate = await startInstall(other);
+  expect((await installCallback(duplicate.cookie, duplicate.state)).headers.get("Location")).toBe(
+    "/app?error=slack-conflict",
+  );
+  expect(post).toHaveBeenCalledOnce();
+  const row = await env.DB.prepare("SELECT * FROM slack_installations WHERE team_id = ?")
+    .bind("TWORK")
+    .first();
+  expect(row).toMatchObject({
+    org_id: owner.org,
+    team_name: "Workshop",
+  });
+  expect(row?.welcomed_at).toEqual(expect.any(Number));
+  expect(row?.bot_token_sealed).toMatch(/^v1\./);
+  expect(JSON.stringify(row)).not.toContain(botToken);
+  for (const [identity, count] of [
+    [owner, 1],
+    [other, 0],
+  ] as const) {
+    const page = await appPage(
+      new Request(origin + installed, { headers: { Cookie: identity.cookie } }),
+      webServices(env, Date.now),
+    );
+    if (page instanceof Response) throw new Error("Expected dashboard data");
+    expect(page.active?.workspaces).toHaveLength(count);
+    expect(page.slackUrl).toBe(
+      count ? "https://slack.com/app_redirect?app=ACARL&team=TWORK" : undefined,
+    );
+  }
+});
+
+it("keeps a Slack installation when its welcome fails and retries the DM on reinstall", async () => {
+  const owner = await signIn("WelcomeRetry");
+  const post = vi.fn(() => HttpResponse.json({ ok: true }));
+  post.mockImplementationOnce(() => HttpResponse.json({ ok: false, error: "channel_not_found" }));
+  mockSlackInstall("TRETRY", post);
+  const install = await startInstall(owner);
+  const response = await installCallback(install.cookie, install.state);
+  expect(response.status).toBe(302);
+  expect(response.headers.get("Location")).toBe("/app?installed=1&app=ACARL&team=TRETRY");
+  const claim = env.DB.prepare(
+    "SELECT welcomed_at FROM slack_installations WHERE team_id = ?",
+  ).bind("TRETRY");
+  expect(await claim.first()).toEqual({ welcomed_at: null });
+  expect(post).toHaveBeenCalledOnce();
+
+  const retry = await startInstall(owner);
+  expect((await installCallback(retry.cookie, retry.state)).headers.get("Location")).toBe(
+    response.headers.get("Location"),
+  );
+  expect(await claim.first("welcomed_at")).toEqual(expect.any(Number));
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("only returns balance and paginated ledger rows for the active organization", async () => {
+  const own = await signIn("LedgerOwn");
+  const other = await signIn("LedgerOther");
+  const ledger = new D1LedgerRepository(env.DB);
+  for (let i = 0; i < 26; i++) {
+    await ledger.append(own.org, {
+      kind: "topup",
+      amount: microUsd(123),
+      createdAt: 50,
+      idempotencyKey: `fixture-${String(i)}`,
+    });
+  }
+  await ledger.append(other.org, {
+    kind: "topup",
+    amount: microUsd(999),
+    createdAt: 50,
+    idempotencyKey: "other",
+  });
+
+  const headers = { Cookie: own.cookie };
+  const services = webServices(env, Date.now);
+  const dashboard = await appPage(
+    new Request(`${origin}/app?org=${other.org}`, { headers }),
+    services,
+  );
+  if (dashboard instanceof Response) throw new Error("Expected dashboard data");
+  expect(dashboard.active?.balance).toBe(26 * 123);
+  const page = await usagePage(
+    new Request(`${origin}/app/usage?org=${other.org}`, { headers }),
+    services,
+  );
+  if (page instanceof Response || !page.older) throw new Error("Expected a paginated ledger");
+  const older = await usagePage(
+    new Request(`${origin}/app/usage${page.older}`, { headers }),
+    services,
+  );
+  if (older instanceof Response) throw new Error("Expected the second ledger page");
+  expect(page.entries).toHaveLength(25);
+  expect(older.entries).toHaveLength(1);
+  expect(older.older).toBeUndefined();
+  expect(new Set([...page.entries, ...older.entries].map(({ id }) => id)).size).toBe(26);
+  expect([...page.entries, ...older.entries].every(({ amount }) => amount === 123)).toBe(true);
+
+  const theirPage = await usagePage(
+    new Request(`${origin}/app/usage`, { headers: { Cookie: other.cookie } }),
+    services,
+  );
+  if (theirPage instanceof Response) throw new Error("Expected ledger data");
+  expect(theirPage.entries.map(({ amount }) => amount)).toEqual([999]);
+  await expect(usagePage(new Request(`${origin}/app/usage`), services)).resolves.toMatchObject({
+    status: 302,
+  });
+  const switchAttempt = await send("/api/auth/organization/set-active", {
+    method: "POST",
+    headers: { Cookie: own.cookie, Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ organizationId: other.org }),
+  });
+  expect(switchAttempt.status).toBe(403);
+  const afterAttempt = await appPage(new Request(`${origin}/app`, { headers }), services);
+  if (afterAttempt instanceof Response) throw new Error("Expected dashboard data");
+  expect(afterAttempt.active?.balance).not.toBe(999);
+});
+
+async function startGitHubSetup(cookie: string, installationId: number) {
+  const response = await send(`/github/setup?installation_id=${String(installationId)}`, {
+    headers: { Cookie: cookie },
+  });
+  const authorization = new URL(response.headers.get("Location") ?? "");
+  expect(authorization.origin + authorization.pathname).toBe(
+    "https://github.com/login/oauth/authorize",
+  );
+  expect(authorization.searchParams.get("redirect_uri")).toBe(`${origin}/github/callback`);
+  expect(response.headers.getSetCookie()[0]).toMatch(
+    /^(?=.*Path=\/github)(?=.*HttpOnly)(?=.*Secure)(?=.*SameSite=Lax)(?=.*Max-Age=600)carl_github_install=/,
+  );
+  const state = authorization.searchParams.get("state");
+  if (!state) throw new Error("Expected GitHub install state");
+  return { state, cookie: `${cookie}; ${cookiePairs(response)}` };
+}
+
+function gitHubCallback(setup: { state: string; cookie: string }) {
+  return send(`/github/callback?state=${setup.state}&code=github-code`, {
+    headers: { Cookie: setup.cookie },
+  });
+}
+
+it("links a GitHub installation only after OAuth verifies access and rejects another org's claim", async () => {
+  const owner = await signIn("GitHubOwner");
+  const other = await signIn("GitHubOther");
+  const install = await send("/github/install", { headers: { Cookie: owner.cookie } });
+  expect(install.headers.get("Location")).toBe(
+    "https://github.com/apps/carl-fixture/installations/new",
+  );
+
+  let exchanges = 0;
+  const listing: string[] = [];
+  network.use(
+    http.post("https://github.com/login/oauth/access_token", async ({ request }) => {
+      exchanges++;
+      expect(request.headers.get("accept")).toBe("application/json");
+      expect((await request.formData()).get("code")).toBe("github-code");
+      return HttpResponse.json({ access_token: "ghu_fixture" });
+    }),
+    http.get("https://api.github.com/user/installations", ({ request }) => {
+      const page = new URL(request.url).searchParams.get("page") ?? "";
+      listing.push(page);
+      expect(request.headers.get("authorization")).toBe("token ghu_fixture");
+      return page === "1"
+        ? HttpResponse.json(
+            {
+              installations: [
+                {
+                  id: 44,
+                  app_id: 456,
+                  account: { id: 2, login: "other-app", type: "Organization" },
+                },
+              ],
+            },
+            {
+              headers: { Link: '<https://api.github.com/user/installations?page=2>; rel="next"' },
+            },
+          )
+        : HttpResponse.json({
+            installations: [
+              { id: 45, app_id: 123, account: { id: 3, login: "acme", type: "Organization" } },
+              {
+                id: 47,
+                app_id: 123,
+                account: { id: 4, login: "also-accessible", type: "Organization" },
+              },
+            ],
+          });
+    }),
+    http.get("https://api.github.com/user/memberships/orgs/acme", ({ request }) => {
+      expect(request.headers.get("authorization")).toBe("token ghu_fixture");
+      return HttpResponse.json({ role: "admin", state: "active" });
+    }),
+  );
+
+  const setup = await startGitHubSetup(owner.cookie, 45);
+  const badState = await gitHubCallback({ ...setup, state: crypto.randomUUID() });
+  expect(badState.headers.get("Location")).toBe("/app?error=github-state");
+  expect(badState.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  expect(exchanges).toBe(0);
+  for (const id of [44, 46]) {
+    const spoofed = await gitHubCallback(await startGitHubSetup(owner.cookie, id));
+    expect(spoofed.headers.get("Location")).toBe("/app?error=github-none");
+    const row = await env.DB.prepare("SELECT * FROM github_installations WHERE installation_id = ?")
+      .bind(id)
+      .first();
+    expect(row).toBeNull();
+  }
+
+  expect((await gitHubCallback(setup)).headers.get("Location")).toBe("/app?github=linked");
+  const duplicate = await gitHubCallback(await startGitHubSetup(other.cookie, 45));
+  expect(duplicate.headers.get("Location")).toBe("/app?error=github-conflict");
+  expect(listing).toEqual(["1", "2", "1", "2", "1", "2", "1", "2"]);
+  const page = await appPage(
+    new Request(`${origin}/app?github=linked`, { headers: { Cookie: owner.cookie } }),
+    webServices(env, Date.now),
+  );
+  expect(page).toMatchObject({
+    github: "linked",
+    active: { github: [{ installationId: 45, accountLogin: "acme" }] },
+  });
+  const row = await env.DB.prepare(
+    "SELECT * FROM github_installations WHERE installation_id = 45",
+  ).first();
+  expect(row).toMatchObject({
+    org_id: owner.org,
+    account_login: "acme",
+    account_type: "Organization",
+  });
+  expect(JSON.stringify(row)).not.toContain("ghu_fixture");
+  expect(
+    await env.DB.prepare("SELECT * FROM github_installations WHERE installation_id = 47").first(),
+  ).toBeNull();
+});
+
+it("refuses GitHub setup without an installation ID", async () => {
+  const owner = await signIn("GitHubMissingId");
+  const response = await send("/github/setup", { headers: { Cookie: owner.cookie } });
+  expect(response.headers.get("Location")).toBe("/app?error=github-state");
+  expect(response.headers.get("Set-Cookie")).toBeNull();
+});
+
+it.each([
+  {
+    title: "an active organization member",
+    status: 200,
+    body: { role: "member", state: "active" },
+  },
+  { title: "a pending organization admin", status: 200, body: { role: "admin", state: "pending" } },
+  { title: "an inaccessible membership", status: 403, body: { message: "Forbidden" } },
+  { title: "a missing membership", status: 404, body: { message: "Not found" } },
+])("refuses linking for $title", async ({ status, body }) => {
+  const owner = await signIn("GitHubOrgMember");
+  mockGitHubAccount({ id: 3, login: "acme", type: "Organization" });
+  network.use(
+    http.get("https://api.github.com/user/memberships/orgs/acme", () =>
+      HttpResponse.json(body, { status }),
+    ),
+  );
+  const response = await gitHubCallback(await startGitHubSetup(owner.cookie, 48));
+  expect(response.headers.get("Location")).toBe("/app?error=github-not-admin");
+  expect(
+    await env.DB.prepare("SELECT * FROM github_installations WHERE installation_id = 48").first(),
+  ).toBeNull();
+});
+
+it.each([false, true])(
+  "links a personal installation only if the user owns it (owned: %s)",
+  async (owned) => {
+    const owner = await signIn("GitHubPersonal");
+    mockGitHubAccount({ id: 3, login: "octocat", type: "User" });
+    network.use(
+      http.get("https://api.github.com/user", ({ request }) => {
+        expect(request.headers.get("authorization")).toBe("token ghu_fixture");
+        return HttpResponse.json({ id: owned ? 3 : 4 });
+      }),
+    );
+    const response = await gitHubCallback(await startGitHubSetup(owner.cookie, 48));
+    expect(response.headers.get("Location")).toBe(
+      owned ? "/app?github=linked" : "/app?error=github-none",
+    );
+    const linked = await env.DB.prepare(
+      "SELECT * FROM github_installations WHERE installation_id = 48",
+    ).first();
+    expect(linked?.org_id ?? null).toBe(owned ? owner.org : null);
+  },
+);
+
+function mockGitHubAccount(account: { id: number; login: string; type: "User" | "Organization" }) {
+  network.use(
+    http.post("https://github.com/login/oauth/access_token", () =>
+      HttpResponse.json({ access_token: "ghu_fixture" }),
+    ),
+    http.get("https://api.github.com/user/installations", () =>
+      HttpResponse.json({ installations: [{ id: 48, app_id: 123, account }] }),
+    ),
+  );
+}
+
+it("records public channel learning only after installer consent and Slack grants the scopes", async () => {
+  const owner = await signIn("KnowledgeConsent");
+  const post = vi.fn(() => HttpResponse.json({ ok: true }));
+  mockSlackInstall("TCONSENT", post, true);
+  const install = await startInstall(owner, true);
+  const result = await installCallback(install.cookie, install.state);
+  expect(result.headers.get("Location")).toContain("installed=1");
+  expect(
+    await env.DB.prepare("SELECT knowledge_consented_at FROM slack_installations WHERE team_id = ?")
+      .bind("TCONSENT")
+      .first("knowledge_consented_at"),
+  ).toEqual(expect.any(Number));
+  expect(post).toHaveBeenCalledOnce();
+});

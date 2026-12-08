@@ -1,0 +1,164 @@
+import {
+  InsufficientFundsError,
+  NotInstalledError,
+  SpendLimitError,
+  ValidationError,
+  noopTelemetry,
+} from "@carl/core";
+import type {
+  BillingGate,
+  InboundMessage,
+  McpSearchRequest,
+  McpToolRequest,
+  ModelKeyProvider,
+  ModelSpec,
+  OrgId,
+  TaskDependencies,
+  WorkspaceId,
+} from "@carl/core";
+import { quoteModelCost } from "@carl/metering";
+import { SlackChatPlatform } from "@carl/slack";
+import { getAgentByName } from "agents";
+import type { z } from "zod";
+import type { knowledgeCommandInput } from "../knowledge-runtime.js";
+import type { commandRequest } from "../mcp/commands.js";
+import type { ScheduleRouteRequest, Selection } from "../mcp/workspace.js";
+import { relevantFacts } from "../memory-commands.js";
+import type { MemoryChange } from "../workspace-memory.js";
+import { workspaceAdmins } from "./admins.js";
+import { wireCoding } from "./coding.js";
+import type { CodingOverrides } from "./coding.js";
+import { agentConfig, agentLogger } from "./config.js";
+import { modeServices } from "./mode.js";
+
+function workspaceBilling(
+  workspace: () => Promise<ReturnType<Env["WORKSPACE_AGENT"]["get"]>>,
+  orgId?: OrgId,
+): BillingGate {
+  return {
+    async reserve(request) {
+      const result = await (await workspace()).reserve(request, orgId);
+      // Durable Object RPC preserves the values of this union, not custom error classes.
+      if (result.kind === "spend_limit") throw new SpendLimitError(result.scope);
+      if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
+      if (result.kind === "not_installed") throw new NotInstalledError();
+      return result.reservation;
+    },
+    async settle(id, actual) {
+      await (await workspace()).settle(id, actual);
+    },
+    async release(id) {
+      await (await workspace()).release(id);
+    },
+  };
+}
+
+interface ThreadOverrides extends CodingOverrides {
+  readonly models?: ModelKeyProvider;
+  readonly modelFetch?: typeof fetch;
+}
+
+export async function wireThread(
+  env: Env,
+  workspaceId: WorkspaceId,
+  overrides?: ThreadOverrides,
+  audience?: Pick<InboundMessage, "userId" | "internalChannel">,
+) {
+  const config = agentConfig(env);
+  const services = modeServices(env, config);
+  const { token, orgId } = await services.credentials(workspaceId);
+  const logger = agentLogger(config.LOG_LEVEL);
+  const connect = () => getAgentByName(env.WORKSPACE_AGENT, workspaceId);
+  let stub: ReturnType<typeof connect> | undefined;
+  const workspace = () => (stub ??= connect());
+  // The admin's App Home choice, else MODEL_PROVIDER/MODEL_ID, plus self-host keys saved there.
+  const chosen = await (await workspace()).threadModel(workspaceId);
+  const model: ModelSpec = chosen.model
+    ? { provider: chosen.model.provider, id: chosen.model.id }
+    : { provider: config.MODEL_PROVIDER, id: config.MODEL_ID };
+  const memoryScope = (channelId: string) => ({ workspaceId, channelId, orgId });
+  const listMemory = async (channelId: string) =>
+    (await workspace()).listChannelMemory(memoryScope(channelId));
+  const memory = (message: InboundMessage) => ({
+    list: () => listMemory(message.channelId),
+    async change(action: MemoryChange) {
+      return (await workspace()).changeChannelMemory(memoryScope(message.channelId), action, {
+        memberId: message.userId,
+        messageTs: message.messageTs,
+      });
+    },
+  });
+  const knowledge =
+    (message: InboundMessage) => async (command: z.input<typeof knowledgeCommandInput>) =>
+      (await workspace()).knowledgeCommand(memoryScope(message.channelId), message.userId, command);
+  const chat = new SlackChatPlatform(
+    {
+      botToken: (team) => {
+        if (team !== workspaceId)
+          throw new ValidationError("Slack workspace does not match the thread");
+        return Promise.resolve(token);
+      },
+    },
+    logger,
+  );
+  const deps: TaskDependencies = {
+    chat,
+    models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys),
+    billing: workspaceBilling(workspace, orgId),
+    deferStoppedCharge: async (charge) => (await workspace()).deferStoppedCharge(charge),
+    quote: quoteModelCost,
+    telemetry: noopTelemetry,
+    logger,
+    clock: Date.now,
+    recall: async (ref, request) => {
+      const saved = relevantFacts(await listMemory(ref.channelId), request);
+      const learned = config.CARL_CHANNEL_LEARNING
+        ? await (
+            await workspace()
+          ).recallKnowledge(
+            memoryScope(ref.channelId),
+            request,
+            audience?.userId,
+            audience?.internalChannel,
+          )
+        : [];
+      return [...saved, ...learned];
+    },
+    ...(services.topUpUrl === undefined ? {} : { topUpUrl: services.topUpUrl }),
+  };
+  const coding = wireCoding(env, config, orgId, logger, overrides);
+  const verifyWorkspace = async () => {
+    if ((await services.credentials(workspaceId)).orgId !== orgId) throw new NotInstalledError();
+  };
+  const mcp = config.mcp && {
+    command: async (request: z.input<typeof commandRequest>) =>
+      (await workspace()).mcpCommand(request),
+    tools: async (request: Selection) => (await workspace()).mcpTools(request),
+    scheduleRoute: async (request: ScheduleRouteRequest) =>
+      (await workspace()).mcpScheduleRoute(request),
+    call: async (request: McpToolRequest) => (await workspace()).callMcpTool(request),
+    search: async (request: McpSearchRequest) => (await workspace()).searchMcpTools(request),
+    refresh: async () => {
+      await (await workspace()).refreshMcpTools();
+    },
+  };
+  const admins = workspaceAdmins({
+    workspaceId,
+    chat,
+    installer: () => services.installer(workspaceId),
+    logger,
+  });
+  return {
+    chat,
+    admins,
+    orgId,
+    workspace,
+    deps,
+    memory,
+    knowledge,
+    mcp,
+    model,
+    coding: coding && { ...coding, verifyWorkspace },
+    maxOutputTokens: config.MAX_OUTPUT_TOKENS,
+  };
+}

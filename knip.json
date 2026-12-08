@@ -1,0 +1,29 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    "apps/*": {
+      "entry": ["**/*.test.ts"]
+    },
+    "packages/*": {
+      "entry": ["**/*.test.ts"],
+      "project": ["src/**/*.ts", "*.config.ts", "test/**/*.ts"]
+    },
+    "packages/db": {
+      "entry": ["auth.config.ts"]
+    },
+    "packages/tsconfig": {
+      "project": []
+    },
+    "apps/web": {
+      "entry": ["test/**/*.test.ts"],
+      "project": [
+        "app/**/*.{ts,tsx}",
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "workers/**/*.ts",
+        "*.config.ts"
+      ],
+      "ignoreDependencies": ["@fontsource-variable/hanken-grotesk", "@fontsource/jetbrains-mono"]
+    }
+  }
+}

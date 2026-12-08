@@ -1,0 +1,84 @@
+import { ValidationError, memberId, microUsd, reservationId, taskId } from "@carl/core";
+import type { Ledger, LedgerAccount, LedgerEntry, LedgerFilter, WorkspaceId } from "@carl/core";
+import type { Agent } from "agents";
+import { z } from "zod";
+
+const ledgerRow = z.object({
+  kind: z.enum(["reserve", "settle", "release"]),
+  idempotencyKey: z.string().min(1),
+  amount: z.int().nonnegative().transform(microUsd),
+  reservationId,
+  memberId,
+  taskId,
+  spendKind: z.enum(["model", "sandbox", "tool"]),
+  priceTableVersion: z.string().min(1),
+  createdAt: z.int().nonnegative(),
+});
+
+export class WorkspaceLedger implements Ledger {
+  constructor(
+    private readonly workspace: WorkspaceId,
+    private readonly sql: Agent<Env>["sql"],
+  ) {
+    sql`CREATE TABLE IF NOT EXISTS ledger_entries (
+      idempotency_key TEXT PRIMARY KEY NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('reserve', 'settle', 'release')),
+      amount_micro_usd INTEGER NOT NULL CHECK (amount_micro_usd >= 0),
+      reservation_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      spend_kind TEXT NOT NULL,
+      price_table_version TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`;
+    sql`CREATE INDEX IF NOT EXISTS ledger_reservation ON ledger_entries (reservation_id)`;
+    sql`CREATE INDEX IF NOT EXISTS ledger_created_at ON ledger_entries (created_at)`;
+    sql`CREATE VIEW IF NOT EXISTS ledger_rows AS SELECT rowid AS id,
+      idempotency_key AS idempotencyKey, kind, amount_micro_usd AS amount,
+      reservation_id AS reservationId, member_id AS memberId, task_id AS taskId,
+      spend_kind AS spendKind, price_table_version AS priceTableVersion, created_at AS createdAt
+      FROM ledger_entries`;
+    sql`CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'ledger entries are append only'); END`;
+    sql`CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'ledger entries are append only'); END`;
+  }
+
+  append(account: LedgerAccount, entry: LedgerEntry): Promise<void> {
+    this.checkAccount(account);
+    if (!("reservationId" in entry)) {
+      throw new ValidationError("The workspace ledger records usage only");
+    }
+    this.sql`INSERT INTO ledger_entries (
+      idempotency_key, kind, amount_micro_usd, reservation_id, member_id, task_id, spend_kind,
+      price_table_version, created_at
+    ) VALUES (
+      ${entry.idempotencyKey}, ${entry.kind}, ${entry.amount}, ${entry.reservationId},
+      ${entry.memberId}, ${entry.taskId}, ${entry.spendKind}, ${entry.priceTableVersion}, ${entry.createdAt}
+    ) ON CONFLICT (idempotency_key) DO NOTHING`;
+    return Promise.resolve();
+  }
+
+  entries(account: LedgerAccount, filter: LedgerFilter): Promise<readonly LedgerEntry[]> {
+    this.checkAccount(account);
+    const from = filter.from ?? 0;
+    const until = filter.until ?? Number.MAX_SAFE_INTEGER;
+    // Separate statements so each one can use its own index.
+    const rows =
+      filter.reservationId === undefined
+        ? this.sql`SELECT * FROM ledger_rows
+          WHERE createdAt >= ${from} AND createdAt < ${until} ORDER BY id`
+        : this.sql`SELECT * FROM ledger_rows WHERE reservationId = ${filter.reservationId}
+          AND createdAt >= ${from} AND createdAt < ${until} ORDER BY id`;
+    return Promise.resolve(ledgerRow.array().parse(rows));
+  }
+
+  balance(account: LedgerAccount) {
+    this.checkAccount(account);
+    return Promise.resolve(microUsd(0));
+  }
+
+  private checkAccount(account: LedgerAccount) {
+    if (account !== this.workspace) throw new ValidationError("Workspace ledger account mismatch");
+  }
+}

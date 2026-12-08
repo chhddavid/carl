@@ -1,0 +1,11 @@
+docs/
+/*.md
+research/
+coverage/
+.turbo/
+.wrangler/
+dist/
+pnpm-lock.yaml
+packages/db/migrations/meta/
+apps/agent/worker-configuration.d.ts
+.react-router/

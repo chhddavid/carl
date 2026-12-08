@@ -1,0 +1,62 @@
+# 0025: Scheduled tasks from Slack
+
+- Status: Proposed
+- Date: 2026-12-05
+- Deciders: Ikem
+- Builds on: [0004](0004-agent-architecture.md), [0012](0012-approvals-and-security.md), [0018](0018-paid-before-use.md), [0023](0023-coding-pilot-tool-loop-and-github.md)
+
+## Context
+
+A member can ask Carl to run a prompt once or on a weekly pattern. The member needs to see what Carl will run, where it will post, and what a run may cost before any timer is armed. A recurring task needs to keep the same local time when the creator's time zone changes its UTC offset.
+
+## Decision
+
+### Approval and destination
+
+Carl parses reminders and recurring requests without a model call. A message starting with `every` enters the schedule flow only if it names a supported day pattern. A comma or period can follow the time. The preview shows the exact prompt, destination, next run, recurrence, and a model cost estimate from the price table. It renders the creator's mention in a reminder and escapes Slack control characters in the rest of the prompt. Carl uses UTC and says so in the preview if it cannot look up the creator's Slack profile or the profile lacks a valid IANA zone. Coding requests also reserve sandbox time when coding is enabled.
+
+Carl posts the preview in the command's thread. Only the creator can save or cancel the draft with a text reply in that thread. Drafts expire after 30 minutes. The Slack interactivity endpoint is a stub, and the existing engaged-thread handling already delivers text replies. With no draft, plain thread replies of `confirm` or `cancel` go through the normal task flow. Carl explains that there is no draft when asked in a DM or an explicit mention.
+
+A schedule created in a reply posts into that thread. A top-level request creates a new top-level message for each run and posts the result in its replies. Mention `@carl` to start a follow-up in that new thread because its ThreadAgent has yet to engage. `schedules` shows non-deleted schedules with a short prompt excerpt. Members see schedules they created and schedules that post to the current channel. Slack workspace admins and owners can see all schedules. They can also pause, resume, delete, or run any schedule. Other members can manage their own schedules. If the profile lookup fails, Carl uses regular member permissions.
+
+### Storage and timers
+
+The WorkspaceAgent stores schedules, drafts, and run state in SQLite. Hosted records carry the org ID from approval. The runner verifies that the workspace still belongs to that org before posting or charging. A schedule holds an approved prompt, destination, creator, time zone, rule, and an optional MCP connection ID.
+
+Each occurrence uses one Agents SDK timer at a computed UTC instant. Carl converts from local wall time with `Intl.DateTimeFormat`. When clocks skip an hour, the occurrence moves forward by the size of the gap. For example, New York's 02:30 becomes 03:30 during the spring transition. When clocks repeat an hour, Carl uses its first occurrence. Resume computes the next instant from now.
+
+The SDK callback carries the schedule ID and UTC occurrence time. The key `schedule:<id>:<occurrenceMs>` identifies the run in SQLite, the queue job, the task ID, and the ledger's task ID. Timer occurrences fall on whole seconds. A manual run uses the start of the current UTC minute plus one millisecond, so it has a distinct key even when the timer fires in the same minute. Two manual requests for the same schedule within a minute share a key. Retries reuse that key, and manual runs leave the timer in place. The callback checks the saved timer and occurrence, creates the run row, and sends the job. It computes the next occurrence from the one that just fired. A one-off becomes done when its timer fires.
+
+### MCP connections
+
+When the request names a connection the same way a live mention does (a preset such as `linear`, or `use <name>`), Carl resolves it with the live routing rules and saves only its ID with the draft and the schedule. Requests that name no connection save none; a scheduled run never gets the connection catalog. A schedule uses at most one connection. Carl refuses the draft if the request names more than one, or if the creator cannot use the connection right now (not active, needs authorization, or the creator is not eligible). The preview names the connection.
+
+A private connection's results go only to its owner. Carl accepts a schedule with a private connection only when the request is sent in the creator's DM with Carl, so the destination is that DM. Elsewhere Carl refuses the request and asks for it in a DM.
+
+At fire time Carl checks the saved connection again as the creator, after claiming the run and before posting anything: the connection still exists in the workspace's org, is active, and the creator can still use it (owner for a private connection, eligible member). The run then passes the ID as its route to the MCP task path that live mentions use. If the check fails, Carl does not call the model or reserve credit. It DMs the creator a short notice, marks the run failed, pauses the schedule and cancels its timer, and logs the schedule and connection IDs without message text. The creator resumes the schedule after reconnecting.
+
+### Delivery and billing
+
+The timer callback and queue send each get up to three attempts. If sending still fails, Carl logs the occurrence ID and leaves the run `queued` with zero attempts. The callback advances the timer and reports the send failure to the SDK. When the callback retries, the saved timer determines whether it can still retry the transition. The hourly cleanup resends queued runs with zero attempts that are between five minutes and 24 hours old. This covers active schedules and schedules that have finished firing, including one-offs. Paused and deleted schedules are excluded. A run can be enqueued twice if its first delivery has yet to claim it.
+
+Queue deliveries move a queued run to `running`. A setup error before a Slack post or runner call puts the run back in `queued` for a retry. Once Carl calls Slack to post an anchor or invokes the runner, an error ends the run as `failed` and the queue acknowledges it. A case where Slack posted the anchor and the response was lost is treated the same way. Failed, completed, and limited runs are terminal. Deliveries for paused or deleted schedules are skipped.
+
+Each run has at most three claims, matching the queue's initial delivery and two retries. A redelivery can take over a `running` claim after 15 minutes if the previous attempt never recorded an outcome. SQLite preserves claims and recorded anchor timestamps across restarts. The hourly cleanup removes run rows after 30 days.
+
+The existing runners reserve and settle charges against the creator, even when an admin runs the schedule. A spend limit or insufficient balance pauses the schedule and cancels its timer. This applies to MCP-backed runs too: the MCP task returns the limit to the runner instead of posting it. If setup finds that Slack is no longer installed for the workspace, Carl marks the run failed and pauses the schedule without posting.
+
+## Consequences
+
+A duplicate delivery skips a terminal run. Slack posts, billing, and the run-state update are separate operations. If a worker crashes before it records the outcome, a redelivery after the claim expires can post or charge again. A crash before the anchor timestamp is recorded can also leave a duplicate anchor.
+
+If the queue remains unavailable through the 24-hour recovery window, that occurrence can be missed. Future recurring occurrences still have a timer.
+
+## Alternatives considered
+
+- UTC cron would shift the local hour across daylight saving changes.
+- Model-based parsing would add cost and could interpret the same request differently on a retry.
+
+## Sources
+
+- [Slack `users.info`](https://docs.slack.dev/reference/methods/users.info/)
+- [Slack user object](https://docs.slack.dev/reference/objects/user-object/)

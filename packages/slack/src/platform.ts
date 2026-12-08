@@ -1,0 +1,387 @@
+import { z } from "zod";
+import { ChatPermissionError, UpstreamError, ValidationError } from "@carl/core";
+import type {
+  ChatFile,
+  ChatMessage,
+  ChatPlatform,
+  InboundMessage,
+  Logger,
+  MemberId,
+  MemberProfiles,
+  MemberRole,
+  ThreadRef,
+  WorkspaceId,
+} from "@carl/core";
+import type {
+  AssistantThreadsSetStatusRequest,
+  ModalView,
+  SlackAPIClient,
+} from "slack-web-api-client";
+import { isSlackAdmin, listSlackAdmins } from "./admins.js";
+import { approvalMessage, decidedMessage } from "./approval-blocks.js";
+import type { ApprovalCard, ApprovalDecision } from "./approval-blocks.js";
+import { createSlackClient, openDm, slackCall, slackErrorCode } from "./client.js";
+import type { SlackClientOptions, TokenProvider } from "./client.js";
+import type { HomeLearning } from "./home/intro.js";
+import { homeSections } from "./home/sections.js";
+import type { HomeState } from "./home/types.js";
+import { homeView } from "./home/view.js";
+import { uploadSlackFile, validateFileSize } from "./files.js";
+import { readMessageLinks } from "./message-links.js";
+import {
+  fetchChannelBefore,
+  fetchThread,
+  fetchViewedChannel,
+  messageTimestamp,
+  onlyTrigger,
+  postMessage,
+  updateMessage,
+} from "./messages.js";
+import { openReplyStream } from "./reply-stream.js";
+import { setSuggestedPrompts } from "./suggested-prompts.js";
+import { openView, publishView } from "./views.js";
+
+const userRole = z.object({
+  user: z.object({
+    is_admin: z.boolean().optional(),
+    is_owner: z.boolean().optional(),
+    is_stranger: z.boolean().optional(),
+    is_restricted: z.boolean().optional(),
+    is_ultra_restricted: z.boolean().optional(),
+    team_id: z.string().optional(),
+  }),
+});
+
+interface StatusForm extends Omit<AssistantThreadsSetStatusRequest, "loading_messages"> {
+  loading_messages?: string;
+}
+
+const memberInfo = z.object({
+  user: z.object({
+    tz: z.string().nullish(),
+    team_id: z.string().optional(),
+    is_admin: z.boolean().optional(),
+    is_owner: z.boolean().optional(),
+    is_stranger: z.boolean().optional(),
+  }),
+});
+
+export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
+  private readonly client;
+
+  constructor(
+    tokens: TokenProvider,
+    private readonly logger: Logger,
+    options?: SlackClientOptions,
+    private readonly clock = Date.now,
+  ) {
+    this.client = createSlackClient(tokens, options);
+  }
+
+  async memberProfile(workspaceId: WorkspaceId, userId: MemberId) {
+    const client = await this.client(workspaceId);
+    const { user } = await slackCall(
+      "users.info",
+      () => client.users.info({ user: userId }),
+      memberInfo,
+    );
+    return {
+      ...(user.tz && { tz: user.tz }),
+      isAdmin:
+        (!user.team_id || user.team_id === workspaceId) &&
+        user.is_stranger !== true &&
+        (user.is_admin === true || user.is_owner === true),
+    };
+  }
+
+  async isWorkspaceAdmin(workspaceId: WorkspaceId, userId: MemberId): Promise<boolean> {
+    return isSlackAdmin(await this.client(workspaceId), workspaceId, userId);
+  }
+
+  async listWorkspaceAdmins(workspaceId: WorkspaceId): Promise<MemberId[]> {
+    return listSlackAdmins(await this.client(workspaceId), workspaceId);
+  }
+
+  async postDirectMessage(workspaceId: WorkspaceId, userId: MemberId, markdown: string) {
+    const client = await this.client(workspaceId);
+    await postMessage(client, { channelId: await openDm(client, userId) }, markdown);
+  }
+
+  /** Builds the member's App Home from plain state and publishes it. Failures are logged. */
+  async publishHome(
+    workspaceId: WorkspaceId,
+    userId: MemberId,
+    state: HomeState,
+    mascotUrl: string,
+    learning?: HomeLearning,
+  ): Promise<void> {
+    try {
+      const view = homeView(homeSections(state, mascotUrl, learning));
+      await publishView(await this.client(workspaceId), userId, view);
+    } catch (error) {
+      this.logger.warn("slack.home.publish_failed", {
+        workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+    }
+  }
+
+  /** Opens a modal for an interaction. Returns false, after logging, when Slack refuses. */
+  async openModal(workspaceId: WorkspaceId, triggerId: string, view: ModalView): Promise<boolean> {
+    try {
+      await openView(await this.client(workspaceId), triggerId, view);
+      return true;
+    } catch (error) {
+      this.logger.warn("slack.modal.open_failed", {
+        workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+      return false;
+    }
+  }
+
+  async fetchThread(ref: ThreadRef, trigger?: InboundMessage): Promise<readonly ChatMessage[]> {
+    if (
+      trigger &&
+      (ref.workspaceId !== trigger.workspaceId ||
+        ref.channelId !== trigger.channelId ||
+        ref.threadTs !== trigger.threadTs)
+    ) {
+      throw new ValidationError("Trigger does not match the Slack thread");
+    }
+    const client = await this.client(ref.workspaceId);
+    if (!trigger) return fetchThread(client, ref);
+
+    const [conversation, linked, viewed] = await Promise.all([
+      trigger.trigger === "mention" && trigger.messageTs === ref.threadTs
+        ? this.channelContext(client, trigger)
+        : fetchThread(client, ref, trigger),
+      readMessageLinks(client, ref, trigger, this.logger),
+      this.viewedChannel(client, trigger),
+    ]);
+    const seen = new Set([trigger.messageTs]);
+    const extra = linked.filter(({ messageTs }) => {
+      if (!messageTs) return true;
+      if (seen.has(messageTs)) return false;
+      seen.add(messageTs);
+      return true;
+    });
+    return [
+      ...viewed,
+      ...extra,
+      ...conversation.filter(
+        ({ messageTs }) => messageTs === trigger.messageTs || !seen.has(messageTs),
+      ),
+    ];
+  }
+
+  // The caller resolves the channel from Slack's app context for this member and workspace.
+  private async viewedChannel(client: SlackAPIClient, trigger: InboundMessage) {
+    const { viewedChannelId, trigger: kind, channelId, messageTs, workspaceId } = trigger;
+    if (kind !== "direct" || !viewedChannelId || viewedChannelId === channelId) return [];
+    return fetchViewedChannel(client, viewedChannelId, messageTs).catch((error: unknown) => {
+      // Usually not_in_channel or channel_not_found: Carl answers without the excerpt.
+      this.logger.warn("slack.viewed_channel.failed", {
+        workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+      return [];
+    });
+  }
+
+  async setSuggestedPrompts(
+    workspaceId: WorkspaceId,
+    channelId: string,
+    viewedChannelId?: string,
+  ): Promise<void> {
+    try {
+      await setSuggestedPrompts(await this.client(workspaceId), channelId, viewedChannelId);
+    } catch (error) {
+      this.logger.warn("slack.prompts.failed", {
+        workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+    }
+  }
+
+  private async channelContext(client: SlackAPIClient, trigger: InboundMessage) {
+    const preceding = await fetchChannelBefore(client, trigger).catch((error: unknown) => {
+      this.logger.warn("slack.channel_history.failed", {
+        workspaceId: trigger.workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+      return [];
+    });
+    return [...preceding, ...onlyTrigger(trigger)];
+  }
+
+  async setStatus(ref: ThreadRef, status: string): Promise<void> {
+    try {
+      const client = await this.client(ref.workspaceId);
+      // The client flattens arrays of strings to CSV. Slack expects a JSON array for this field.
+      const form: StatusForm = {
+        channel_id: ref.channelId,
+        thread_ts: ref.threadTs,
+        status,
+        ...(status === "thinking"
+          ? { loading_messages: JSON.stringify(["Reading the thread…", "Writing a reply…"]) }
+          : {}),
+      };
+      const method = "assistant.threads.setStatus";
+      await slackCall(method, () => client.call(method, form));
+    } catch (error) {
+      this.logger.warn("slack.status.failed", {
+        workspaceId: ref.workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+    }
+  }
+
+  async openReplyStream(ref: ThreadRef, recipient: MemberId) {
+    return openReplyStream(
+      await this.client(ref.workspaceId),
+      ref,
+      recipient,
+      this.logger,
+      this.clock,
+    );
+  }
+
+  async memberRole(workspace: WorkspaceId, member: MemberId): Promise<MemberRole> {
+    try {
+      const client = await this.client(workspace);
+      const { user } = await slackCall(
+        "users.info",
+        () => client.users.info({ user: member }),
+        userRole,
+      );
+      if (
+        user.is_stranger ||
+        user.is_restricted ||
+        user.is_ultra_restricted ||
+        (user.team_id !== undefined && user.team_id !== workspace)
+      )
+        return "ineligible";
+      return user.is_admin || user.is_owner ? "admin" : "member";
+    } catch (error) {
+      this.logger.warn("slack.role.failed", {
+        workspaceId: workspace,
+        slack_code: slackErrorCode(error),
+      });
+      return "ineligible";
+    }
+  }
+
+  async postPrivateMessage(
+    ref: ThreadRef,
+    member: MemberId,
+    markdown: string,
+    acknowledgment?: string,
+  ): Promise<void> {
+    const client = await this.client(ref.workspaceId);
+    if (ref.channelId.startsWith("D")) {
+      await postMessage(client, ref, markdown);
+      return;
+    }
+    let channelId: string;
+    try {
+      channelId = await openDm(client, member);
+    } catch (error) {
+      this.logger.warn("slack.dm.open_failed", {
+        workspaceId: ref.workspaceId,
+        slack_code: slackErrorCode(error),
+      });
+      if (acknowledgment === undefined) throw error;
+      await slackCall("chat.postEphemeral", () =>
+        client.chat.postEphemeral({ channel: ref.channelId, user: member, text: markdown }),
+      );
+      return;
+    }
+    await postMessage(client, { channelId }, markdown);
+    if (acknowledgment) await postMessage(client, ref, acknowledgment);
+  }
+
+  async uploadFile(ref: ThreadRef, file: ChatFile, privateTo?: MemberId): Promise<void> {
+    const { workspaceId, channelId, threadTs } = ref;
+    validateFileSize(file.bytes);
+    try {
+      const client = await this.client(workspaceId);
+      if (privateTo && !channelId.startsWith("D")) {
+        await uploadSlackFile(client, file, await openDm(client, privateTo));
+      } else {
+        await uploadSlackFile(client, file, channelId, threadTs);
+      }
+    } catch (error) {
+      this.logger.warn("slack.files.upload_failed", {
+        workspaceId,
+        slack_code: slackErrorCode(error instanceof ChatPermissionError ? error.cause : error),
+      });
+      if (error instanceof ChatPermissionError || error instanceof UpstreamError) throw error;
+      throw new UpstreamError("Slack file upload failed", { cause: error });
+    }
+  }
+
+  async postMessage(ref: ThreadRef, markdown: string): Promise<string> {
+    const { ts } = await postMessage(await this.client(ref.workspaceId), ref, markdown);
+    return ts;
+  }
+
+  async updateMessage(ref: ThreadRef, ts: string, markdown: string): Promise<void> {
+    await updateMessage(await this.client(ref.workspaceId), ref.channelId, ts, markdown);
+  }
+
+  /**
+   * Posts an approval request in the thread, or by direct message to `direct` when the task's
+   * reply is private or no member is present. Returns where the message landed.
+   */
+  async postApprovalCard(ref: ThreadRef, card: ApprovalCard, direct?: MemberId) {
+    const client = await this.client(ref.workspaceId);
+    const channel = direct ? await openDm(client, direct) : ref.channelId;
+    const { ts } = await slackCall(
+      "chat.postMessage",
+      () =>
+        client.chat.postMessage({
+          channel,
+          ...(direct ? {} : { thread_ts: ref.threadTs }),
+          ...approvalMessage(card),
+          unfurl_links: false,
+          unfurl_media: false,
+        }),
+      messageTimestamp,
+    );
+    return { channelId: channel, ts };
+  }
+
+  /**
+   * Replaces the request's buttons with the decision.
+   * source: https://docs.slack.dev/reference/methods/chat.update
+   */
+  async updateApprovalCard(
+    workspace: WorkspaceId,
+    message: { readonly channelId: string; readonly ts: string },
+    card: ApprovalCard,
+    decision: ApprovalDecision,
+  ): Promise<void> {
+    const client = await this.client(workspace);
+    const { channelId: channel, ts } = message;
+    await slackCall("chat.update", () =>
+      client.chat.update({ channel, ts, ...decidedMessage(card, decision) }),
+    );
+  }
+
+  /**
+   * Shows a message only to one member in a conversation.
+   * source: https://docs.slack.dev/reference/methods/chat.postEphemeral
+   */
+  async postEphemeral(ref: ThreadRef, member: MemberId, text: string): Promise<void> {
+    const client = await this.client(ref.workspaceId);
+    await slackCall("chat.postEphemeral", () =>
+      client.chat.postEphemeral({
+        channel: ref.channelId,
+        user: member,
+        text,
+        ...(ref.threadTs ? { thread_ts: ref.threadTs } : {}),
+      }),
+    );
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@carl/billing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@carl/testing": "workspace:*",
+    "@carl/tsconfig": "workspace:*",
+    "@cloudflare/vitest-plugin": "^1.10",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "@vitest/coverage-istanbul": "5.1.2",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@carl/config": "workspace:*",
+    "@carl/core": "workspace:*",
+    "@carl/db": "workspace:*",
+    "@carl/metering": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "stripe": "23.2.0",
+    "zod": "4.6.7"
+  }
+}

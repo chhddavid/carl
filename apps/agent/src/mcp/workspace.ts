@@ -1,0 +1,931 @@
+import {
+  checkOutboundUrl,
+  compactInput,
+  connectionId,
+  decideToolPolicy,
+  mcpActor,
+  mcpInputSchema,
+  mcpPreset,
+  mcpPresets,
+  mcpSearchRequest,
+  mcpToolRequest,
+  replyPrivately,
+  searchDescription,
+  selectConnections,
+  taskId,
+  truncateUtf8,
+} from "@carl/core";
+import type {
+  ChatPlatform,
+  Logger,
+  McpActor,
+  McpCatalogEntry,
+  McpSearchRequest,
+  McpSearchResult,
+  McpToolRequest,
+  McpToolResult,
+  McpToolSpec,
+  MemberId,
+  MemberRole,
+  OrgId,
+  TaskId,
+  ThreadRef,
+  ToolPolicy,
+  WorkspaceId,
+} from "@carl/core";
+import { z } from "zod";
+import {
+  bearerForm,
+  connectLinkExpired,
+  connectedPage,
+  failedPage,
+  readBearerKey,
+} from "./browser.js";
+import { argumentProblem, refused } from "./client.js";
+import type { WorkspaceMcpClient } from "./client.js";
+import { commandRequest, customConnectionName, escapeSlack, slackToolName } from "./commands.js";
+import { linkTtlMs } from "./crypto.js";
+import type { McpCrypto } from "./crypto.js";
+import { mcpCallbackState } from "./oauth.js";
+import { newConnectionId, toolAnnotations } from "./store.js";
+import type { McpConnection, McpStore, McpToolRow } from "./store.js";
+
+type Command = z.input<typeof commandRequest>;
+type ConnectAction = Extract<Command["action"], { kind: "connect" }>;
+interface CommandReply {
+  readonly text: string;
+  readonly acknowledgment?: string;
+}
+interface TaskRole {
+  readonly expires: number;
+  readonly role: Promise<MemberRole>;
+}
+
+export const mcpSetupRequired =
+  "Ask the operator to set CARL_AGENT_URL and MCP_TOKEN_ENCRYPTION_KEY to enable connections.";
+const adminRequired = "Only a Slack workspace admin or owner can do that.";
+const missing = "I couldn't find that connection. Use `connections` to check the ID.";
+const askAdmin = "This connection needs authorization. Ask an admin to reconnect it.";
+const accessDenied = "MCP connections are available to full members of this Slack workspace.";
+const unavailable = "The MCP server is unavailable. Ask an admin to reconnect it.";
+const empty = "No tools are available for this connection.";
+const oauthWindowMs = 10 * 60 * 1_000;
+/** Tool lists change with vendor releases; one `tools/list` a day per connection is enough. */
+const toolListTtlMs = 24 * 60 * 60 * 1_000;
+const searchCandidates = 50;
+const searchResults = 5;
+
+function reconnectNotice(id: string) {
+  return `This connection needs authorization. Use \`reconnect ${id}\` in Slack for a new link.`;
+}
+
+const selection = z.object({
+  actor: mcpActor,
+  text: z.string().max(100_000).default(""),
+  connectionIds: connectionId.array().max(24).optional(),
+  taskId: taskId.optional(),
+});
+export type Selection = z.input<typeof selection>;
+
+const scheduleRouteRequest = z.object({ actor: mcpActor, text: z.string().max(100_000) });
+export type ScheduleRouteRequest = z.input<typeof scheduleRouteRequest>;
+export type RouteResult =
+  | { kind: "none" }
+  | { kind: "refused"; message: string }
+  | { kind: "connection"; id: string; name: string; private: boolean };
+
+export interface McpSelection {
+  readonly selected: boolean;
+  readonly tools: readonly McpToolSpec[];
+  readonly private: boolean;
+  readonly notices: readonly string[];
+  /** Every connection the actor may use, for the MCP task's connection list. */
+  readonly catalog: readonly McpCatalogEntry[];
+}
+
+interface Services {
+  readonly baseUrl: string;
+  readonly allowPrivate: boolean;
+  readonly workspace: WorkspaceId;
+  readonly store: McpStore;
+  readonly crypto: McpCrypto;
+  readonly client: WorkspaceMcpClient;
+  readonly chat: ChatPlatform;
+  readonly logger: Logger;
+  readonly currentOrg: () => Promise<OrgId | undefined>;
+}
+
+/** A log-safe failure label: the error class, never its message. */
+function failureReason(error: unknown) {
+  return error instanceof Error ? error.name.slice(0, 40) : "unknown";
+}
+
+interface PolicyRow {
+  readonly name: string;
+  readonly policy: ToolPolicy;
+}
+
+/** "N run automatically, M ask first" for a connection's tools. */
+function policyCounts(tools: readonly PolicyRow[]) {
+  const count = (policy: ToolPolicy) => tools.filter((tool) => tool.policy === policy).length;
+  return `${String(count("auto"))} run automatically, ${String(count("ask"))} ask first`;
+}
+
+/** A short confirmation: what Carl can do now, not the server's whole tool list. */
+function connectedSummary(row: McpConnection, tools: readonly PolicyRow[]) {
+  const name = escapeSlack(row.name);
+  const counts = `Tools: ${policyCounts(tools)}.`;
+  if (row.preset) {
+    const { capabilities } = mcpPresets[row.preset];
+    return tools.some(({ policy }) => policy === "auto")
+      ? `${name} is connected. Mention ${name} and Carl can ${capabilities}. ${counts} ID: ${row.id}`
+      : `${name} is connected, but none of the tools Carl has tested were offered. ${counts} ID: ${row.id}`;
+  }
+  const asking = tools
+    .filter(({ policy }) => policy === "ask")
+    .map(({ name: tool }) => slackToolName(tool));
+  const shown = asking.slice(0, 20).join(", ") + (asking.length > 20 ? ", …" : "");
+  return truncateUtf8(
+    `${name} is connected (${row.id}). Say "use ${name}" to use it. ${counts} ` +
+      `Carl asks a member to approve each call to a tool an admin hasn't allowed. ` +
+      `Admins can use \`connection ${row.id} allow|deny <tool>\`.` +
+      (asking.length ? ` Ask first: ${shown}` : ""),
+    4_000,
+  );
+}
+
+/** A tool whose annotations don't parse is treated as destructive: it can ask, never run alone. */
+function destructive(annotations: string) {
+  try {
+    const hints = toolAnnotations.safeParse(JSON.parse(annotations));
+    return !hints.success || hints.data.destructiveHint === true;
+  } catch {
+    return true;
+  }
+}
+
+export class WorkspaceMcp {
+  private readonly lanes = new Map<string, Promise<void>>();
+  private readonly taskRoles = new Map<string, TaskRole>();
+  /** Connections a search found with tool lists older than a day, for `refreshStale`. */
+  private readonly stale = new Set<string>();
+
+  constructor(private readonly services: Services) {}
+
+  private async inLane<Result>(name: string, job: () => Promise<Result>): Promise<Result> {
+    const key = name.toLowerCase();
+    const result = (this.lanes.get(key) ?? Promise.resolve()).then(job);
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.lanes.set(key, tail);
+    try {
+      return await result;
+    } finally {
+      if (this.lanes.get(key) === tail) this.lanes.delete(key);
+    }
+  }
+
+  /** For App Home. Others' private connections show to admins only, without a name. */
+  homeConnections(org: OrgId | undefined, member: MemberId, admin: boolean) {
+    return this.store
+      .list()
+      .filter((row) => this.belongs(row, org))
+      .flatMap((row) => {
+        const status = row.status.replace("_", " ");
+        if (row.visibility === "workspace" || row.owner_member_id === member) {
+          return [{ name: row.name, status }];
+        }
+        return admin ? [{ name: "Private connection", status }] : [];
+      });
+  }
+
+  private withConnection<Result>(id: string, job: () => Promise<Result>) {
+    return this.inLane(this.store.get(id)?.name ?? id, job);
+  }
+
+  private get store() {
+    return this.services.store;
+  }
+
+  private belongs(row: McpConnection, org?: OrgId) {
+    return row.workspace_id === this.services.workspace && row.org_id === (org ?? null);
+  }
+
+  private owns(row: McpConnection, actor: McpActor) {
+    return row.visibility === "private" && row.owner_member_id === actor.memberId;
+  }
+
+  private role(actor: McpActor, id?: TaskId): Promise<MemberRole> {
+    const lookup = () =>
+      this.services.chat.memberRole?.(this.services.workspace, actor.memberId) ??
+      Promise.resolve<MemberRole>("ineligible");
+    if (!id) return lookup();
+    const now = Date.now();
+    const key = JSON.stringify([id, actor.memberId, actor.orgId]);
+    const cached = this.taskRoles.get(key);
+    if (cached && cached.expires > now) return cached.role;
+    for (const [entry, value] of this.taskRoles) {
+      if (value.expires <= now) this.taskRoles.delete(entry);
+    }
+    const first = this.taskRoles.keys().next().value;
+    if (this.taskRoles.size >= 256 && first !== undefined) this.taskRoles.delete(first);
+    const role = lookup();
+    this.taskRoles.set(key, { role, expires: now + 5 * 60_000 });
+    return role;
+  }
+
+  private async orgMatches(org?: OrgId) {
+    try {
+      return (await this.services.currentOrg()) === org;
+    } catch {
+      return false;
+    }
+  }
+
+  private resolveConnectionForUse(id: string, actor: McpActor, role: MemberRole) {
+    const row = this.store.get(id);
+    if (
+      !row ||
+      !this.belongs(row, actor.orgId) ||
+      (row.visibility === "private" && !this.owns(row, actor))
+    ) {
+      return { row: undefined, code: "not_found", message: missing };
+    }
+    if (role === "ineligible") return { row: undefined, code: "forbidden", message: accessDenied };
+    switch (row.status) {
+      case "active":
+        return { row, code: "active", message: "" };
+      case "needs_auth":
+        return { row, code: "needs_auth", message: askAdmin };
+      case "disabled":
+        return { row, code: "disabled", message: "This connection is disabled." };
+      case "pending":
+        return { row, code: "pending", message: "This connection is waiting for setup in Slack." };
+      case "failed":
+        return { row, code: "failed", message: unavailable };
+    }
+  }
+
+  private useNotice(
+    { row, code, message }: ReturnType<WorkspaceMcp["resolveConnectionForUse"]>,
+    actor: McpActor,
+    role: MemberRole,
+  ) {
+    return code === "needs_auth" && row && (this.owns(row, actor) || role === "admin")
+      ? reconnectNotice(row.id)
+      : message;
+  }
+
+  async scheduleRoute(raw: ScheduleRouteRequest): Promise<RouteResult> {
+    const { actor, text } = scheduleRouteRequest.parse(raw);
+    if (!(await this.orgMatches(actor.orgId))) return { kind: "none" };
+    const [named, other] = selectConnections(text, this.visible(actor));
+    if (!named) return { kind: "none" };
+    if (other)
+      return {
+        kind: "refused",
+        message: "A schedule can use one connection. Name only one, for example `use linear`.",
+      };
+    const role = await this.role(actor);
+    if (role === "ineligible") return { kind: "refused", message: accessDenied };
+    const resolved = this.resolveConnectionForUse(named.id, actor, role);
+    const { row, code } = resolved;
+    if (!row || code !== "active")
+      return { kind: "refused", message: this.useNotice(resolved, actor, role) };
+    return {
+      kind: "connection",
+      id: row.id,
+      name: row.name,
+      private: row.visibility === "private",
+    };
+  }
+
+  command(raw: Command) {
+    return this.executeCommand(commandRequest.parse(raw));
+  }
+
+  private async executeCommand({
+    action,
+    actor,
+    channelId,
+    threadTs,
+  }: z.output<typeof commandRequest>): Promise<CommandReply> {
+    if (!(await this.orgMatches(actor.orgId))) return { text: missing };
+    const role = await this.role(actor);
+    const admin = role === "admin";
+    const ref = { channelId, threadTs };
+    if (action.kind === "connections") {
+      return role === "ineligible" ? { text: accessDenied } : this.listConnections(actor, admin);
+    }
+    if (action.kind === "connect") {
+      return admin ? this.startConnection(action, actor, ref) : { text: adminRequired };
+    }
+
+    return this.withConnection(action.id, async () => {
+      const row = this.store.get(action.id);
+      if (!row || !this.belongs(row, actor.orgId)) return { text: missing };
+      const owner = role !== "ineligible" && this.owns(row, actor);
+      if (action.kind === "reconnect") {
+        if (row.visibility === "private" ? !owner : !admin)
+          return {
+            text:
+              row.visibility === "private"
+                ? "Only the connection owner can reconnect it."
+                : adminRequired,
+          };
+        return this.reissue(row, ref);
+      }
+      if (action.kind === "disconnect" && (admin || owner)) {
+        this.store.state(row, "disabled");
+        await this.services.client.remove(row);
+        this.store.delete(row.id);
+        return {
+          text: `Disconnected ${escapeSlack(row.name)}.`,
+          acknowledgment: "I sent you a direct message.",
+        };
+      }
+      if (!admin) return { text: adminRequired };
+      return this.manage(row, action, actor);
+    });
+  }
+
+  private listConnections(actor: McpActor, admin: boolean) {
+    const rows = this.store.list().filter((row) => this.belongs(row, actor.orgId));
+    const privateDetails = rows.some(
+      (row) => row.visibility === "private" && (admin || this.owns(row, actor)),
+    );
+    const output = rows.flatMap((row) => {
+      if (row.visibility === "private" && !this.owns(row, actor)) {
+        return admin ? [`${row.id} · private`] : [];
+      }
+      const access =
+        row.visibility === "private"
+          ? `private, owner ${escapeSlack(row.owner_member_id)}`
+          : "workspace";
+      return [
+        `${row.id} · ${escapeSlack(row.name)} · ${escapeSlack(new URL(row.url).host)} · ${access} · ${row.status} · ${policyCounts(this.toolsFor(row))}`,
+      ];
+    });
+    const text = output.length
+      ? truncateUtf8(output.join("\n"), 12_000)
+      : "You have no connections. Ask an admin to use `connect linear` or `connect tavily`.";
+    return privateDetails
+      ? { text, acknowledgment: "I sent your connection list in a direct message." }
+      : { text };
+  }
+
+  private async startConnection(
+    { target, name: alias, private: isPrivate }: ConnectAction,
+    actor: McpActor,
+    ref: Pick<ThreadRef, "channelId" | "threadTs">,
+  ): Promise<CommandReply> {
+    const preset = mcpPreset.safeParse(target.toLowerCase()).data;
+    const candidate = preset ? mcpPresets[preset].url : target;
+    let url: URL;
+    try {
+      url = checkOutboundUrl(candidate, { allowPrivate: this.services.allowPrivate });
+      if (url.search || url.hash)
+        return {
+          text: "Use an endpoint URL without a query or fragment. Enter API keys in the browser.",
+        };
+    } catch {
+      return { text: "Use a public HTTPS MCP endpoint or the Linear or Tavily preset." };
+    }
+    // The official endpoint and its preset use the same verified policy.
+    const matching =
+      preset ??
+      mcpPreset.options.find(
+        (name) =>
+          new URL(mcpPresets[name].url).href.replace(/\/$/, "") === url.href.replace(/\/$/, ""),
+      );
+    const definition = matching && mcpPresets[matching];
+    if (definition && alias)
+      return { text: `Use the preset name ${definition.name} for this endpoint.` };
+    const hostname = url.hostname.replace(/^mcp\./, "");
+    const name =
+      definition?.name ?? customConnectionName(alias ?? hostname.split(".")[0] ?? hostname);
+    if (!name) return { text: "Choose a distinct connection name with `connect <URL> as <name>`." };
+    return this.inLane(name, () =>
+      this.saveConnection(
+        {
+          name,
+          preset: matching ?? null,
+          url: definition?.url ?? url.href,
+          visibility: isPrivate ? "private" : "workspace",
+        },
+        actor,
+        ref,
+      ),
+    );
+  }
+
+  private async saveConnection(
+    connection: Pick<McpConnection, "name" | "preset" | "url" | "visibility">,
+    actor: McpActor,
+    ref: Pick<ThreadRef, "channelId" | "threadTs">,
+  ): Promise<CommandReply> {
+    if (!(await this.orgMatches(actor.orgId))) return { text: missing };
+    const { name, preset, url, visibility } = connection;
+    const existing = this.store.list().find((row) => row.name.toLowerCase() === name.toLowerCase());
+    if (existing && this.belongs(existing, actor.orgId)) {
+      if (existing.visibility === "private" && !this.owns(existing, actor)) {
+        return { text: "That connection name is already in use." };
+      }
+      if (existing.url !== url) {
+        return {
+          text: `The name ${escapeSlack(name)} is already in use. Choose a different name with \`as <name>\`.`,
+        };
+      }
+      if (existing.visibility !== visibility) {
+        return {
+          text: `This connection is already set to ${existing.visibility}. Use \`connections\` to find it.`,
+          acknowledgment: "I sent you a direct message.",
+        };
+      }
+      return this.reissue(existing, ref);
+    }
+
+    if (existing) {
+      // The workspace was installed into a new hosted org. Remove the old grant.
+      this.store.state(existing, "disabled");
+      await this.services.client.remove(existing);
+      this.store.delete(existing.id);
+    }
+    let id = newConnectionId();
+    while (this.store.get(id)) id = newConnectionId();
+    const row: McpConnection = {
+      id,
+      workspace_id: this.services.workspace,
+      org_id: actor.orgId ?? null,
+      ...connection,
+      auth: preset ? mcpPresets[preset].auth : "oauth",
+      owner_member_id: actor.memberId,
+      status: "pending",
+      sdk_server_id: id,
+      origin_channel: ref.channelId,
+      origin_thread_ts: ref.threadTs,
+    };
+    this.store.create(row);
+    return this.issueLink(row);
+  }
+
+  private async manage(
+    row: McpConnection,
+    action: Extract<Command["action"], { id: string }>,
+    actor: McpActor,
+  ): Promise<CommandReply> {
+    const notice = (text: string) => ({ text, acknowledgment: "I sent you a direct message." });
+    switch (action.kind) {
+      case "disable":
+        this.store.state(row, "disabled");
+        await this.services.client.close(row);
+        return notice(`Disabled ${escapeSlack(row.name)}.`);
+      case "enable":
+        if (row.status !== "disabled") return notice(`${escapeSlack(row.name)} is ${row.status}.`);
+        try {
+          if (
+            (row.auth !== "bearer" || this.store.bearer(row.id)) &&
+            (await this.services.client.connect(row)).state === "ready"
+          ) {
+            this.store.state(row, "active");
+            return notice(`Enabled ${escapeSlack(row.name)}.`);
+          }
+        } catch {
+          // Reconnect links keep authorization details in the browser flow.
+        }
+        this.store.state(row, "needs_auth");
+        if (row.visibility === "private" && !this.owns(row, actor)) {
+          return notice("The connection needs authorization. Its owner can reconnect it.");
+        }
+        return notice(reconnectNotice(row.id));
+      case "allow":
+      case "deny": {
+        const tool = this.store.tools(row.id).find(({ name }) => name === action.tool);
+        if (!tool) return notice("This server did not advertise that tool.");
+        const allowed = action.kind === "allow";
+        // An allow means "safe to run unattended", which a destructive tool never is.
+        if (allowed && (!tool.input_schema || destructive(tool.annotations))) {
+          return notice("Carl refuses tools marked destructive or missing a usable input schema.");
+        }
+        this.store.setToolAccess(row.id, tool.name, actor.memberId, action.kind);
+        return notice(`${allowed ? "Allowed" : "Denied"} ${slackToolName(tool.name)}.`);
+      }
+      default:
+        return { text: adminRequired };
+    }
+  }
+
+  private reissue(row: McpConnection, ref: Pick<ThreadRef, "channelId" | "threadTs">) {
+    if (row.status === "active" || row.status === "disabled") {
+      return {
+        text: `${escapeSlack(row.name)} is ${row.status}. Use \`connections\` to check its status.`,
+        acknowledgment: "I sent you a direct message.",
+      };
+    }
+    return this.issueLink(row, ref);
+  }
+
+  private async issueLink(row: McpConnection, ref?: Pick<ThreadRef, "channelId" | "threadTs">) {
+    const nonce = crypto.randomUUID();
+    const token = await this.services.crypto.sign({
+      workspaceId: row.workspace_id,
+      connectionId: row.id,
+      nonce,
+      expires: Date.now() + linkTtlMs,
+    });
+    if (ref) this.store.updateOrigin(row, ref.channelId, ref.threadTs);
+    this.store.issueLink(row.id, nonce);
+    const url = new URL(`/mcp/connect/${token}`, this.services.baseUrl).href;
+    return {
+      text: `<${url}|Connect ${escapeSlack(row.name).replaceAll("|", " ")}> in the browser. This link expires in 15 minutes.`,
+      acknowledgment: "I sent you a setup link in a direct message.",
+    };
+  }
+
+  async select(raw: Selection): Promise<McpSelection> {
+    const { actor, text, connectionIds, taskId } = selection.parse(raw);
+    const result = {
+      selected: false,
+      tools: new Array<McpToolSpec>(),
+      private: false,
+      notices: new Array<string>(),
+      catalog: new Array<McpCatalogEntry>(),
+    };
+    if (!(await this.orgMatches(actor.orgId))) return result;
+    const visible = this.visible(actor);
+    const ids = connectionIds ?? selectConnections(text, visible).map(({ id }) => id);
+    result.selected = ids.length > 0;
+    if (!result.selected && !visible.some(({ status }) => status === "active")) return result;
+    const role = await this.role(actor, taskId);
+    result.catalog.push(...this.catalog(this.usable(visible, actor, role)));
+    if (!result.selected) return result;
+    if (role === "ineligible") {
+      result.notices.push(accessDenied);
+      return result;
+    }
+    for (const id of new Set(ids)) {
+      const resolved = this.resolveConnectionForUse(id, actor, role);
+      const { row, code } = resolved;
+      if (row?.visibility === "private") result.private = true;
+      if (!row || code !== "active") {
+        result.notices.push(this.useNotice(resolved, actor, role));
+      } else {
+        // The preset's curated order first, then Auto tools, then Ask tools. Off tools never.
+        const curated = row.preset ? [...mcpPresets[row.preset].readOnly] : [];
+        const rank = ({ name, policy }: PolicyRow) => {
+          const index = curated.indexOf(name);
+          return index >= 0 ? index : curated.length + (policy === "auto" ? 0 : 1);
+        };
+        for (const tool of this.toolsFor(row).sort((a, b) => rank(a) - rank(b))) {
+          if (tool.policy === "off") continue;
+          result.tools.push({
+            connectionId: id,
+            connectionName: row.name,
+            name: tool.name,
+            description: tool.description,
+            inputSchema: mcpInputSchema.parse(JSON.parse(tool.input_schema)),
+            policy: tool.policy,
+          });
+        }
+      }
+    }
+    if (!result.tools.length && !result.notices.length) result.notices.push(empty);
+    return result;
+  }
+
+  /** This org's workspace connections and the actor's own private ones, in any state. */
+  private visible(actor: McpActor) {
+    return this.store
+      .list()
+      .filter(
+        (row) =>
+          this.belongs(row, actor.orgId) &&
+          (row.visibility === "workspace" || this.owns(row, actor)),
+      );
+  }
+
+  /** The active connections among these that the actor may use. */
+  private usable(rows: readonly McpConnection[], actor: McpActor, role: MemberRole) {
+    return rows.flatMap((candidate) => {
+      const { row, code } = this.resolveConnectionForUse(candidate.id, actor, role);
+      return row && code === "active" ? [row] : [];
+    });
+  }
+
+  /** Usable connections with at least one tool that isn't Off, described without server text. */
+  private catalog(rows: readonly McpConnection[]): McpCatalogEntry[] {
+    return rows.flatMap((row) => {
+      if (this.toolsFor(row).every(({ policy }) => policy === "off")) return [];
+      const summary = row.preset
+        ? mcpPresets[row.preset].capabilities
+        : "a custom connection; most calls need a member's approval";
+      const isPrivate = row.visibility === "private";
+      return [{ connectionId: row.id, name: row.name, summary, private: isPrivate }];
+    });
+  }
+
+  /**
+   * The best tools for a query across the connections the actor may use, Ask tools marked and Off
+   * tools left out. Never waits on the network: a connection whose tool list is over a day old is
+   * noted for `refreshStale`.
+   */
+  async search(raw: McpSearchRequest): Promise<McpSearchResult> {
+    const { actor, taskId: task, query, connection, connectionIds } = mcpSearchRequest.parse(raw);
+    if (!(await this.orgMatches(actor.orgId))) return { ok: false, message: missing };
+    const role = await this.role(actor, task);
+    if (role === "ineligible") return { ok: false, message: accessDenied };
+    let rows = this.usable(this.visible(actor), actor, role).filter(
+      ({ id }) => !connectionIds || connectionIds.includes(id),
+    );
+    if (connection) {
+      const named = rows.filter(
+        ({ id, name }) => id === connection || name.toLowerCase() === connection.toLowerCase(),
+      );
+      if (!named.length) {
+        const names = rows.map(({ name }) => name).join(", ") || "none";
+        return {
+          ok: false,
+          message: `No usable connection has that name. Connections: ${names}. Search again with one of these, or without connection.`,
+        };
+      }
+      rows = named;
+    }
+    const ids = rows.map(({ id }) => id);
+    for (const id of this.store.discoveredBefore(ids, Date.now() - toolListTtlMs))
+      this.stale.add(id);
+    const connections = new Map(
+      rows.map((row) => [row.id, { row, access: this.store.toolAccess(row.id) }]),
+    );
+    const candidates = this.store.search(ids, query, searchCandidates);
+    const matches = candidates
+      .flatMap((tool) => {
+        const owner = connections.get(tool.connection_id);
+        if (!owner) return [];
+        const policy = this.policy(owner.row, tool, owner.access);
+        if (policy === "off") return [];
+        return [
+          {
+            name: `${tool.connection_id}/${tool.name}`,
+            connection: owner.row.name,
+            description: searchDescription(tool.description),
+            input: compactInput(tool.input_schema),
+            ...(policy === "ask" ? { approval: "required" as const } : {}),
+          },
+        ];
+      })
+      .slice(0, searchResults);
+    // Counts only: the query is the member's words.
+    const counts = {
+      taskId: task,
+      connections: rows.length,
+      candidates: candidates.length,
+      results: matches.length,
+    };
+    this.services.logger.info("mcp.search", counts);
+    if (!matches.length) this.services.logger.info("mcp.search.empty", counts);
+    return { ok: true, matches };
+  }
+
+  /** Lists tools again for connections a search found stale. A failure keeps the old rows. */
+  async refreshStale() {
+    const ids = [...this.stale];
+    this.stale.clear();
+    for (const id of ids) {
+      await this.withConnection(id, async () => {
+        const row = this.store.get(id);
+        if (row?.status !== "active") return;
+        let refreshed = false;
+        try {
+          refreshed = await this.services.client.refresh(row);
+        } catch {
+          // Server errors can contain credentials; the log has the connection ID only.
+        }
+        if (!refreshed) this.services.logger.warn("mcp.tools.refresh_failed", { connectionId: id });
+      });
+    }
+  }
+
+  async call(raw: McpToolRequest) {
+    const parsed = mcpToolRequest.safeParse(raw);
+    if (!parsed.success) return refused("invalid_request", "The MCP tool request was malformed.");
+    const started = Date.now();
+    const request = parsed.data;
+    let result: McpToolResult;
+    try {
+      result = await this.withConnection(request.connectionId, () => this.executeTool(request));
+    } catch {
+      result = refused("upstream", "Carl couldn't reach the MCP server.");
+    }
+    this.services.logger.info("mcp.tool.called", {
+      taskId: request.taskId,
+      connectionId: request.connectionId,
+      tool: request.tool,
+      ok: result.ok,
+      code: result.ok ? "ok" : result.code,
+      durationMs: Date.now() - started,
+      resultBytes: result.ok ? new TextEncoder().encode(result.text).byteLength : 0,
+    });
+    return result;
+  }
+
+  /** One cached tool's policy, from the current preset list and the admin's overrides. */
+  private policy(
+    row: McpConnection,
+    tool: Pick<McpToolRow, "name" | "input_schema" | "annotations">,
+    access: ReadonlyMap<string, "allow" | "deny">,
+  ) {
+    return decideToolPolicy(
+      {
+        name: tool.name,
+        destructiveHint: destructive(tool.annotations),
+        usableSchema: tool.input_schema !== "",
+        access: access.get(tool.name) ?? null,
+      },
+      { preset: row.preset },
+      // Tools that aren't known reads ask anyway, so untrusted content changes nothing here.
+      { readUntrusted: false },
+    );
+  }
+
+  /** Cached tools with their policy. */
+  private toolsFor(row: McpConnection) {
+    const access = this.store.toolAccess(row.id);
+    return this.store
+      .tools(row.id)
+      .map((tool) => ({ ...tool, policy: this.policy(row, tool, access) }));
+  }
+
+  /**
+   * The enforcement point: Off never runs, and Ask runs only a call a member approved. Arguments
+   * are checked first, so a member is never asked to approve a call that can't run.
+   */
+  private checkTool(row: McpConnection, request: z.output<typeof mcpToolRequest>) {
+    const tool = this.toolsFor(row).find(({ name }) => name === request.tool);
+    if (!tool) return refused("unknown_tool", "Carl refused a tool the server did not advertise.");
+    if (tool.policy === "off")
+      return refused("tool_off", "Carl refused a tool that is turned off.");
+    const problem = argumentProblem(tool.input_schema, request.args);
+    if (problem) return refused("invalid_arguments", problem);
+    if (tool.policy === "ask" && request.approved !== true)
+      return refused("approval_required", "Carl needs a member's approval to run this tool.");
+  }
+
+  private async executeTool(request: z.output<typeof mcpToolRequest>) {
+    if (!(await this.orgMatches(request.actor.orgId))) return refused("not_found", missing);
+    const role = await this.role(request.actor, request.taskId);
+    const { row, code, message } = this.resolveConnectionForUse(
+      request.connectionId,
+      request.actor,
+      role,
+    );
+    if (!row || code !== "active") return refused(code, message);
+    const denied = this.checkTool(row, request);
+    if (denied) return denied;
+    if (request.deadline !== undefined && Date.now() >= request.deadline) {
+      return refused("timeout", "The MCP task ran out of time.");
+    }
+    try {
+      const ready = await this.services.client.ready(row);
+      if (ready.state !== "ready") {
+        if (this.services.client.needsAuth(row)) return this.expired(row);
+        return refused("upstream", unavailable);
+      }
+      const remaining = request.deadline === undefined ? Infinity : request.deadline - Date.now();
+      return (
+        this.checkTool(row, request) ??
+        (await this.services.client.call(row, request.tool, request.args, remaining))
+      );
+    } catch (error) {
+      if (this.services.client.needsAuth(row, error)) return this.expired(row);
+      return refused("upstream", unavailable);
+    }
+  }
+
+  private expired(row: McpConnection) {
+    this.store.state(row, "needs_auth", "authorization_failed");
+    return refused("needs_auth", askAdmin);
+  }
+
+  async connectLink(request: Request, token: string) {
+    const { crypto: cipher, workspace, baseUrl } = this.services;
+    if (new URL(request.url).origin !== baseUrl) return connectLinkExpired();
+    const claims = await cipher.verify(token, workspace);
+    if (!claims) return connectLinkExpired();
+    return this.withConnection(claims.connectionId, async () => {
+      const row = this.store.get(claims.connectionId);
+      if (
+        !row ||
+        !this.belongs(row, row.org_id ?? undefined) ||
+        !(await this.orgMatches(row.org_id ?? undefined)) ||
+        !["pending", "failed", "needs_auth"].includes(row.status) ||
+        !this.store.checkLink(row.id, claims.nonce, false)
+      )
+        return connectLinkExpired();
+      if (row.auth === "bearer" && request.method === "GET") return bearerForm(token);
+      if ((request.method === "POST") !== (row.auth === "bearer")) return connectLinkExpired();
+
+      const key = row.auth === "bearer" ? await readBearerKey(request, token) : undefined;
+      if (row.auth === "bearer" && !key) return bearerForm(token, true);
+      if (claims.expires <= Date.now() || !this.store.checkLink(row.id, claims.nonce, true))
+        return connectLinkExpired();
+      let reason = "authorization";
+      try {
+        await this.services.client.close(row);
+        if (key) this.store.saveBearer(row.id, await cipher.seal(workspace, row.id, "bearer", key));
+        const result = await this.services.client.connect(row);
+        if (result.state === "ready") return await this.connected(row);
+        if (result.state === "failed") reason = result.phase;
+        if (result.state === "authenticating" && result.authUrl && row.auth !== "bearer") {
+          const authUrl = checkOutboundUrl(result.authUrl, {
+            allowPrivate: this.services.allowPrivate,
+          });
+          const state = authUrl.searchParams.get("state");
+          if (state) {
+            this.store.setAuth(row, "oauth");
+            this.store.setOAuthState(row.id, state, Date.now() + oauthWindowMs);
+            return new Response(null, {
+              status: 302,
+              headers: {
+                location: authUrl.href,
+                "cache-control": "no-store",
+                "referrer-policy": "no-referrer",
+              },
+            });
+          }
+        }
+      } catch (error) {
+        // Server and SDK errors can contain credentials. Log only the error class.
+        reason = failureReason(error);
+      }
+      return this.failed(row, reason);
+    });
+  }
+
+  callback(request: Request) {
+    const url = new URL(request.url);
+    const callback = mcpCallbackState(url);
+    if (url.origin !== this.services.baseUrl || !callback) return connectLinkExpired();
+    return this.withConnection(callback.id, async () => {
+      const row = this.store.get(callback.id);
+      if (
+        row?.auth !== "oauth" ||
+        !["pending", "failed", "needs_auth"].includes(row.status) ||
+        !this.belongs(row, row.org_id ?? undefined) ||
+        !(await this.orgMatches(row.org_id ?? undefined)) ||
+        !this.store.takeOAuthState(row.id, callback.state)
+      )
+        return connectLinkExpired();
+      let reason = "authorization";
+      try {
+        const authorized = await this.services.client.callback(row, request);
+        const ready = authorized ? await this.services.client.ready(row) : undefined;
+        if (ready?.state === "ready") return await this.connected(row, true);
+        if (ready && "phase" in ready) reason = ready.phase;
+      } catch (error) {
+        // Avoid logging provider response bodies.
+        reason = failureReason(error);
+      }
+      return this.failed(row, reason);
+    });
+  }
+
+  private failed(row: McpConnection, reason: string) {
+    const auth = this.services.client.needsAuth(row);
+    this.store.state(
+      row,
+      auth ? "needs_auth" : "failed",
+      auth ? "authorization_failed" : "connect_failed",
+    );
+    this.services.logger.warn("mcp.connect.failed", { connectionId: row.id, auth, reason });
+    return failedPage();
+  }
+
+  private async connected(row: McpConnection, authorized = false) {
+    if (!authorized && !row.preset && !(await this.services.client.hasOAuthGrant(row)))
+      this.store.setAuth(row, "none");
+    this.store.state(row, "active");
+    const tools = this.toolsFor(row);
+    const summary = connectedSummary(row, tools);
+    const ref = {
+      workspaceId: row.workspace_id,
+      channelId: row.origin_channel,
+      threadTs: row.origin_thread_ts,
+    };
+    try {
+      if (row.visibility === "private")
+        await replyPrivately(
+          this.services.chat,
+          ref,
+          row.owner_member_id,
+          summary,
+          "I sent the connection details in a direct message.",
+        );
+      else await this.services.chat.postMessage(ref, summary);
+    } catch {
+      this.services.logger.warn("mcp.discovery.reply_failed", { connectionId: row.id });
+    }
+    return connectedPage();
+  }
+}

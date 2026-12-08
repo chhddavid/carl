@@ -1,0 +1,74 @@
+{
+  "_metadata": {
+    "major_version": 2,
+    "minor_version": 1
+  },
+  "display_information": {
+    "name": "Carl (dev)",
+    "description": "AI coworker for Slack"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Carl",
+      "always_online": true
+    },
+    "agent_view": {
+      "agent_description": "Ask Carl a question or have it summarize a Slack thread."
+    },
+    "app_home": {
+      "home_tab_enabled": true,
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": false
+    }
+  },
+  "oauth_config": {
+    "redirect_urls": [
+      "https://REPLACE-WITH-YOUR-WEB-HOST.example/api/auth/callback/slack",
+      "https://REPLACE-WITH-YOUR-WEB-HOST.example/slack/oauth/callback"
+    ],
+    "scopes": {
+      "bot": [
+        "app_mentions:read",
+        "assistant:write",
+        "chat:write",
+        "channels:history",
+        "files:write",
+        "channels:read",
+        "channels:join",
+        "groups:history",
+        "im:history",
+        "im:write",
+        "mpim:history",
+        "users:read"
+      ],
+      "user": ["openid", "profile", "email"]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://REPLACE-WITH-YOUR-TUNNEL.example/slack/events",
+      "bot_events": [
+        "agent_session_stopped",
+        "agent_session_title_changed",
+        "app_context_changed",
+        "app_home_opened",
+        "app_mention",
+        "message.channels",
+        "member_joined_channel",
+        "channel_created",
+        "message.groups",
+        "message.im",
+        "message.mpim",
+        "app_uninstalled",
+        "tokens_revoked"
+      ]
+    },
+    "interactivity": {
+      "is_enabled": true,
+      "request_url": "https://REPLACE-WITH-YOUR-TUNNEL.example/slack/interactivity"
+    },
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false,
+    "org_deploy_enabled": false
+  }
+}

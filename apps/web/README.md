@@ -1,0 +1,53 @@
+# Run the hosted control plane locally
+
+Use Node 22.22 or newer. Install the workspace dependencies from the repository root. Copy [`.dev.vars.example`](.dev.vars.example) to `.dev.vars` in this directory. Use a Slack development app created from the [agent manifest](../agent/slack-manifest.json) and a Stripe test environment.
+
+1. Open two terminals and start a tunnel for each Worker.
+
+   ```sh
+   cloudflared tunnel --url http://localhost:5173
+   cloudflared tunnel --url http://localhost:8787
+   ```
+
+   Set `BETTER_AUTH_URL` to the web tunnel's HTTPS origin. In **Basic Information**, copy the Slack app's Client ID and Client Secret. In **OAuth & Permissions → Redirect URLs**, add both URLs on the **web** tunnel.
+
+   - `https://<web-tunnel-host>/api/auth/callback/slack` for Sign in with Slack. Better Auth requests `openid`, `profile` and `email`.
+   - `https://<web-tunnel-host>/slack/oauth/callback` for Add to Slack. Keep the bot scopes from the manifest.
+
+   Point **Event Subscriptions** and **Interactivity & Shortcuts** to the **agent** tunnel using the [agent setup](../agent/README.md). Give the hosted agent the Slack app's signing secret and a key for its configured model provider. Leave `SLACK_BOT_TOKEN` unset so the agent uses the token from Add to Slack. If a tunnel hostname changes, update the corresponding Slack URLs.
+
+2. Set `STRIPE_SECRET_KEY` to your test secret key. With the Stripe CLI signed into the same test environment, start the listener and copy the printed signing secret to `STRIPE_WEBHOOK_SECRET`.
+
+   ```sh
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded --forward-to http://localhost:5173/webhooks/stripe
+   ```
+
+   Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (for example, `1000`) in both Workers.
+
+3. Apply the D1 migrations from the repo root, then start each Worker in its own terminal. Set `<web-tunnel-host>` to the hostname without `https://`.
+
+   ```sh
+   pnpm --filter @carl/web db:migrate:local
+   __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=<web-tunnel-host> pnpm --filter @carl/web dev
+   pnpm --filter @carl/agent dev:hosted
+   ```
+
+   Both Workers must bind the same database ID. Vite's `persistState.path` and Wrangler's `--persist-to` both take `../../.wrangler/state` relative to their app directories and add `v3`. They share the D1 files under the repo root's `.wrangler/state/v3/d1`. The `dev:hosted` script comes from the agent's hosted-mode implementation.
+
+Open the web tunnel URL, sign in with Slack, buy a test credit pack and choose **Add to Slack**. The balance updates after Stripe delivers the signed webhook.
+
+## GitHub App setup
+
+Register a GitHub App with read and write access to Contents and Pull requests, and read access to Issues and Metadata. Set the setup URL to `<web>/github/setup`, enable **Redirect on update**, and set the callback URL to `<web>/github/callback`. Leave the webhook disabled for the pilot.
+
+Grant the app read access to the organization-level Members permission so Carl can verify that the person linking it is a GitHub organization owner.
+
+Set `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the app's settings. Convert the downloaded key to PKCS#8 and set `GITHUB_APP_PRIVATE_KEY` in both Workers.
+
+```sh
+openssl pkcs8 -topk8 -nocrypt -in github-app.pem -out github-app-pkcs8.pem
+```
+
+Sign in as an org owner or admin and choose **Install GitHub App** from the dashboard. After GitHub sends you back to Carl, authorize access so Carl can verify the installation.
+
+Mention Carl in Slack with a GitHub repository or issue URL. Carl opens the pull request and posts the link and test result in the thread.

@@ -1,0 +1,82 @@
+import type { MemberId, MicroUsd, ModelSpec } from "@carl/core";
+
+/** Providers whose keys a self-hosted workspace can save from App Home. */
+export type KeyProvider = "anthropic" | "openrouter";
+
+export interface ModelHome {
+  readonly current: ModelSpec;
+  /** `workspace` when an admin chose it in App Home, `environment` for MODEL_PROVIDER/MODEL_ID. */
+  readonly source: "workspace" | "environment";
+  /** Models an admin may choose. Empty for members. */
+  readonly options: readonly ModelSpec[];
+}
+
+export interface ModelKeysHome {
+  /** False until MCP_TOKEN_ENCRYPTION_KEY is set, so keys cannot be saved from Slack. */
+  readonly storage: boolean;
+  readonly providers: readonly {
+    readonly provider: KeyProvider;
+    readonly status: "stored" | "environment" | "unset";
+  }[];
+}
+
+export interface ConnectionsHome {
+  /** Undefined when MCP is not configured for this deployment. */
+  readonly mcp: readonly { readonly name: string; readonly status: string }[] | undefined;
+  readonly github: boolean;
+}
+
+export type BudgetView =
+  | { readonly kind: "cap"; readonly cap: MicroUsd; readonly used: MicroUsd }
+  | {
+      readonly kind: "balance";
+      readonly base: MicroUsd;
+      readonly used: MicroUsd;
+      readonly available: MicroUsd;
+    };
+
+export type DefaultLimitView =
+  | { readonly kind: "limit"; readonly amount: MicroUsd }
+  | { readonly kind: "none" }
+  | { readonly kind: "inherit" };
+
+export interface SpendHome {
+  readonly member: {
+    readonly spent: MicroUsd;
+    readonly limit: MicroUsd | undefined;
+    readonly remaining: MicroUsd | undefined;
+  };
+  /** Admins only. */
+  readonly workspace:
+    | {
+        readonly month: { readonly total: MicroUsd };
+        readonly budget: BudgetView | undefined;
+        readonly defaultLimit: {
+          readonly setting: DefaultLimitView;
+          readonly effective: MicroUsd | undefined;
+        };
+        readonly overrides: readonly { readonly memberId: MemberId; readonly limit: MicroUsd }[];
+      }
+    | undefined;
+}
+
+export interface MemoryHome {
+  readonly facts: readonly {
+    readonly id: number;
+    readonly channelId: string;
+    readonly text: string;
+  }[];
+  /** All saved facts, which can exceed the facts listed. */
+  readonly total: number;
+}
+
+/** Everything App Home shows one member. Admin-only data is absent for members. */
+export interface HomeState {
+  readonly isAdmin: boolean;
+  readonly model: ModelHome;
+  /** Self-host only: hosted workspaces use Carl's own keys. */
+  readonly modelKeys: ModelKeysHome | undefined;
+  readonly connections: ConnectionsHome;
+  readonly spend: SpendHome;
+  readonly memory: MemoryHome;
+}

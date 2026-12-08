@@ -1,0 +1,225 @@
+import { UpstreamError } from "@carl/core";
+import type { ChatMessage, InboundMessage, ThreadRef } from "@carl/core";
+import type { SlackAPIClient } from "slack-web-api-client";
+import { z } from "zod";
+import { slackCall } from "./client.js";
+
+const historyLimit = 50;
+const channelHistoryLimit = 12;
+const viewedHistoryLimit = 30;
+const viewedHistoryBytes = 12_000;
+const encoder = new TextEncoder();
+export const messageTimestamp = z.object({ ts: z.string().min(1) });
+
+const slackMessage = z.object({
+  ...messageTimestamp.shape,
+  text: z.string().optional(),
+  user: z.string().optional(),
+  bot_id: z.string().optional(),
+  subtype: z.string().optional(),
+});
+const messageResponse = z.object({
+  messages: z.array(slackMessage),
+  response_metadata: z.object({ next_cursor: z.string().optional() }).optional(),
+});
+type SlackMessage = z.infer<typeof slackMessage>;
+
+function compareTimestamps(a: string, b: string) {
+  return a.localeCompare(b, "en", { numeric: true });
+}
+
+function compareMessages(a: SlackMessage, b: SlackMessage) {
+  return compareTimestamps(a.ts, b.ts);
+}
+
+function keepMessages(messages: readonly SlackMessage[], pinned: readonly string[], limit: number) {
+  const ordered = [...new Map(messages.map((message) => [message.ts, message])).values()].sort(
+    compareMessages,
+  );
+  const required = ordered.filter(({ ts }) => pinned.includes(ts));
+  return required
+    .concat(ordered.filter(({ ts }) => !pinned.includes(ts)).slice(-(limit - required.length)))
+    .sort(compareMessages);
+}
+
+function normalizeMessages(messages: readonly SlackMessage[], context?: ChatMessage["context"]) {
+  return messages.flatMap(({ text, user, bot_id, subtype, ts }) => {
+    const authorId = user ?? bot_id;
+    if (text === undefined || authorId === undefined) return [];
+    const isBot = bot_id !== undefined || subtype === "bot_message";
+    const role = isBot && !context ? "bot" : "user";
+    return [
+      { role, text, authorId, isBot, messageTs: ts, ...(context && { context }) },
+    ] satisfies (ChatMessage & { authorId: string; isBot: boolean; messageTs: string })[];
+  });
+}
+
+function triggerMessage(trigger: InboundMessage) {
+  return { ts: trigger.messageTs, user: trigger.userId, text: trigger.text };
+}
+
+interface ThreadWindow {
+  readonly latest?: string;
+  readonly anchor?: string;
+  readonly fallback?: SlackMessage;
+  readonly limit: number;
+}
+
+async function readThread(client: SlackAPIClient, ref: ThreadRef, window: ThreadWindow) {
+  const { latest, anchor, fallback, limit } = window;
+  let recent: SlackMessage[] = fallback ? [fallback] : [];
+  const pinned = anchor ? [ref.threadTs, anchor] : [ref.threadTs];
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
+  do {
+    const response = await slackCall(
+      "conversations.replies",
+      () =>
+        client.conversations.replies({
+          channel: ref.channelId,
+          ts: ref.threadTs,
+          limit: historyLimit,
+          ...(latest ? { latest, inclusive: true } : {}),
+          ...(cursor ? { cursor } : {}),
+        }),
+      messageResponse,
+    );
+    const page = latest
+      ? response.messages.filter(({ ts }) => compareTimestamps(ts, latest) <= 0)
+      : response.messages;
+    recent = keepMessages([...page, ...recent], pinned, limit);
+    cursor = response.response_metadata?.next_cursor;
+    if (cursor) {
+      if (seenCursors.has(cursor)) throw new UpstreamError("Slack repeated a thread cursor");
+      seenCursors.add(cursor);
+    }
+  } while (cursor);
+
+  return recent;
+}
+
+export async function fetchThread(
+  client: SlackAPIClient,
+  ref: ThreadRef,
+  trigger?: InboundMessage,
+) {
+  return normalizeMessages(
+    await readThread(client, ref, {
+      limit: historyLimit,
+      ...(trigger && {
+        latest: trigger.messageTs,
+        anchor: trigger.messageTs,
+        fallback: triggerMessage(trigger),
+      }),
+    }),
+  );
+}
+
+export async function fetchLinkedThread(
+  client: SlackAPIClient,
+  ref: ThreadRef,
+  anchor: string,
+  latest: string,
+) {
+  const thread = normalizeMessages(
+    await readThread(client, ref, { anchor, latest, limit: channelHistoryLimit }),
+    "linked Slack thread",
+  );
+  if (!thread.some(({ messageTs }) => messageTs === anchor)) return [];
+  return thread.map((message) =>
+    message.messageTs === anchor
+      ? { ...message, context: "referenced Slack message" as const }
+      : message,
+  );
+}
+
+async function channelHistory(
+  client: SlackAPIClient,
+  channel: string,
+  latest: string,
+  limit: number,
+  context: NonNullable<ChatMessage["context"]>,
+) {
+  const response = await slackCall(
+    "conversations.history",
+    () => client.conversations.history({ channel, latest, limit }),
+    messageResponse,
+  );
+  const preceding = response.messages.filter(({ ts }) => compareTimestamps(ts, latest) < 0);
+  return normalizeMessages(keepMessages(preceding, [], limit), context);
+}
+
+export function fetchChannelBefore(client: SlackAPIClient, trigger: InboundMessage) {
+  return channelHistory(
+    client,
+    trigger.channelId,
+    trigger.messageTs,
+    channelHistoryLimit,
+    "recent channel history",
+  );
+}
+
+/**
+ * Recent messages from the channel the member is viewing, newest kept first when the excerpt
+ * would exceed the byte cap. The first entry names the channel so the model can refer to it.
+ */
+export async function fetchViewedChannel(
+  client: SlackAPIClient,
+  channelId: string,
+  latest: string,
+): Promise<ChatMessage[]> {
+  const history = await channelHistory(
+    client,
+    channelId,
+    latest,
+    viewedHistoryLimit,
+    "message from the channel the user is viewing",
+  );
+  const kept: ChatMessage[] = [];
+  let bytes = 0;
+  for (const message of [...history].reverse()) {
+    bytes += encoder.encode(message.text).byteLength;
+    if (bytes > viewedHistoryBytes) break;
+    kept.unshift(message);
+  }
+  return [
+    {
+      role: "user",
+      text: `Slack channel <#${channelId}> (ID ${channelId}). Its ${String(kept.length)} most recent messages follow, oldest first.`,
+      context: "channel the user is viewing",
+    },
+    ...kept,
+  ];
+}
+
+export function onlyTrigger(trigger: InboundMessage) {
+  return normalizeMessages([triggerMessage(trigger)]);
+}
+
+export async function postMessage(
+  client: SlackAPIClient,
+  ref: { channelId: string; threadTs?: string },
+  text: string,
+) {
+  return slackCall(
+    "chat.postMessage",
+    () =>
+      client.chat.postMessage({
+        channel: ref.channelId,
+        ...(ref.threadTs && { thread_ts: ref.threadTs }),
+        text,
+        unfurl_links: false,
+        unfurl_media: false,
+      }),
+    messageTimestamp,
+  );
+}
+
+export async function updateMessage(
+  client: SlackAPIClient,
+  channel: string,
+  ts: string,
+  text: string,
+) {
+  await slackCall("chat.update", () => client.chat.update({ channel, ts, text }));
+}
