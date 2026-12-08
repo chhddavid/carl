@@ -266,6 +266,7 @@ export class WorkspaceAgent extends Agent<Env> {
         configuredModel: { provider: config.MODEL_PROVIDER, id: config.MODEL_ID },
         environmentKeys: {
           anthropic: Boolean(config.ANTHROPIC_API_KEY),
+          openai: Boolean(config.OPENAI_API_KEY),
           openrouter: Boolean(config.OPENROUTER_API_KEY),
         },
         settings: new WorkspaceSettings(this.sql.bind(this)),

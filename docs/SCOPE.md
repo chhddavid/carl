@@ -8,7 +8,7 @@ This file says **what** Carl does on launch day. The **how** lives in [`docs/adr
 
 ## Who it's for
 
-Founders and operators of 1 to 15 person teams who live in Slack. Today they pay Viktor, Lindy or Zapier, or do the work themselves. See the research doc for evidence.
+Founders and operators of 1 to 15 person teams who live in Slack. Today they pay Viktor, Lindy or Zapier, or do the work themselves.
 
 ## Launch-day jobs
 

@@ -4,8 +4,12 @@ import type { KeyProvider } from "@carl/slack";
 import type { Agent } from "agents";
 import { z } from "zod";
 
-export const keyProvider = z.enum(["anthropic", "openrouter"]);
-const keyPrefix: Record<KeyProvider, string> = { anthropic: "sk-ant-", openrouter: "sk-or-" };
+export const keyProvider = z.enum(["anthropic", "openai", "openrouter"]);
+const keyPrefix: Record<KeyProvider, string> = {
+  anthropic: "sk-ant-",
+  openai: "sk-",
+  openrouter: "sk-or-",
+};
 
 /** A key typed into App Home. Not tested against the provider: tests and setup stay offline. */
 export const modelKeyInput = z

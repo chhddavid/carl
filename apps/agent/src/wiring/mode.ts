@@ -12,7 +12,7 @@ import { hostedBilling, selfHostBilling } from "./workspace.js";
 import type { WorkspaceBilling, WorkspaceServices } from "./workspace.js";
 
 type AgentConfig = ReturnType<typeof agentConfig>;
-type StoredModelKeys = Partial<Record<"anthropic" | "openrouter", string>>;
+type StoredModelKeys = Partial<Record<"anthropic" | "openai" | "openrouter", string>>;
 
 interface ModeServices {
   credentials(
@@ -52,7 +52,11 @@ function tokenKey(secret: string): Promise<CryptoKey> {
 }
 
 export function modeServices(env: Env, config: AgentConfig): ModeServices {
-  const keys = { anthropic: config.ANTHROPIC_API_KEY, openrouter: config.OPENROUTER_API_KEY };
+  const keys = {
+    anthropic: config.ANTHROPIC_API_KEY,
+    openai: config.OPENAI_API_KEY,
+    openrouter: config.OPENROUTER_API_KEY,
+  };
   if (config.CARL_MODE === "selfhost") {
     return {
       credentials: () => Promise.resolve({ token: config.SLACK_BOT_TOKEN, learningAllowed: true }),
@@ -141,7 +145,13 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
         await workspace.clearChannelMemory(team, removed.orgId);
       }
     },
-    models: (fetcher) => new PlatformModelKeyProvider(keys, config.AI_GATEWAY_BASE_URL, fetcher),
+    models: (fetcher) =>
+      new PlatformModelKeyProvider(
+        keys,
+        config.AI_GATEWAY_BASE_URL,
+        fetcher,
+        config.OPENAI_BASE_URL,
+      ),
     billing: (services) => hostedBilling(database, installations, config.CARL_FEE_BPS, services),
     ...(config.CARL_WEB_URL ? { topUpUrl: new URL("/app", config.CARL_WEB_URL).href } : {}),
   };

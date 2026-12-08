@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.113",
+    "@ai-sdk/openai": "4.0.128",
     "@carl/billing": "workspace:*",
     "@carl/config": "workspace:*",
     "@carl/core": "workspace:*",

@@ -6,10 +6,10 @@
   <p>
     <a href="https://github.com/chhddavid/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/chhddavid/carl?style=flat&logo=github" /></a>
     <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue" /></a>
-    <a href="https://hirecarl.com"><img alt="Hosted at hirecarl.com" src="https://img.shields.io/badge/hosted-hirecarl.com-orange" /></a>
+    <a href="https://hirecarl.com"><img alt="Hosted version coming soon at hirecarl.com" src="https://img.shields.io/badge/hosted-coming%20soon-orange" /></a>
   </p>
   <p>
-    <a href="https://hirecarl.com">Add to Slack</a> ·
+    <a href="https://hirecarl.com">Hosted: coming soon</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
     <a href="#contribute">Contribute</a>
@@ -44,13 +44,13 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 | Managed AI pricing | At cost plus 20% | Credit plans, listed on viktor.com/pricing |
 | Where it lives | Slack | Slack, Microsoft Teams, web app |
 | Integrations | MCP connections, such as Linear and Tavily | 9,800+ tools, per viktor.com |
-| Writes code and opens pull requests | Yes, with the coding add-on | Yes |
+| Writes code and opens pull requests | Yes, with the coding add-on | GitHub integration (per viktor.com) |
 | Scheduled and recurring tasks | Yes | Yes |
 | Maturity | Pre-release | Production |
 
 ## Quick start
 
-**Hosted:** add Carl to Slack at [hirecarl.com](https://hirecarl.com).
+**Hosted:** coming soon at [hirecarl.com](https://hirecarl.com).
 
 **Self-host on Cloudflare:** create your Slack app first (see the [agent setup guide](apps/agent/README.md)), then run:
 
@@ -61,6 +61,7 @@ npx wrangler login
 npx wrangler secret put SLACK_SIGNING_SECRET
 npx wrangler secret put SLACK_BOT_TOKEN
 npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler queues create carl-jobs && npx wrangler queues create carl-jobs-dlq
 pnpm run deploy
 ```
 
@@ -71,8 +72,6 @@ Or use the deploy button under [Set up Carl](#set-up-carl).
 Mention `@Carl` in a Slack thread to ask a question or catch up on the conversation. Carl replies in the same thread.
 
 You can also [schedule a reminder or recurring task](apps/agent/README.md#scheduled-tasks).
-
-> Carl is in pre-release.
 
 ## Try it
 
@@ -128,7 +127,7 @@ Slack workspace admins can also connect Linear or Tavily for read-only requests.
 
 ## Contribute
 
-You'll need Node 22.22 or newer and pnpm. Run `corepack enable` if pnpm is unavailable. Sandbox development also needs Docker.
+You'll need Node 22.22 or newer and pnpm. If pnpm is unavailable, run `npm i -g corepack && corepack enable` (newer Node versions no longer bundle corepack), or use `npx pnpm@12.10.1` in place of `pnpm`. Sandbox development also needs Docker.
 
 ```bash
 pnpm install
@@ -145,12 +144,13 @@ See the [contribution guide](CONTRIBUTING.md) for pull requests and the [archite
 | `apps/web`                              | Hosted sign-in, credit purchases, workspace installs, and usage history |
 | `packages/core`, `packages/slack`       | Agent loop, domain interfaces, and Slack adapter                        |
 | `packages/billing`, `packages/metering` | Prepaid credits, spend limits, prices, and the usage ledger             |
+| `packages/github`                       | GitHub App manifest and the coding add-on                               |
 | `packages/db`, `packages/config`        | D1 schema and migrations, plus environment validation                   |
 | `packages/testing`                      | Shared fixtures and fakes                                               |
 
 ## Built in the open
 
-Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is Apache 2.0 and stays that way. Hosted version: [hirecarl.com](https://hirecarl.com).
+Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is Apache 2.0 and stays that way. Hosted version: coming soon at [hirecarl.com](https://hirecarl.com).
 
 [![Star history chart](https://api.star-history.com/svg?repos=chhddavid/carl&type=Date)](https://star-history.com/#chhddavid/carl&Date)
 

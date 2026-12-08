@@ -175,6 +175,8 @@ const agentEnv = z.intersection(
         SLACK_TOKEN_ENCRYPTION_KEY: slackTokenEncryptionKey,
         CARL_FEE_BPS: feeBps,
         AI_GATEWAY_BASE_URL: optionalHttpsUrl,
+        // OpenAI-compatible base URL, for example an Azure OpenAI v1 endpoint.
+        OPENAI_BASE_URL: optionalHttpsUrl,
         CARL_WEB_URL: optionalHttpsUrl,
       }),
     ]),

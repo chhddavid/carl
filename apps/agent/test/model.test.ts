@@ -29,6 +29,51 @@ it("resolves the default Anthropic model with the Anthropic key", async () => {
   expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-model-key");
 });
 
+it.runIf(env.CARL_MODE === "hosted")(
+  "sends the deployment name to an OpenAI-compatible base URL with the OpenAI key",
+  async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        id: "chatcmpl-fixture",
+        object: "chat.completion",
+        created: 0,
+        model: "gpt-6.1-sol",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "Hello from GPT" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+      }),
+    );
+    const { deps, model } = await wireThread(
+      {
+        ...env,
+        MODEL_PROVIDER: "openai",
+        MODEL_ID: "gpt-6.1-sol",
+        ANTHROPIC_API_KEY: "",
+        OPENAI_API_KEY: "fixture-openai-key",
+        OPENAI_BASE_URL: "https://fixture.openai.azure.com/openai/v1/",
+      },
+      workspace,
+      { modelFetch: fetcher },
+    );
+    const resolved = await deps.models.resolve(workspace, model);
+    expect(resolved.spec).toEqual({ provider: "openai", id: "gpt-6.1-sol" });
+    expect(resolved.stoppedUsage).toBeUndefined();
+    const result = await generateText({ model: resolved.model, prompt: "Hello", maxRetries: 0 });
+    expect(result.text).toBe("Hello from GPT");
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("https://fixture.openai.azure.com/openai/v1/chat/completions");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-openai-key");
+    expect(JSON.parse(typeof init?.body === "string" ? init.body : "{}")).toMatchObject({
+      model: "gpt-6.1-sol",
+    });
+  },
+);
+
 it("sends the full OpenRouter model ID and requests streamed usage with the OpenRouter key", async () => {
   const modelId = "google/gemma-4-31b-it:free";
   const chunks = [

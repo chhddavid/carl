@@ -51,6 +51,7 @@ export function modelSection(model: ModelHome, isAdmin: boolean): HomeSection {
 
 const providerName: Record<KeyProvider, string> = {
   anthropic: "Anthropic",
+  openai: "OpenAI",
   openrouter: "OpenRouter",
 };
 const keyStatus = {

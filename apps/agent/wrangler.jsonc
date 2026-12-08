@@ -46,8 +46,10 @@
       "triggers": { "crons": ["*/15 * * * *"] },
       "vars": {
         "CARL_MODE": "hosted",
-        "MODEL_PROVIDER": "openrouter",
-        "MODEL_ID": "google/gemini-4-hydrogen",
+        // Default hosted model. Set OPENAI_BASE_URL for an OpenAI-compatible host; admins can pick any priced
+        // model with a platform key in App Home. Set OPENAI_API_KEY as a secret.
+        "MODEL_PROVIDER": "openai",
+        "MODEL_ID": "gpt-6.1-sol",
         "MAX_OUTPUT_TOKENS": 4096,
       },
       "d1_databases": [

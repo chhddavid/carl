@@ -3,7 +3,7 @@ import type { ModelSpec, PriceQuote } from "@carl/core";
 import { actualModelCost, maxModelCost, sandboxMaxCost } from "./cost.js";
 import type { ModelPrice, TokenRates } from "./cost.js";
 
-export const PRICE_TABLE_VERSION = "2026-12-07.1";
+export const PRICE_TABLE_VERSION = "2026-12-08.2";
 export const DEFAULT_MODEL_ID = "claude-sonnet-5-5";
 
 function rates(
@@ -26,6 +26,11 @@ const free = rates(0, 0, 0, 0, 0);
 
 const anthropic = (id: string): ModelSpec => ({ provider: "anthropic", id });
 const openrouter = (id: string): ModelSpec => ({ provider: "openrouter", id });
+const openai = (id: string): ModelSpec => ({ provider: "openai", id });
+
+// GPT-6.1 Sol list price per million tokens: $2 input, $0.10 cached input, $10 output.
+// Azure OpenAI global standard bills the same rates. OpenAI has no cache-write premium.
+const gpt61Sol = rates(2_000_000, 2_000_000, 2_000_000, 100_000, 10_000_000);
 
 // source: https://platform.claude.com/docs/en/about-claude/pricing
 // Standard global inference, verified 2026-12-02.
@@ -52,6 +57,7 @@ const priced: readonly (readonly [ModelSpec, ModelPrice])[] = [
   [openrouter("google/gemma-4-26b-a4b-it:free"), free],
   [openrouter("nvidia/nemotron-3-ultra-550b-a55b:free"), free],
   // source: https://openrouter.ai/api/v1/models (read 2026-12-05). Cache writes round up.
+  [openai("gpt-6.1-sol"), gpt61Sol],
   [openrouter("google/gemini-4-hydrogen"), rates(1_500_000, 83_334, 83_334, 75_000, 7_500_000)],
 ];
 

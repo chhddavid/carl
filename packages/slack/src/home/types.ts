@@ -1,7 +1,7 @@
 import type { MemberId, MicroUsd, ModelSpec } from "@carl/core";
 
 /** Providers whose keys a self-hosted workspace can save from App Home. */
-export type KeyProvider = "anthropic" | "openrouter";
+export type KeyProvider = "anthropic" | "openai" | "openrouter";
 
 export interface ModelHome {
   readonly current: ModelSpec;
