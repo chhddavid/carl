@@ -1,16 +1,26 @@
 <div align="center">
-  <img src="apps/web/public/assets/brand/apple-touch-icon-v1.png" alt="Illustrated portrait of Carl" width="128" height="128" />
+  <img src="apps/web/public/assets/brand/og-v1.png" alt="Pixel Carl, the open-source Viktor alternative: Apache 2.0, self-host free, your own AI key" width="720" />
   <h1>Carl</h1>
-  <p><strong>The open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com)</strong></p>
-  <p>An AI coworker that lives in your Slack.</p>
+  <p><strong>An AI coworker that lives in your Slack.</strong><br />
+  The free, open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com).</p>
   <p>
-    <a href="https://hirecarl.com">Hosted: hirecarl.com</a> ·
-    <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
+    <a href="https://github.com/chhddavid/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/chhddavid/carl?style=flat&logo=github" /></a>
+    <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue" /></a>
+    <a href="https://hirecarl.com"><img alt="Hosted at hirecarl.com" src="https://img.shields.io/badge/hosted-hirecarl.com-orange" /></a>
+  </p>
+  <p>
+    <a href="https://hirecarl.com">Add to Slack</a> ·
     <a href="#quick-start">Quick start</a> ·
-    <a href="#contribute">Contribute</a> ·
-    <a href="docs/SCOPE.md">v0.1 scope</a>
+    <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
+    <a href="#contribute">Contribute</a>
   </p>
 </div>
+
+Mention `@Carl` in a Slack thread to ask a question, catch up on a conversation, or hand off real work. Carl replies in the same thread. Carl runs on your own AI key, with no token resale when you self-host.
+
+> Carl is in pre-release.
+
+If Carl is useful, please star the repo. It helps other teams find it.
 
 ## Why Carl
 
@@ -36,8 +46,21 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 
 ## Quick start
 
-- **Hosted:** add Carl to Slack at [hirecarl.com](https://hirecarl.com).
-- **Self-host:** follow the [agent setup guide](apps/agent/README.md), or use the deploy button under [Set up Carl](#set-up-carl).
+**Hosted:** add Carl to Slack at [hirecarl.com](https://hirecarl.com).
+
+**Self-host on Cloudflare:** create your Slack app first (see the [agent setup guide](apps/agent/README.md)), then run:
+
+```sh
+git clone https://github.com/chhddavid/carl.git && cd carl
+pnpm install
+npx wrangler login
+npx wrangler secret put SLACK_SIGNING_SECRET
+npx wrangler secret put SLACK_BOT_TOKEN
+npx wrangler secret put ANTHROPIC_API_KEY
+pnpm run deploy
+```
+
+Or use the deploy button under [Set up Carl](#set-up-carl).
 
 ## What Carl does
 
@@ -48,10 +71,6 @@ You can also [schedule a reminder or recurring task](apps/agent/README.md#schedu
 > Carl is in pre-release.
 
 ## Try it
-
-<!-- Placeholder: replace the line below with the demo GIF. -->
-
-_Demo GIF: not recorded yet._
 
 These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the parts in `<angle brackets>`.
 
@@ -124,6 +143,12 @@ See the [contribution guide](CONTRIBUTING.md) for pull requests and the [archite
 | `packages/billing`, `packages/metering` | Prepaid credits, spend limits, prices, and the usage ledger             |
 | `packages/db`, `packages/config`        | D1 schema and migrations, plus environment validation                   |
 | `packages/testing`                      | Shared fixtures and fakes                                               |
+
+## Built in the open
+
+Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is Apache 2.0 and stays that way. Hosted version: [hirecarl.com](https://hirecarl.com).
+
+[![Star history chart](https://api.star-history.com/svg?repos=chhddavid/carl&type=Date)](https://star-history.com/#chhddavid/carl&Date)
 
 ## License
 
