@@ -3,6 +3,9 @@ import { DurableObjectOAuthClientProvider } from "agents/mcp/do-oauth-client-pro
 import { z } from "zod";
 import type { McpCrypto } from "./crypto.js";
 
+/** The error for a rejected bearer key, matched after the SDK stores it as text. */
+export const keyRejected = "The server rejected the API key.";
+
 type Tokens = Parameters<DurableObjectOAuthClientProvider["saveTokens"]>[0];
 type ClientInformation = Parameters<DurableObjectOAuthClientProvider["saveClientInformation"]>[0];
 
@@ -168,7 +171,7 @@ export class EncryptedMcpOAuthProvider extends DurableObjectOAuthClientProvider 
   }
 
   override async redirectToAuthorization(url: URL) {
-    if (this.bearer(this.serverId)) throw new ValidationError("Tavily rejected the API key.");
+    if (this.bearer(this.serverId)) throw new ValidationError(keyRejected);
     const state = url.searchParams.get("state");
     const challenge = url.searchParams.get("code_challenge");
     if (state && challenge && !this.retired) {

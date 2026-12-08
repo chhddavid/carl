@@ -145,6 +145,18 @@ it("trims the memory list first to stay within Slack's block limit", () => {
   expect(blocks).toHaveLength(HOME_BLOCK_LIMIT);
 });
 
+it("lists the presets that aren't connected yet with their connect commands", () => {
+  const connected = state({
+    connections: { mcp: [{ name: "Notion", status: "active" }], github: false },
+  });
+  const text = json(view(connected).blocks);
+  expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
+  expect(text).toContain("Atlassian (`connect atlassian`).");
+  expect(text).not.toContain("connect notion");
+  const unconfigured = state({ connections: { mcp: undefined, github: false } });
+  expect(json(view(unconfigured).blocks)).not.toContain("Presets:");
+});
+
 it("lists no facts as an empty memory and an unconfigured MCP plainly", () => {
   const text = json(
     view(
