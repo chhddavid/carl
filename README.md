@@ -16,6 +16,10 @@
   </p>
 </div>
 
+<p align="center">
+  <img src="docs/assets/carl-demo.gif" alt="Short launch video: give Carl any job, shown as a list of jobs such as reports, outreach, bugs and ops" width="720" />
+</p>
+
 Mention `@Carl` in a Slack thread to ask a question, catch up on a conversation, or hand off real work. Carl replies in the same thread. Carl runs on your own AI key, with no token resale when you self-host.
 
 > Carl is in pre-release.
