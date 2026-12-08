@@ -14,6 +14,7 @@ const statuses = z.object({
   error: z
     .enum([
       "not-allowed",
+      "region",
       "slack-state",
       "slack-denied",
       "slack-oauth",

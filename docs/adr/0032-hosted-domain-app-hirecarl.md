@@ -6,7 +6,7 @@
 
 ## Context
 
-Hosted Carl runs as two Workers, `carl-web` (control plane) and `carl-agent-hosted` (Slack ingress and agent), in one Cloudflare account. The `hirecarl.com` zone lives in a different Cloudflare account, and the apex serves the marketing site from Cloudflare Pages. A Workers custom domain or route can only attach to a zone in the same account as the Worker.
+Hosted Carl runs as two Workers, `heycarl-web` (control plane) and `carl-agent-hosted` (Slack ingress and agent), in one Cloudflare account. The `hirecarl.com` zone lives in a different Cloudflare account, and the apex serves the marketing site from Cloudflare Pages. A Workers custom domain or route can only attach to a zone in the same account as the Worker.
 
 Every public URL in the code comes from configuration, so no code change is needed to move domains:
 
@@ -27,7 +27,7 @@ Production configuration:
 
 | Worker | Variable | Value |
 | --- | --- | --- |
-| `carl-web` | `BETTER_AUTH_URL` | `https://app.hirecarl.com` |
+| `heycarl-web` | `BETTER_AUTH_URL` | `https://app.hirecarl.com` |
 | `carl-agent-hosted` | `CARL_WEB_URL` | `https://app.hirecarl.com` |
 | `carl-agent-hosted` | `CARL_AGENT_URL` | `https://app.hirecarl.com` |
 

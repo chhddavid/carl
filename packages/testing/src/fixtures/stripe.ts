@@ -7,6 +7,7 @@ export function stripeCheckoutEvent(fields: {
   amountCents?: number;
   type?: string;
   paymentStatus?: string;
+  product?: string;
 }) {
   return {
     id: fields.eventId,
@@ -19,6 +20,7 @@ export function stripeCheckoutEvent(fields: {
         currency: "usd",
         payment_status: fields.paymentStatus ?? "paid",
         amount_subtotal: fields.amountCents ?? 1_000,
+        metadata: { product: fields.product ?? "carl" },
       },
     },
   };

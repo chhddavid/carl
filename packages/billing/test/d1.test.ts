@@ -236,7 +236,9 @@ it("rejects invalid signatures and malformed signed events", async () => {
   expect((await handleStripeWebhook(new Request(url), webhook)).status).toBe(400);
   expect((await deliver("not-json")).status).toBe(400);
   expect((await deliver({ ...event, id: "" })).status).toBe(400);
-  expect((await deliver({ ...event, data: { object: {} } })).status).toBe(400);
+  expect(
+    (await deliver({ ...event, data: { object: { metadata: { product: "carl" } } } })).status,
+  ).toBe(400);
   expect(
     (
       await deliver(

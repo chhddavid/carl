@@ -2,7 +2,7 @@ import type { LanguageModel, LanguageModelUsage } from "ai";
 import type { WorkspaceId } from "./ids.js";
 import type { MicroUsd } from "./money.js";
 
-export type ModelProvider = "anthropic" | "openai" | "google" | "openrouter";
+export type ModelProvider = "anthropic" | "bedrock" | "openai" | "google" | "openrouter";
 
 export interface ModelSpec {
   readonly provider: ModelProvider;

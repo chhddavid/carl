@@ -2,8 +2,14 @@ import { UpstreamError, ValidationError, orgId, usd } from "@carl/core";
 import { createDb } from "@carl/db";
 import { env } from "cloudflare:workers";
 import Stripe from "stripe";
-import { expect, it, vi } from "vitest";
-import { createCreditCheckout, ensureStripeCustomer } from "../src/index.js";
+import { beforeAll, expect, it, vi } from "vitest";
+import {
+  createCreditCheckout,
+  ensureStripeCustomer,
+  isBlockedCheckoutCountry,
+  normalizeCountryCode,
+  requestCountry,
+} from "../src/index.js";
 
 const stripe = new Stripe("sk_test_fixture", { httpClient: Stripe.createFetchHttpClient() });
 const org = orgId.parse("checkout");
@@ -13,28 +19,82 @@ const checkout = {
   pack: usd(25),
   successUrl: "https://example.test/app?checkout=success",
   cancelUrl: "https://example.test/app?checkout=cancelled",
+  ipCountry: "us",
 };
+const db = () => createDb(env.DB);
 
-it("sends an exact credit pack with a fresh request key", async () => {
-  const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
-    url: "https://checkout.stripe.com/c/pay/fixture",
-  } as Stripe.Response<Stripe.Checkout.Session>);
+function customerWith(address: { country: string | null } | null, deleted = false) {
+  return vi
+    .spyOn(stripe.customers, "retrieve")
+    .mockResolvedValue({ id: "cus_fixture", address, ...(deleted && { deleted }) } as never);
+}
+
+async function attempts() {
+  const rows = await env.DB.prepare(
+    "SELECT outcome, ip_country, billing_country, stripe_session_id FROM checkout_attempts WHERE org_id = ? ORDER BY created_at, rowid",
+  )
+    .bind(org)
+    .all();
+  await env.DB.prepare("DELETE FROM checkout_attempts").run();
+  return rows.results;
+}
+
+beforeAll(async () => {
+  await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(org, 0).run();
+});
+
+it("reads the visitor country from Cloudflare and blocks only the UAE", () => {
+  const withCf = new Request("https://example.test", { cf: { country: "AE" } });
+  expect(requestCountry(withCf)).toBe("AE");
+  expect(
+    requestCountry(new Request("https://example.test", { headers: { "cf-ipcountry": "gb" } })),
+  ).toBe("GB");
+  expect(
+    requestCountry(new Request("https://example.test", { headers: { "cf-ipcountry": "XX" } })),
+  ).toBeNull();
+  expect(requestCountry(new Request("https://example.test"))).toBeNull();
+  expect(normalizeCountryCode(" ae ")).toBe("AE");
+  expect(normalizeCountryCode("UAE")).toBeNull();
+  expect(normalizeCountryCode(undefined)).toBeNull();
+  expect(isBlockedCheckoutCountry("ae")).toBe(true);
+  expect(isBlockedCheckoutCountry("SA")).toBe(false);
+  expect(isBlockedCheckoutCountry(null)).toBe(false);
+});
+
+it("creates a tagged credit pack session with a fresh request key and records it", async () => {
+  const retrieve = customerWith(null);
+  let count = 0;
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(() => {
+    count += 1;
+    return Promise.resolve({
+      id: `cs_fixture_${String(count)}`,
+      url: "https://checkout.stripe.com/c/pay/fixture",
+    } as Stripe.Response<Stripe.Checkout.Session>);
+  });
   try {
-    expect(await createCreditCheckout(stripe, checkout)).toBe(
-      "https://checkout.stripe.com/c/pay/fixture",
-    );
-    await createCreditCheckout(stripe, checkout);
+    expect(await createCreditCheckout(stripe, db(), checkout, () => 1)).toEqual({
+      kind: "created",
+      url: "https://checkout.stripe.com/c/pay/fixture",
+    });
+    await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: null }, () => 2);
+    const metadata = { org_id: org, product: "carl", ip_country: "US" };
     expect(create.mock.calls[0]?.[0]).toEqual({
       mode: "payment",
       customer: checkout.customerId,
-      metadata: { org_id: org },
+      metadata,
       client_reference_id: org,
-      payment_intent_data: { setup_future_usage: "off_session" },
+      billing_address_collection: "required",
+      customer_update: { address: "auto" },
+      payment_intent_data: {
+        setup_future_usage: "off_session",
+        statement_descriptor_suffix: "CARL",
+        metadata,
+      },
       line_items: [
         {
           price_data: {
             currency: "usd",
-            product_data: { name: "Carl credits ($25)" },
+            product_data: { name: "Carl credits ($25)", metadata: { product: "carl" } },
             unit_amount: 2500,
           },
           quantity: 1,
@@ -43,44 +103,111 @@ it("sends an exact credit pack with a fresh request key", async () => {
       success_url: checkout.successUrl,
       cancel_url: checkout.cancelUrl,
     });
+    expect(create.mock.calls[1]?.[0]?.metadata).toEqual({ ...metadata, ip_country: "unknown" });
     expect(typeof create.mock.calls[0]?.[1]?.idempotencyKey).toBe("string");
     expect(create.mock.calls[0]?.[1]?.idempotencyKey).not.toBe(
       create.mock.calls[1]?.[1]?.idempotencyKey,
     );
+    expect(await attempts()).toEqual([
+      {
+        outcome: "created",
+        ip_country: "US",
+        billing_country: null,
+        stripe_session_id: "cs_fixture_1",
+      },
+      {
+        outcome: "created",
+        ip_country: null,
+        billing_country: null,
+        stripe_session_id: "cs_fixture_2",
+      },
+    ]);
   } finally {
     create.mockRestore();
+    retrieve.mockRestore();
+  }
+});
+
+it("refuses a UAE IP or billing address before creating a session", async () => {
+  const create = vi.spyOn(stripe.checkout.sessions, "create");
+  let retrieve = customerWith({ country: "AE" });
+  try {
+    expect(
+      await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: "AE" }, () => 1),
+    ).toEqual({ kind: "blocked", reason: "ip_country" });
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(await createCreditCheckout(stripe, db(), checkout, () => 2)).toEqual({
+      kind: "blocked",
+      reason: "billing_country",
+    });
+    expect(create).not.toHaveBeenCalled();
+    retrieve.mockRestore();
+    retrieve = customerWith({ country: "AE" }, true);
+    create.mockResolvedValue({
+      id: "cs_deleted",
+      url: "https://checkout.stripe.com/c/pay/deleted",
+    } as Stripe.Response<Stripe.Checkout.Session>);
+    expect((await createCreditCheckout(stripe, db(), checkout, () => 3)).kind).toBe("created");
+    expect(create).toHaveBeenCalledOnce();
+    expect(await attempts()).toEqual([
+      {
+        outcome: "blocked_ip_country",
+        ip_country: "AE",
+        billing_country: null,
+        stripe_session_id: null,
+      },
+      {
+        outcome: "blocked_billing_country",
+        ip_country: "US",
+        billing_country: "AE",
+        stripe_session_id: null,
+      },
+      {
+        outcome: "created",
+        ip_country: "US",
+        billing_country: null,
+        stripe_session_id: "cs_deleted",
+      },
+    ]);
+  } finally {
+    create.mockRestore();
+    retrieve.mockRestore();
   }
 });
 
 it("rejects an unsupported pack and a missing Stripe URL", async () => {
+  const retrieve = customerWith(null);
   const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+    id: "cs_no_url",
     url: null,
   } as Stripe.Response<Stripe.Checkout.Session>);
   try {
-    await expect(createCreditCheckout(stripe, { ...checkout, pack: usd(15) })).rejects.toThrow(
-      ValidationError,
-    );
+    await expect(
+      createCreditCheckout(stripe, db(), { ...checkout, pack: usd(15) }),
+    ).rejects.toThrow(ValidationError);
     expect(create).not.toHaveBeenCalled();
-    await expect(createCreditCheckout(stripe, checkout)).rejects.toThrow(UpstreamError);
+    await expect(createCreditCheckout(stripe, db(), checkout)).rejects.toThrow(UpstreamError);
+    expect(await attempts()).toEqual([]);
   } finally {
     create.mockRestore();
+    retrieve.mockRestore();
   }
 });
 
 it("creates a customer with an org-specific key and reuses the persisted ID", async () => {
-  const db = createDb(env.DB);
+  const fresh = orgId.parse("customer");
   const create = vi.spyOn(stripe.customers, "create").mockResolvedValue({
     id: "cus_fixture",
   } as Stripe.Response<Stripe.Customer>);
   const email = "fixture@example.test";
   try {
-    await expect(ensureStripeCustomer(stripe, db, org, email)).rejects.toThrow(ValidationError);
-    await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(org, 0).run();
-    expect(await ensureStripeCustomer(stripe, db, org, email)).toBe("cus_fixture");
-    expect(await ensureStripeCustomer(stripe, db, org, email)).toBe("cus_fixture");
+    await expect(ensureStripeCustomer(stripe, db(), fresh, email)).rejects.toThrow(ValidationError);
+    await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(fresh, 0).run();
+    expect(await ensureStripeCustomer(stripe, db(), fresh, email)).toBe("cus_fixture");
+    expect(await ensureStripeCustomer(stripe, db(), fresh, email)).toBe("cus_fixture");
     expect(create).toHaveBeenCalledExactlyOnceWith(
-      { email, metadata: { org_id: org } },
-      { idempotencyKey: `carl-customer:${org}` },
+      { email, metadata: { org_id: fresh, product: "carl" } },
+      { idempotencyKey: `carl-customer:${fresh}` },
     );
   } finally {
     create.mockRestore();

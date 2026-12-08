@@ -69,6 +69,7 @@ import { workspaceAdmins } from "./wiring/admins.js";
 import { agentConfig, agentLogger } from "./wiring/config.js";
 import { selfHostGeneration } from "./wiring/knowledge-install.js";
 import { modeServices } from "./wiring/mode.js";
+import { bedrockCredentials } from "./wiring/model.js";
 import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
 import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
 import { WorkspaceContext } from "./workspace-context.js";
@@ -266,8 +267,10 @@ export class WorkspaceAgent extends Agent<Env> {
         configuredModel: { provider: config.MODEL_PROVIDER, id: config.MODEL_ID },
         environmentKeys: {
           anthropic: Boolean(config.ANTHROPIC_API_KEY),
+          bedrock: bedrockCredentials(config) !== undefined,
+          google: Boolean(config.GOOGLE_GENERATIVE_AI_API_KEY),
           openai: Boolean(config.OPENAI_API_KEY),
-          openrouter: Boolean(config.OPENROUTER_API_KEY),
+          openrouter: config.CARL_MODE !== "hosted" && Boolean(config.OPENROUTER_API_KEY),
         },
         settings: new WorkspaceSettings(this.sql.bind(this)),
         crypto: config.secretsKey === undefined ? undefined : new McpCrypto(config.secretsKey),

@@ -44,13 +44,24 @@
   "env": {
     "hosted": {
       "triggers": { "crons": ["*/15 * * * *"] },
+      // The web Worker serves the rest of app.hirecarl.com.
+      "routes": [
+        { "pattern": "app.hirecarl.com/slack/events", "zone_name": "hirecarl.com" },
+        { "pattern": "app.hirecarl.com/slack/interactivity", "zone_name": "hirecarl.com" },
+        { "pattern": "app.hirecarl.com/mcp/*", "zone_name": "hirecarl.com" },
+      ],
       "vars": {
         "CARL_MODE": "hosted",
-        // Default hosted model. Set OPENAI_BASE_URL for an OpenAI-compatible host; admins can pick any priced
-        // model with a platform key in App Home. Set OPENAI_API_KEY as a secret.
+        // Default hosted model. Set OPENAI_BASE_URL for an OpenAI-compatible host such as Azure
+        // OpenAI; admins can pick any priced model with a platform key in App Home. Set
+        // OPENAI_API_KEY as a secret. Claude runs on Bedrock (AWS_ACCESS_KEY_ID +
+        // AWS_SECRET_ACCESS_KEY, or AWS_BEARER_TOKEN_BEDROCK) and Gemini on the Gemini API
+        // (GOOGLE_GENERATIVE_AI_API_KEY), also secrets.
         "MODEL_PROVIDER": "openai",
         "MODEL_ID": "gpt-6.1-sol",
         "MAX_OUTPUT_TOKENS": 4096,
+        // Published hosted fee in basis points (20%). Keep it equal to apps/web.
+        "CARL_FEE_BPS": "2000",
       },
       "d1_databases": [
         {

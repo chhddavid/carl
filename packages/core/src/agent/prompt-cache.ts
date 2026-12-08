@@ -3,7 +3,8 @@ import type { ThreadRef } from "../ids.js";
 import type { ModelSpec } from "../model.js";
 
 // Five-minute TTL, which is what metering prices cache writes at.
-// Both @ai-sdk/anthropic and @openrouter/ai-sdk-provider read `anthropic.cacheControl`.
+// @ai-sdk/anthropic, its Bedrock wrapper and @openrouter/ai-sdk-provider read
+// `anthropic.cacheControl`.
 const breakpoint = { anthropic: { cacheControl: { type: "ephemeral" } } };
 
 type ProviderOptions = NonNullable<SystemModelMessage["providerOptions"]>;
@@ -30,6 +31,8 @@ export async function threadSessionId(ref: ThreadRef): Promise<string> {
 export function promptCache(spec: ModelSpec, sessionId: string): PromptCache {
   const anthropicModel =
     spec.provider === "anthropic" ||
+    // Every Bedrock model Carl prices is Claude through the Anthropic Messages API.
+    spec.provider === "bedrock" ||
     (spec.provider === "openrouter" && spec.id.startsWith("anthropic/"));
   return {
     breakpoints: anthropicModel,

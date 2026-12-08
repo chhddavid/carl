@@ -1,4 +1,4 @@
-import { createCreditCheckout, ensureStripeCustomer } from "@carl/billing";
+import { createCreditCheckout, ensureStripeCustomer, requestCountry } from "@carl/billing";
 import { CREDIT_PACKS } from "@carl/config";
 import { ConfigError, microUsd } from "@carl/core";
 import { Hono } from "hono";
@@ -72,14 +72,21 @@ export function createWebApp(deps: Dependencies) {
     const client = stripe();
     const orgId = session.org.id;
     const customerId = await ensureStripeCustomer(client, db, orgId, session.email);
-    const url = await createCreditCheckout(client, {
-      orgId,
-      customerId,
-      pack: pack.data,
-      successUrl: `${origin}/app?checkout=success`,
-      cancelUrl: `${origin}/app?checkout=cancelled`,
-    });
-    return context.redirect(url, 303);
+    const result = await createCreditCheckout(
+      client,
+      db,
+      {
+        orgId,
+        customerId,
+        pack: pack.data,
+        successUrl: `${origin}/app?checkout=success`,
+        cancelUrl: `${origin}/app?checkout=cancelled`,
+        ipCountry: requestCountry(context.req.raw),
+      },
+      deps.now,
+    );
+    if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
+    return context.redirect(result.url, 303);
   });
 
   app.route("/slack", slackRoutes(deps.now));

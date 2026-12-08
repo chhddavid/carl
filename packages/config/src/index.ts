@@ -54,6 +54,15 @@ function envInteger(min: number, max: number) {
 
 const feeBps = envInteger(0, 10_000).pipe(z.number().refine(coversStripeFee));
 const optionalHttpsUrl = optionalSecret.pipe(z.url({ protocol: /^https$/ }).optional());
+// Bedrock region the global inference profiles are called from.
+const awsRegion = optionalSecret
+  .pipe(
+    z
+      .string()
+      .regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/)
+      .optional(),
+  )
+  .transform((region) => region ?? "us-east-1");
 
 const githubAppId = optionalSecret.pipe(
   z
@@ -183,15 +192,40 @@ const agentEnv = z.intersection(
     z
       .object({
         CARL_MODE: mode,
-        MODEL_PROVIDER: z.enum(["anthropic", "openai", "openrouter"]).default("anthropic"),
+        MODEL_PROVIDER: z
+          .enum(["anthropic", "bedrock", "google", "openai", "openrouter"])
+          .default("anthropic"),
         MODEL_ID: secret.default(DEFAULT_MODEL_ID),
         ANTHROPIC_API_KEY: optionalSecret,
         OPENAI_API_KEY: optionalSecret,
         OPENROUTER_API_KEY: optionalSecret,
+        // Amazon Bedrock: an API key, or an IAM access key pair.
+        AWS_BEARER_TOKEN_BEDROCK: optionalSecret,
+        AWS_ACCESS_KEY_ID: optionalSecret,
+        AWS_SECRET_ACCESS_KEY: optionalSecret,
+        AWS_REGION: awsRegion,
+        GOOGLE_GENERATIVE_AI_API_KEY: optionalSecret,
       })
       .superRefine((env, context) => {
+        if (Boolean(env.AWS_ACCESS_KEY_ID) !== Boolean(env.AWS_SECRET_ACCESS_KEY)) {
+          const missing = env.AWS_ACCESS_KEY_ID ? "AWS_SECRET_ACCESS_KEY" : "AWS_ACCESS_KEY_ID";
+          context.addIssue({
+            code: "custom",
+            path: [missing],
+            message: "AWS access keys need both the ID and the secret",
+          });
+        }
+        if (env.CARL_MODE === "hosted" && env.MODEL_PROVIDER === "openrouter") {
+          context.addIssue({
+            code: "custom",
+            path: ["MODEL_PROVIDER"],
+            message: "Hosted Carl does not route through OpenRouter",
+          });
+        }
         const requiredKeys = {
           anthropic: "ANTHROPIC_API_KEY",
+          bedrock: env.AWS_ACCESS_KEY_ID ? "AWS_SECRET_ACCESS_KEY" : "AWS_BEARER_TOKEN_BEDROCK",
+          google: "GOOGLE_GENERATIVE_AI_API_KEY",
           openai: env.CARL_MODE === "hosted" ? "OPENAI_API_KEY" : undefined,
           openrouter: "OPENROUTER_API_KEY",
         } satisfies Record<typeof env.MODEL_PROVIDER, keyof typeof env | undefined>;

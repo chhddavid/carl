@@ -57,6 +57,7 @@ export function stripeWebhook(request: Request, env: Bindings) {
   return handleStripeWebhook(request, {
     stripe,
     webhookSecret: config.STRIPE_WEBHOOK_SECRET,
+    logger: billingLogger,
     credit: (orgId, payment) =>
       new HostedBillingGate({
         orgId,

@@ -10,6 +10,7 @@ import type { Route } from "./+types/dashboard.js";
 
 const errors = {
   "not-allowed": "You do not have permission for this action.",
+  region: "Carl credits are not available in your region.",
   "slack-state": "This Slack connection request expired or is invalid. Try again.",
   "slack-denied": "Slack connection cancelled.",
   "slack-oauth": "Could not connect to Slack. Try again.",

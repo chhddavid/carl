@@ -23,7 +23,7 @@ export const modelKeyInput = z
   });
 
 const modelSpec = z.object({
-  provider: z.enum(["anthropic", "openai", "google", "openrouter"]),
+  provider: z.enum(["anthropic", "bedrock", "openai", "google", "openrouter"]),
   id: z.string().min(1).max(200),
 });
 
