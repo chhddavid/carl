@@ -132,3 +132,79 @@ export const checkoutAttempts = sqliteTable(
   },
   (table) => [index("checkout_attempts_org_created_at").on(table.orgId, table.createdAt)],
 );
+
+// Auto top-up settings, one row per organization. Enabling records who consented, and
+// from which IP country when the change came from the web dashboard.
+export const autoTopUps = sqliteTable(
+  "auto_top_ups",
+  {
+    orgId: text("org_id")
+      .primaryKey()
+      .references(() => orgs.id),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    threshold: integer("threshold_micro_usd").notNull(),
+    amount: integer("amount_micro_usd").notNull(),
+    monthlyCap: integer("monthly_cap_micro_usd").notNull(),
+    stoppedReason: text("stopped_reason", {
+      enum: [
+        "declined",
+        "needs_authentication",
+        "card_unavailable",
+        "blocked_region",
+        "unconfirmed",
+        "payment_reversed",
+      ],
+    }),
+    consentedBy: text("consented_by"),
+    consentedAt: integer("consented_at"),
+    consentIpCountry: text("consent_ip_country"),
+    // UTC month (YYYY-MM) whose cap notice was sent, so admins get one per month.
+    capNoticeMonth: text("cap_notice_month"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    check("auto_top_ups_positive", sql`${table.threshold} > 0 AND ${table.amount} > 0`),
+    check("auto_top_ups_cap_covers_amount", sql`${table.monthlyCap} >= ${table.amount}`),
+  ],
+);
+
+// The card saved by the latest Checkout payment, charged off-session by auto top-up.
+export const savedCards = sqliteTable("saved_cards", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => orgs.id),
+  paymentMethodId: text("payment_method_id").notNull(),
+  brand: text("brand"),
+  last4: text("last4"),
+  expMonth: integer("exp_month"),
+  expYear: integer("exp_year"),
+  billingCountry: text("billing_country"),
+  savedAt: integer("saved_at").notNull(),
+});
+
+// One row per off-session charge attempt. `pending` covers the Stripe call and the
+// wait for its webhook, and at most one charge per organization is ever open.
+export const autoTopUpCharges = sqliteTable(
+  "auto_top_up_charges",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    amount: integer("amount_micro_usd").notNull(),
+    month: text("month").notNull(),
+    status: text("status", { enum: ["pending", "credited", "failed", "blocked"] }).notNull(),
+    paymentMethodId: text("payment_method_id").notNull(),
+    paymentIntentId: text("payment_intent_id").unique(),
+    failureCode: text("failure_code"),
+    billingCountry: text("billing_country"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("auto_top_up_charges_one_open")
+      .on(table.orgId)
+      .where(sql`${table.status} = 'pending'`),
+    index("auto_top_up_charges_org_month").on(table.orgId, table.month),
+  ],
+);

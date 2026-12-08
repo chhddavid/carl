@@ -333,6 +333,68 @@ h2 {
   display: grid;
 }
 
+/* Auto top-up */
+.auto-top-up {
+  display: grid;
+  gap: 20px;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+
+.switch input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.amount {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 6px;
+}
+
+.dollar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px;
+  min-height: 46px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--mute);
+}
+
+.dollar input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dollar input:focus {
+  outline: none;
+}
+
+.dollar:focus-within {
+  border-color: var(--accent);
+}
+
 /* Workspaces */
 .workspaces {
   display: grid;
@@ -441,7 +503,8 @@ td.id {
 }
 
 @media (max-width: 480px) {
-  .packs {
+  .packs,
+  .amounts {
     grid-template-columns: 1fr;
   }
 }

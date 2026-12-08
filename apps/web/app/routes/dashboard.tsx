@@ -1,5 +1,5 @@
 import { CREDIT_PACKS } from "@carl/config";
-import { formatUsd } from "@carl/core";
+import { formatUsd, microUsd } from "@carl/core";
 import { useEffect } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
@@ -21,7 +21,24 @@ const errors = {
   "github-conflict": "This GitHub installation is already connected to another organization.",
   "github-none": "No matching installation is accessible to your GitHub account.",
   "github-not-admin": "Ask a GitHub organization owner to link this installation.",
+  "auto-top-up-card": "Buy a credit pack once to save a card, then turn on auto top-up.",
+  "auto-top-up-invalid":
+    "Use whole dollars. Each top-up must be at least the threshold, and the monthly limit at least one top-up.",
 };
+
+const stopReasons = {
+  declined: "Auto top-up turned off because your card was declined.",
+  needs_authentication: "Auto top-up turned off because your bank asked to confirm the payment.",
+  card_unavailable: "Auto top-up turned off because your saved card can no longer be charged.",
+  blocked_region: "Auto top-up turned off: Carl credits are not available in your billing region.",
+  unconfirmed: "Auto top-up turned off because Stripe never confirmed the last charge.",
+  payment_reversed: "Auto top-up turned off because a payment was refunded or disputed.",
+};
+
+const cardName = (brand: string | null) =>
+  brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : "card";
+
+const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.00$/, "");
 
 export function loader({ request, context }: Route.LoaderArgs) {
   return appPage(request, context.get(servicesContext)());
@@ -119,6 +136,81 @@ function SetupChecklist({
   );
 }
 
+type ActiveOrg = NonNullable<Route.ComponentProps["loaderData"]["active"]>;
+
+function AutoTopUp({ autoTopUp, canInstall }: Pick<ActiveOrg, "autoTopUp" | "canInstall">) {
+  const { card, enabled, stoppedReason, chargedThisMonth, monthlyCap } = autoTopUp;
+  const fields = [
+    { name: "threshold", label: "When the balance falls below", value: autoTopUp.threshold },
+    { name: "amount", label: "Add", value: autoTopUp.amount },
+    { name: "monthlyCap", label: "Monthly limit", value: monthlyCap },
+  ];
+  return (
+    <section id="auto-top-up" className="card" aria-labelledby="auto-top-up-title">
+      <div className="card-head">
+        <h2 id="auto-top-up-title" className="eyebrow">
+          Auto top-up
+        </h2>
+        <span className="fine">{enabled ? "On" : "Off"}</span>
+      </div>
+      <p className="fine">
+        {card
+          ? `Charges your saved ${cardName(card.brand)} ending ${card.last4 ?? "----"} when credits run low. ${wholeDollars(chargedThisMonth)} of ${wholeDollars(monthlyCap)} used this month.`
+          : "Buy a credit pack once to save your card. Auto top-up then charges it when credits run low."}
+      </p>
+      {stoppedReason && (
+        <p className="alert danger" role="status">
+          {stopReasons[stoppedReason]} Add credits above, then turn it back on.
+        </p>
+      )}
+      {canInstall ? (
+        <form method="post" action="/billing/auto-top-up" className="auto-top-up">
+          <label className="switch">
+            <input type="checkbox" name="enabled" defaultChecked={enabled} disabled={!card} />
+            <span>Top up automatically</span>
+          </label>
+          <div className="amounts">
+            {fields.map(({ name, label, value }) => (
+              <label key={name} className="amount">
+                <span className="fine">{label}</span>
+                <span className="dollar">
+                  $
+                  <input
+                    type="number"
+                    name={name}
+                    inputMode="numeric"
+                    min={1}
+                    step={1}
+                    required
+                    defaultValue={wholeDollars(value).slice(1)}
+                  />
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="row">
+            <button className="btn ghost" type="submit">
+              Save auto top-up
+            </button>
+            {card && (
+              <button
+                className="btn ghost"
+                type="submit"
+                formAction="/billing/card/remove"
+                formNoValidate
+              >
+                Remove card
+              </button>
+            )}
+          </div>
+        </form>
+      ) : (
+        <p className="fine">An organization owner or admin can change auto top-up.</p>
+      )}
+    </section>
+  );
+}
+
 /** Keep the banner on screen when only its query params are cleared. */
 export function shouldRevalidate({
   currentUrl,
@@ -132,7 +224,7 @@ export function shouldRevalidate({
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
-  const { active, checkout, error, installed, github, slackUrl } = loaderData;
+  const { active, checkout, autotopup, error, installed, github, slackUrl } = loaderData;
   // Banners are one-time feedback: drop their query params so a reload doesn't show them again.
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
@@ -152,6 +244,13 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
       {checkout === "success" && (
         <p className="alert ok" role="status">
           Payment received. Credits will appear once Stripe confirms the payment.
+        </p>
+      )}
+      {autotopup && (
+        <p className="alert ok" role="status">
+          {autotopup === "card-removed"
+            ? "Card removed. Auto top-up is off until you buy a credit pack again."
+            : "Auto top-up settings saved."}
         </p>
       )}
       {checkout === "cancelled" && (
@@ -202,6 +301,7 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
               ))}
             </div>
           </section>
+          <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
           <section className="card" aria-labelledby="workspaces-title">
             <div className="card-head">
               <h2 id="workspaces-title" className="eyebrow">

@@ -9,6 +9,7 @@ type Services = ReturnType<WebEnv["Variables"]["services"]>;
 
 const statuses = z.object({
   checkout: z.enum(["success", "cancelled"]).optional(),
+  autotopup: z.enum(["saved", "card-removed"]).optional(),
   installed: z.literal("1").optional(),
   github: z.literal("linked").optional(),
   error: z
@@ -25,6 +26,8 @@ const statuses = z.object({
       "github-conflict",
       "github-none",
       "github-not-admin",
+      "auto-top-up-card",
+      "auto-top-up-invalid",
     ])
     .optional(),
 });
@@ -35,7 +38,10 @@ const cursor = z.object({
 });
 const slackDestination = z.object({ app: slackAppId, team: workspaceId });
 
-export async function appPage(request: Request, { auth, ledger, installations, github }: Services) {
+export async function appPage(
+  request: Request,
+  { auth, ledger, installations, github, autoTopUps }: Services,
+) {
   const session = await auth.session(request.headers);
   if (!session) return redirect("/");
   const active = session.org;
@@ -43,10 +49,11 @@ export async function appPage(request: Request, { auth, ledger, installations, g
   const parsed = statuses.safeParse(query);
   const status = parsed.success ? parsed.data : {};
   if (!active) return { ...status, active: null, slackUrl: undefined };
-  const [balance, workspaces, repositories] = await Promise.all([
+  const [balance, workspaces, repositories, autoTopUp] = await Promise.all([
     ledger.balance(active.id),
     installations().then((store) => store.listForOrg(active.id)),
     github?.installations.listForOrg(active.id),
+    autoTopUps.view(active.id, Date.now()),
   ]);
   const destination = slackDestination.safeParse(query);
   const slackUrl =
@@ -58,7 +65,13 @@ export async function appPage(request: Request, { auth, ledger, installations, g
   return {
     ...status,
     slackUrl,
-    active: { balance, workspaces, github: repositories, canInstall: active.canInstall },
+    active: {
+      balance,
+      workspaces,
+      github: repositories,
+      canInstall: active.canInstall,
+      autoTopUp,
+    },
   };
 }
 

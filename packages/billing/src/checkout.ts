@@ -27,6 +27,7 @@ const customerRow = z.object({ stripeCustomerId: customerId.nullable() });
 const sessionId = z.string().min(1);
 const customerAddress = z.object({
   deleted: z.literal(true).optional(),
+  email: z.string().nullish(),
   address: z.object({ country: z.string().nullish() }).nullish(),
 });
 
@@ -35,10 +36,17 @@ const customerAddress = z.object({
 export const STRIPE_PRODUCT_TAG = "carl";
 export const STATEMENT_DESCRIPTOR_SUFFIX = "CARL";
 
-async function billingCountry(stripe: Stripe, id: string): Promise<string | null> {
+/** The billing country and receipt email Stripe keeps for a customer. */
+export async function stripeCustomerDetails(
+  stripe: Stripe,
+  id: string,
+): Promise<{ readonly country: string | null; readonly email: string | null }> {
   const customer = customerAddress.safeParse(await stripe.customers.retrieve(id));
-  if (!customer.success || customer.data.deleted) return null;
-  return normalizeCountryCode(customer.data.address?.country);
+  if (!customer.success || customer.data.deleted) return { country: null, email: null };
+  return {
+    country: normalizeCountryCode(customer.data.address?.country),
+    email: customer.data.email ?? null,
+  };
 }
 
 // Refuses blocked countries before any Checkout Session exists, and records every
@@ -74,7 +82,7 @@ export async function createCreditCheckout(
     await record("blocked_ip_country", null);
     return { kind: "blocked", reason: "ip_country" };
   }
-  const billing = await billingCountry(stripe, customerId);
+  const { country: billing } = await stripeCustomerDetails(stripe, customerId);
   if (isBlockedCheckoutCountry(billing)) {
     await record("blocked_billing_country", billing);
     return { kind: "blocked", reason: "billing_country" };
