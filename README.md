@@ -1,14 +1,45 @@
 <div align="center">
   <img src="apps/web/public/assets/brand/apple-touch-icon-v1.png" alt="Illustrated portrait of Carl" width="128" height="128" />
   <h1>Carl</h1>
-  <p><strong>Open-source AI coworker for Slack</strong></p>
+  <p><strong>The open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com)</strong></p>
+  <p>An AI coworker that lives in your Slack.</p>
   <p>
-    <a href="#try-it">Try it</a> ·
-    <a href="#set-up-carl">Set up Carl</a> ·
+    <a href="https://hirecarl.com">Hosted: hirecarl.com</a> ·
+    <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
+    <a href="#quick-start">Quick start</a> ·
     <a href="#contribute">Contribute</a> ·
     <a href="docs/SCOPE.md">v0.1 scope</a>
   </p>
 </div>
+
+## Why Carl
+
+- **Open source.** Apache 2.0. Read the code, change it, run it yourself.
+- **Self-host for free.** Deploy to your own Cloudflare account and pay only for what you use.
+- **Predictable cost.** Bring your own AI key, or use the hosted version with managed AI billed at cost plus 20%.
+
+## Carl vs Viktor
+
+Viktor facts come from viktor.com as of December 2026. "Not public" means the site does not say.
+
+| | Carl | Viktor |
+| --- | --- | --- |
+| Source code | Open source, Apache 2.0 | Not public |
+| Self-hosting | Yes, on Cloudflare | Not public |
+| Bring your own AI key | Yes | Not public |
+| Managed AI pricing | At cost plus 20% | Credit plans, listed on viktor.com/pricing |
+| Where it lives | Slack | Slack, Microsoft Teams, web app |
+| Integrations | MCP connections, such as Linear and Tavily | 9,800+ tools, per viktor.com |
+| Writes code and opens pull requests | Yes, with the coding add-on | Yes |
+| Scheduled and recurring tasks | Yes | Yes |
+| Maturity | Pre-release | Production |
+
+## Quick start
+
+- **Hosted:** add Carl to Slack at [hirecarl.com](https://hirecarl.com).
+- **Self-host:** follow the [agent setup guide](apps/agent/README.md), or use the deploy button under [Set up Carl](#set-up-carl).
+
+## What Carl does
 
 Mention `@Carl` in a Slack thread to ask a question or catch up on the conversation. Carl replies in the same thread.
 
