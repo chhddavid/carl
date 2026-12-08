@@ -3,7 +3,7 @@ import type { ModelSpec, PriceQuote } from "@carl/core";
 import { actualModelCost, maxModelCost, sandboxMaxCost } from "./cost.js";
 import type { ModelPrice, TokenRates } from "./cost.js";
 
-export const PRICE_TABLE_VERSION = "2026-12-08.2";
+export const PRICE_TABLE_VERSION = "2026-12-08.3";
 export const DEFAULT_MODEL_ID = "claude-sonnet-5-5";
 
 function rates(
@@ -27,9 +27,12 @@ const free = rates(0, 0, 0, 0, 0);
 const anthropic = (id: string): ModelSpec => ({ provider: "anthropic", id });
 const openrouter = (id: string): ModelSpec => ({ provider: "openrouter", id });
 const openai = (id: string): ModelSpec => ({ provider: "openai", id });
+const bedrock = (id: string): ModelSpec => ({ provider: "bedrock", id });
+const google = (id: string): ModelSpec => ({ provider: "google", id });
 
-// GPT-6.1 Sol list price per million tokens: $2 input, $0.10 cached input, $10 output.
-// Azure OpenAI global standard bills the same rates. OpenAI has no cache-write premium.
+// source: https://developers.openai.com/api/docs/pricing (standard tier, short context up
+// to 272K input tokens), verified 2026-12-08: $2 input, $0.10 cached input, $10 output per
+// million tokens. OpenAI has no cache-write premium.
 const gpt61Sol = rates(2_000_000, 2_000_000, 2_000_000, 100_000, 10_000_000);
 
 // source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -42,11 +45,26 @@ const haiku: ModelPrice = {
 };
 const fable = rates(8_000_000, 10_000_000, 16_000_000, 200_000, 40_000_000);
 
+// source: https://aistudio.google.com/docs/pricing (Gemini API, paid Standard tier), verified
+// 2026-12-08. Gemini caches implicitly: a cache write costs the input price, a read is listed as
+// "context caching". No prompt-length tiers are listed for these models.
+const geminiCarbon = rates(4_000_000, 4_000_000, 4_000_000, 200_000, 20_000_000);
+const geminiHydrogen = rates(1_500_000, 1_500_000, 1_500_000, 75_000, 7_500_000);
+
 const priced: readonly (readonly [ModelSpec, ModelPrice])[] = [
   [anthropic("claude-opus-5-5"), opus],
   [anthropic(DEFAULT_MODEL_ID), sonnet],
   [anthropic("claude-haiku-5-5"), haiku],
   [anthropic("claude-fable-5-2"), fable],
+  // source: https://aws.amazon.com/bedrock/pricing/ (Anthropic, Standard tier, Global cross-Region
+  // inference), verified 2026-12-08 in the AWS Price List API
+  // (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/us-east-1/index.json).
+  // Global rates equal Anthropic's list prices. Geo (us., eu.) and in-Region IDs cost 10% more,
+  // so only global inference profiles are priced.
+  [bedrock("global.anthropic.claude-opus-5-5"), opus],
+  [bedrock("global.anthropic.claude-sonnet-5-5"), sonnet],
+  [bedrock("global.anthropic.claude-haiku-5-5"), haiku],
+  [bedrock("global.anthropic.claude-fable-5-2"), fable],
   // source: https://openrouter.ai/api/v1/models (read 2026-12-07), same as https://platform.claude.com/docs/en/about-claude/pricing
   [openrouter("anthropic/claude-opus-5.5"), opus],
   [openrouter("anthropic/claude-sonnet-5.5"), sonnet],
@@ -59,6 +77,8 @@ const priced: readonly (readonly [ModelSpec, ModelPrice])[] = [
   // source: https://openrouter.ai/api/v1/models (read 2026-12-05). Cache writes round up.
   [openai("gpt-6.1-sol"), gpt61Sol],
   [openrouter("google/gemini-4-hydrogen"), rates(1_500_000, 83_334, 83_334, 75_000, 7_500_000)],
+  [google("gemini-4-carbon"), geminiCarbon],
+  [google("gemini-4-hydrogen"), geminiHydrogen],
 ];
 
 const tableKey = (spec: ModelSpec) => `${spec.provider}:${spec.id}`;

@@ -22,7 +22,7 @@ Use Node 22.22 or newer. Install the workspace dependencies from the repository 
    stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded --forward-to http://localhost:5173/webhooks/stripe
    ```
 
-   Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (for example, `1000`) in both Workers.
+   Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (hosted production uses `2000`, a 20% fee) in both Workers.
 
 3. Apply the D1 migrations from the repo root, then start each Worker in its own terminal. Set `<web-tunnel-host>` to the hostname without `https://`.
 

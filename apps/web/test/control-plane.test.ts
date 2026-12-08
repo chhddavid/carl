@@ -103,10 +103,10 @@ async function signIn(name: string, priorCookie?: string) {
   return { cookie, org: session.org.id };
 }
 
-function startCheckout(cookie: string, pack: string, requestOrigin = origin) {
+function startCheckout(cookie: string, pack: string, requestOrigin = origin, country = "US") {
   return send("/billing/checkout", {
     method: "POST",
-    headers: { Origin: requestOrigin, Cookie: cookie },
+    headers: { Origin: requestOrigin, Cookie: cookie, "cf-ipcountry": country },
     body: new URLSearchParams({ pack }),
   });
 }
@@ -242,6 +242,9 @@ it("creates one customer and credits a paid Checkout session once", async () => 
       customerKeys.push(request.headers.get("Idempotency-Key"));
       return HttpResponse.json({ id: "cus_fixture" });
     }),
+    http.get("https://api.stripe.com/v1/customers/cus_fixture", () =>
+      HttpResponse.json({ id: "cus_fixture", object: "customer", address: null }),
+    ),
     http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
       const fields = await request.formData();
       expect(Object.fromEntries(fields)).toEqual({
@@ -250,10 +253,19 @@ it("creates one customer and credits a paid Checkout session once", async () => 
         "line_items[0][price_data][currency]": "usd",
         "line_items[0][price_data][unit_amount]": "2500",
         "line_items[0][price_data][product_data][name]": "Carl credits ($25)",
+        "line_items[0][price_data][product_data][metadata][product]": "carl",
         client_reference_id: org,
         customer: "cus_fixture",
+        billing_address_collection: "required",
+        "customer_update[address]": "auto",
         "payment_intent_data[setup_future_usage]": "off_session",
+        "payment_intent_data[statement_descriptor_suffix]": "CARL",
+        "payment_intent_data[metadata][org_id]": org,
+        "payment_intent_data[metadata][product]": "carl",
+        "payment_intent_data[metadata][ip_country]": "US",
         "metadata[org_id]": org,
+        "metadata[product]": "carl",
+        "metadata[ip_country]": "US",
         success_url: `${origin}/app?checkout=success`,
         cancel_url: `${origin}/app?checkout=cancelled`,
       });
@@ -271,6 +283,7 @@ it("creates one customer and credits a paid Checkout session once", async () => 
         amount_subtotal: Number(fields.get("line_items[0][price_data][unit_amount]")),
         currency,
         payment_status: "unpaid",
+        metadata: { product: "carl" },
         url: `https://checkout.stripe.com/c/pay/${id}`,
       };
       sessions.push(session);
@@ -301,6 +314,97 @@ it("creates one customer and credits a paid Checkout session once", async () => 
   }
   expect(await ledger.balance(org)).toBe(25_000_000);
   expect(await ledger.entries(org, {})).toHaveLength(1);
+  const attempts = await env.DB.prepare(
+    "SELECT outcome, ip_country, stripe_session_id FROM checkout_attempts WHERE org_id = ? ORDER BY stripe_session_id",
+  )
+    .bind(org)
+    .all();
+  expect(attempts.results).toEqual([
+    { outcome: "created", ip_country: "US", stripe_session_id: "cs_fixture_1" },
+    { outcome: "created", ip_country: "US", stripe_session_id: "cs_fixture_2" },
+  ]);
+});
+
+it("refuses checkout from a UAE IP or UAE billing address before creating a session", async () => {
+  const { cookie, org } = await signIn("Region");
+  let address: { country: string } | null = null;
+  const sessionsCreated: string[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => HttpResponse.json({ id: "cus_region" })),
+    http.get("https://api.stripe.com/v1/customers/cus_region", () =>
+      HttpResponse.json({ id: "cus_region", object: "customer", address }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", () => {
+      sessionsCreated.push("created");
+      return HttpResponse.json({
+        id: "cs_region",
+        url: "https://checkout.stripe.com/c/pay/cs_region",
+      });
+    }),
+  );
+
+  const fromIp = await startCheckout(cookie, "10000000", origin, "ae");
+  expect(fromIp.status).toBe(303);
+  expect(fromIp.headers.get("Location")).toBe("/app?error=region");
+
+  address = { country: "AE" };
+  const fromBilling = await startCheckout(cookie, "10000000", origin, "GB");
+  expect(fromBilling.headers.get("Location")).toBe("/app?error=region");
+  expect(sessionsCreated).toEqual([]);
+
+  // A UAE card used from another country with a non-UAE billing address is allowed.
+  address = { country: "GB" };
+  const allowed = await startCheckout(cookie, "10000000", origin, "GB");
+  expect(allowed.headers.get("Location")).toBe("https://checkout.stripe.com/c/pay/cs_region");
+
+  const attempts = await env.DB.prepare(
+    "SELECT outcome, ip_country, billing_country FROM checkout_attempts WHERE org_id = ? ORDER BY created_at, rowid",
+  )
+    .bind(org)
+    .all();
+  expect(attempts.results).toEqual([
+    { outcome: "blocked_ip_country", ip_country: "AE", billing_country: null },
+    { outcome: "blocked_billing_country", ip_country: "GB", billing_country: "AE" },
+    { outcome: "created", ip_country: "GB", billing_country: "GB" },
+  ]);
+});
+
+it("refunds and never credits a paid session with a UAE billing address", async () => {
+  const { org } = await signIn("Refund");
+  const refunds: Record<string, unknown>[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/refunds", async ({ request }) => {
+      refunds.push(Object.fromEntries(await request.formData()));
+      return HttpResponse.json({ id: "re_fixture", object: "refund" });
+    }),
+  );
+  const payload = {
+    id: "evt_uae_billing",
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: "cs_uae",
+        object: "checkout.session",
+        client_reference_id: org,
+        amount_subtotal: 1000,
+        currency: "usd",
+        payment_status: "paid",
+        payment_intent: "pi_uae",
+        metadata: { product: "carl" },
+        customer_details: { address: { country: "AE" } },
+      },
+    },
+  };
+  const delivery = await signStripeWebhook(`${origin}${webhookPath}`, payload, "whsec_fixture");
+  expect((await app.fetch(delivery, env)).status).toBe(200);
+  expect(refunds).toEqual([
+    {
+      payment_intent: "pi_uae",
+      "metadata[reason]": "blocked_billing_country",
+      "metadata[billing_country]": "AE",
+    },
+  ]);
+  expect(await new D1LedgerRepository(env.DB).balance(org)).toBe(0);
 });
 
 it("rejects missing or mismatched state, another session, a member and cancelled consent", async () => {

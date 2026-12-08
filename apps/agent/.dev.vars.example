@@ -9,6 +9,16 @@ ANTHROPIC_API_KEY=
 OPENROUTER_API_KEY=
 # OpenAI or Azure OpenAI key for MODEL_PROVIDER=openai (hosted).
 OPENAI_API_KEY=
+# Amazon Bedrock for MODEL_PROVIDER=bedrock (hosted Claude): a Bedrock API key, or an IAM
+# access key pair allowed to call bedrock:InvokeModel*. Model IDs are global inference
+# profiles such as global.anthropic.claude-opus-5-5.
+AWS_BEARER_TOKEN_BEDROCK=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+# Bedrock source Region. Defaults to us-east-1.
+AWS_REGION=
+# Gemini API key from Google AI Studio for MODEL_PROVIDER=google.
+GOOGLE_GENERATIVE_AI_API_KEY=
 
 # Uncomment both lines to use a free OpenRouter model for local development.
 # MODEL_PROVIDER=openrouter
@@ -17,8 +27,8 @@ OPENAI_API_KEY=
 # Hosted settings (use .dev.vars.hosted and leave SLACK_BOT_TOKEN empty)
 # Shared Slack token key. Generate with openssl rand -base64 32.
 SLACK_TOKEN_ENCRYPTION_KEY=
-# Usage fee in basis points.
-CARL_FEE_BPS=
+# Usage fee in basis points. Hosted production uses 2000 (20%).
+CARL_FEE_BPS=2000
 # Optional OpenAI-compatible base URL for MODEL_PROVIDER=openai, such as an Azure OpenAI
 # v1 endpoint (https://<resource>.openai.azure.com/openai/v1). The model ID is the deployment name.
 OPENAI_BASE_URL=

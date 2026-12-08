@@ -1,0 +1,134 @@
+import { REPO_URL, SUPPORT_EMAIL, SUPPORT_URL } from "../site.js";
+
+const mail = <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
+
+export default function Privacy() {
+  return (
+    <article className="card prose" aria-labelledby="privacy-title">
+      <title>Privacy policy | Carl</title>
+      <p className="eyebrow">Last updated 8 December 2026</p>
+      <h1 id="privacy-title">Privacy policy</h1>
+      <p className="sub">
+        This policy explains what data the hosted Carl service handles, why, and how you can have it
+        deleted.
+      </p>
+
+      <h2>Who we are</h2>
+      <p>
+        Carl is an open-source AI coworker for Slack, operated by Shipper. In this policy, “we”
+        means the operators of the hosted service at this website. For privacy questions or
+        requests, email {mail}.
+      </p>
+      <p>
+        If you run Carl yourself from the <a href={REPO_URL}>open-source code</a>, you control that
+        deployment and its data, and this policy does not apply to it.
+      </p>
+
+      <h2>Data we handle</h2>
+      <ul>
+        <li>
+          <strong>Your account.</strong> When you sign in with Slack we receive your name, email
+          address, avatar and Slack workspace. We use them to create your account and organization.
+        </li>
+        <li>
+          <strong>Workspace installation.</strong> When an admin adds Carl to Slack we store the
+          workspace ID and the bot token Slack issues. Tokens and keys are stored encrypted.
+        </li>
+        <li>
+          <strong>Messages Carl is asked to work on.</strong> When someone mentions Carl, messages
+          him directly, or uses him in a channel he has been added to, Carl reads that conversation
+          from Slack to answer. We don’t store message content after the task finishes. Carl reads
+          the thread from Slack again on the next request.
+        </li>
+        <li>
+          <strong>Channel knowledge (only if the installer allows it).</strong> Carl can learn from
+          public channels so he can answer questions about the team. Raw message text is held
+          briefly for processing and deleted once processed. Anything not processed within 24 hours
+          expires. Carl keeps short facts, channel summaries and links back to the original Slack
+          messages. Any member can type <code>knowledge</code> to see recent facts and{" "}
+          <code>forget &lt;ID&gt;</code> to remove one.
+        </li>
+        <li>
+          <strong>Saved memories.</strong> Facts that people explicitly ask Carl to remember, or
+          confirm when Carl asks. Nothing is saved silently.
+        </li>
+        <li>
+          <strong>Schedules and settings.</strong> Scheduled tasks, tool connections and workspace
+          settings that admins configure.
+        </li>
+        <li>
+          <strong>Files.</strong> Files Carl produces are posted to the Slack thread. Our copies
+          expire after 7 days.
+        </li>
+        <li>
+          <strong>Usage and billing.</strong> Credit purchases, balances and usage records such as
+          model, token counts and cost. Usage records don’t contain your prompts or Carl’s replies.
+          Card payments are handled by Stripe and we never see your full card number.
+        </li>
+        <li>
+          <strong>Operational logs.</strong> Our logs never contain message text, prompts, keys or
+          tokens.
+        </li>
+      </ul>
+
+      <h2>How we use data</h2>
+      <p>
+        We use this data only to provide Carl to the workspace that installed it: to answer
+        requests, run scheduled tasks, bill for usage and keep the service secure. We don’t sell
+        data, we don’t use it for advertising, and we never use Slack data to train AI models.
+      </p>
+
+      <h2>Service providers</h2>
+      <p>We share data only with providers needed to run Carl:</p>
+      <ul>
+        <li>
+          <strong>Slack</strong>, where Carl reads and posts messages.
+        </li>
+        <li>
+          <strong>Cloudflare</strong>, which hosts the service and stores its data.
+        </li>
+        <li>
+          <strong>Microsoft Azure OpenAI, Amazon Bedrock and Google’s Gemini API</strong>, the AI
+          model providers that process the text of each request to generate Carl’s reply. They don’t
+          use your data to train their models.
+        </li>
+        <li>
+          <strong>Stripe</strong>, which processes payments.
+        </li>
+        <li>
+          <strong>GitHub, Linear or Tavily</strong>, only if your workspace connects them, and only
+          for the requests that use them.
+        </li>
+      </ul>
+
+      <h2>Retention and deletion</h2>
+      <p>
+        When Carl is uninstalled from a workspace, or Slack revokes its token, we delete that
+        workspace’s stored data, including channel knowledge, memories, schedules, settings and
+        tokens, within 24 hours. We keep billing records as required for accounting. To request a
+        copy or deletion of your data at any other time, email {mail}.
+      </p>
+
+      <h2>Security</h2>
+      <p>
+        Data is encrypted in transit. Slack and third-party tokens are encrypted at rest. Access to
+        each workspace’s data is limited to that workspace. To report a vulnerability, follow our{" "}
+        <a href={`${REPO_URL}/security/policy`}>security policy</a>.
+      </p>
+
+      <h2>Children</h2>
+      <p>Carl is a workplace tool and is not directed at children under 16.</p>
+
+      <h2>Changes</h2>
+      <p>
+        We will update the date at the top of this page when this policy changes, and announce
+        significant changes to workspace admins.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Email {mail} or open an issue on <a href={SUPPORT_URL}>GitHub</a>.
+      </p>
+    </article>
+  );
+}

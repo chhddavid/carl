@@ -1,5 +1,5 @@
 import { memberId, workspaceId } from "@carl/core";
-import type { Logger, MemberId, ModelSpec, OrgId, WorkspaceId } from "@carl/core";
+import type { Logger, MemberId, ModelProvider, ModelSpec, OrgId, WorkspaceId } from "@carl/core";
 import { MAX_HOME_FACTS, modelOptionValue } from "@carl/slack";
 import type { HomeState, KeyProvider } from "@carl/slack";
 import { z } from "zod";
@@ -41,7 +41,7 @@ interface HomeServices {
   /** MODEL_PROVIDER and MODEL_ID. */
   readonly configuredModel: ModelSpec;
   /** Which providers have a key in the environment. Never the keys themselves. */
-  readonly environmentKeys: Readonly<Record<KeyProvider, boolean>>;
+  readonly environmentKeys: Readonly<Record<ModelProvider, boolean>>;
   readonly settings: WorkspaceSettings;
   /** From MCP_TOKEN_ENCRYPTION_KEY. Without it, keys cannot be saved from Slack. */
   readonly crypto: McpCrypto | undefined;
@@ -70,7 +70,12 @@ export class WorkspaceHome {
   }
 
   private choices() {
-    return modelChoices(this.services.hosted, (provider) => this.keyStatus(provider) !== "unset");
+    return modelChoices(this.services.hosted, (provider) => {
+      const saved = keyProvider.safeParse(provider);
+      return saved.success
+        ? this.keyStatus(saved.data) !== "unset"
+        : this.services.environmentKeys[provider];
+    });
   }
 
   private model(): { current: ModelSpec; source: "workspace" | "environment" } {

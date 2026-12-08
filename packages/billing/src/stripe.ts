@@ -1,7 +1,9 @@
 import { SignatureError, microUsd, orgId } from "@carl/core";
-import type { MicroUsd, OrgId } from "@carl/core";
+import type { Logger, MicroUsd, OrgId } from "@carl/core";
 import Stripe from "stripe";
 import { z } from "zod";
+import { STRIPE_PRODUCT_TAG } from "./checkout.js";
+import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
 
 export interface StripeTopUp {
   readonly eventId: string;
@@ -13,6 +15,7 @@ interface WebhookDependencies {
   readonly stripe: Stripe;
   readonly webhookSecret: string;
   readonly credit: (orgId: OrgId, payment: StripeTopUp) => Promise<void>;
+  readonly logger?: Pick<Logger, "error">;
 }
 
 const eventEnvelope = z.object({
@@ -20,6 +23,9 @@ const eventEnvelope = z.object({
   type: z.string(),
   data: z.object({ object: z.unknown() }),
 });
+// The Stripe account is shared with other products, whose sessions reach this
+// endpoint too. Only sessions Carl created carry this tag.
+const carlSession = z.object({ metadata: z.object({ product: z.literal(STRIPE_PRODUCT_TAG) }) });
 const paymentStatus = z.object({
   payment_status: z.enum(["paid", "unpaid", "no_payment_required"]),
 });
@@ -32,7 +38,44 @@ const checkout = z.object({
     .max(Math.floor(Number.MAX_SAFE_INTEGER / 10_000)),
   client_reference_id: orgId,
   currency: z.literal("usd"),
+  payment_intent: z.union([z.string().min(1), z.object({ id: z.string().min(1) })]).nullish(),
+  customer_details: z
+    .object({ address: z.object({ country: z.string().nullish() }).nullish() })
+    .nullish(),
 });
+
+// A first purchase only reveals the billing address inside Checkout. A blocked billing
+// country is refunded in full and never credited.
+async function refundBlockedPayment(
+  session: z.infer<typeof checkout>,
+  country: string | null,
+  deps: WebhookDependencies,
+): Promise<void> {
+  const intent = session.payment_intent;
+  const paymentIntent = typeof intent === "string" ? intent : intent?.id;
+  if (!paymentIntent) throw new Error("Blocked checkout has no payment to refund");
+  try {
+    await deps.stripe.refunds.create(
+      {
+        payment_intent: paymentIntent,
+        metadata: { reason: "blocked_billing_country", billing_country: country ?? "unknown" },
+      },
+      { idempotencyKey: `carl-blocked-refund:${session.id}` },
+    );
+  } catch (error) {
+    if (
+      error instanceof Stripe.errors.StripeInvalidRequestError &&
+      error.code === "charge_already_refunded"
+    ) {
+      return;
+    }
+    throw error;
+  }
+  deps.logger?.error("checkout_blocked_country_refunded", {
+    sessionId: session.id,
+    country: country ?? "unknown",
+  });
+}
 
 async function verify(request: Request, deps: WebhookDependencies): Promise<Stripe.Event> {
   const signature = request.headers.get("stripe-signature");
@@ -76,12 +119,18 @@ export async function handleStripeWebhook(
     type === "checkout.session.completed" ||
     type === "checkout.session.async_payment_succeeded"
   ) {
+    if (!carlSession.safeParse(data.object).success) return new Response("OK");
     const status = paymentStatus.safeParse(data.object);
     if (!status.success) return new Response("Invalid checkout session", { status: 400 });
     if (status.data.payment_status === "paid") {
       const session = checkout.safeParse(data.object);
       if (!session.success) return new Response("Invalid checkout session", { status: 400 });
 
+      const country = normalizeCountryCode(session.data.customer_details?.address?.country);
+      if (isBlockedCheckoutCountry(country)) {
+        await refundBlockedPayment(session.data, country, deps);
+        return new Response("OK");
+      }
       await deps.credit(session.data.client_reference_id, {
         eventId: id,
         sessionId: session.data.id,

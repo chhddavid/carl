@@ -308,3 +308,82 @@ it.each([
     });
   },
 );
+
+it("calls Claude on Bedrock's Anthropic Messages API with SigV4 or a Bedrock API key", async () => {
+  const modelId = "global.anthropic.claude-opus-5-5";
+  const claudeReply = () =>
+    Response.json({
+      type: "message",
+      content: [{ type: "text", text: "Hello from Bedrock" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 4, output_tokens: 3 },
+    });
+  for (const credentials of [
+    { AWS_ACCESS_KEY_ID: "fixture-id", AWS_SECRET_ACCESS_KEY: "fixture-secret" },
+    { AWS_BEARER_TOKEN_BEDROCK: "fixture-bedrock-key" },
+  ]) {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(claudeReply()));
+    const { deps, model } = await wireThread(
+      { ...env, MODEL_PROVIDER: "bedrock", MODEL_ID: modelId, ...credentials },
+      workspace,
+      { modelFetch: fetcher },
+    );
+    const resolved = await deps.models.resolve(workspace, model);
+    expect(resolved.spec).toEqual({ provider: "bedrock", id: modelId });
+    const result = await generateText({ model: resolved.model, prompt: "Hello", maxRetries: 0 });
+    expect(result.text).toBe("Hello from Bedrock");
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe(`https://bedrock-runtime.us-east-1.amazonaws.com/model/${modelId}/invoke`);
+    const authorization = new Headers(init?.headers).get("authorization") ?? "";
+    if ("AWS_BEARER_TOKEN_BEDROCK" in credentials) {
+      expect(authorization).toBe("Bearer fixture-bedrock-key");
+    } else {
+      expect(authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=fixture-id\//);
+    }
+    if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+    expect(JSON.parse(init.body)).toMatchObject({ anthropic_version: "bedrock-2023-05-31" });
+  }
+});
+
+it("calls Gemini on the Gemini API with the Google key", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json({
+      candidates: [
+        {
+          content: { role: "model", parts: [{ text: "Hello from Gemini" }] },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 3, totalTokenCount: 7 },
+    }),
+  );
+  const { deps, model } = await wireThread(
+    {
+      ...env,
+      MODEL_PROVIDER: "google",
+      MODEL_ID: "gemini-4-carbon",
+      GOOGLE_GENERATIVE_AI_API_KEY: "fixture-google-key",
+    },
+    workspace,
+    { modelFetch: fetcher },
+  );
+  const resolved = await deps.models.resolve(workspace, model);
+  expect(resolved.spec).toEqual({ provider: "google", id: "gemini-4-carbon" });
+  const result = await generateText({ model: resolved.model, prompt: "Hello", maxRetries: 0 });
+  expect(result.text).toBe("Hello from Gemini");
+  const [url, init] = fetcher.mock.calls[0] ?? [];
+  expect(url).toBe(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent",
+  );
+  expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("fixture-google-key");
+});
+
+it.runIf(env.CARL_MODE === "hosted")("never resolves an OpenRouter model when hosted", async () => {
+  const { deps } = await wireThread(
+    { ...env, OPENROUTER_API_KEY: "fixture-router-key" },
+    workspace,
+  );
+  await expect(
+    deps.models.resolve(workspace, { provider: "openrouter", id: "anthropic/claude-opus-5.5" }),
+  ).rejects.toThrow("OPENROUTER_API_KEY");
+});

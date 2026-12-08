@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Links, Meta, Outlet, Scripts, isRouteErrorResponse, useRouteError } from "react-router";
+import { REPO_URL, SUPPORT_EMAIL, SUPPORT_URL } from "./site.js";
 import stylesheet from "./styles.css?url";
 
 const carlMark = "/assets/brand/carl-mark-v1.png";
@@ -33,6 +34,14 @@ export function Layout({ children }: { readonly children: ReactNode }) {
         <main id="main" tabIndex={-1}>
           {children}
         </main>
+        <footer className="site-footer">
+          <nav aria-label="Site">
+            <a href="/privacy">Privacy</a>
+            <a href={SUPPORT_URL}>Support</a>
+            <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+            <a href={REPO_URL}>Source on GitHub</a>
+          </nav>
+        </footer>
         <Scripts />
       </body>
     </html>

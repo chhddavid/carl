@@ -1,11 +1,12 @@
 import { CREDIT_PACKS } from "@carl/config";
 import { UpstreamError, ValidationError, formatUsd } from "@carl/core";
 import type { MicroUsd, OrgId } from "@carl/core";
-import { orgs } from "@carl/db";
+import { checkoutAttempts, orgs } from "@carl/db";
 import type { createDb } from "@carl/db";
 import { and, eq, isNull } from "drizzle-orm";
 import type Stripe from "stripe";
 import { z } from "zod";
+import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
 
 interface Checkout {
   readonly orgId: OrgId;
@@ -13,18 +14,73 @@ interface Checkout {
   readonly pack: MicroUsd;
   readonly successUrl: string;
   readonly cancelUrl: string;
+  readonly ipCountry: string | null;
 }
+
+export type CheckoutResult =
+  | { readonly kind: "created"; readonly url: string }
+  | { readonly kind: "blocked"; readonly reason: "ip_country" | "billing_country" };
 
 const checkoutUrl = z.url({ protocol: /^https$/ });
 const customerId = z.string().min(1);
 const customerRow = z.object({ stripeCustomerId: customerId.nullable() });
+const sessionId = z.string().min(1);
+const customerAddress = z.object({
+  deleted: z.literal(true).optional(),
+  address: z.object({ country: z.string().nullish() }).nullish(),
+});
 
+// Product metadata and the statement descriptor suffix keep Carl's payments apart
+// from other products that share the same Stripe account.
+export const STRIPE_PRODUCT_TAG = "carl";
+export const STATEMENT_DESCRIPTOR_SUFFIX = "CARL";
+
+async function billingCountry(stripe: Stripe, id: string): Promise<string | null> {
+  const customer = customerAddress.safeParse(await stripe.customers.retrieve(id));
+  if (!customer.success || customer.data.deleted) return null;
+  return normalizeCountryCode(customer.data.address?.country);
+}
+
+// Refuses blocked countries before any Checkout Session exists, and records every
+// attempt with the visitor's IP country.
 export async function createCreditCheckout(
   stripe: Stripe,
-  { orgId, customerId, pack, successUrl, cancelUrl }: Checkout,
-): Promise<string> {
+  db: ReturnType<typeof createDb>,
+  { orgId, customerId, pack, successUrl, cancelUrl, ipCountry }: Checkout,
+  now: () => number = Date.now,
+): Promise<CheckoutResult> {
   if (!CREDIT_PACKS.includes(pack)) throw new ValidationError("Invalid credit pack");
+  const country = normalizeCountryCode(ipCountry);
+  const record = (
+    outcome: (typeof checkoutAttempts.$inferInsert)["outcome"],
+    billing: string | null,
+    stripeSessionId: string | null = null,
+  ) =>
+    db
+      .insert(checkoutAttempts)
+      .values({
+        id: crypto.randomUUID(),
+        orgId,
+        pack: Number(pack),
+        ipCountry: country,
+        billingCountry: billing,
+        outcome,
+        stripeSessionId,
+        createdAt: now(),
+      })
+      .run();
 
+  if (isBlockedCheckoutCountry(country)) {
+    await record("blocked_ip_country", null);
+    return { kind: "blocked", reason: "ip_country" };
+  }
+  const billing = await billingCountry(stripe, customerId);
+  if (isBlockedCheckoutCountry(billing)) {
+    await record("blocked_billing_country", billing);
+    return { kind: "blocked", reason: "billing_country" };
+  }
+
+  const metadata = { org_id: orgId, product: STRIPE_PRODUCT_TAG, ip_country: country ?? "unknown" };
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
@@ -34,22 +90,35 @@ export async function createCreditCheckout(
           price_data: {
             currency: "usd",
             unit_amount: Number(BigInt(pack) / 10_000n),
-            product_data: { name: `Carl credits (${formatUsd(pack).replace(/\.00$/, "")})` },
+            product_data: {
+              name: `Carl credits (${formatUsd(pack).replace(/\.00$/, "")})`,
+              metadata: { product: STRIPE_PRODUCT_TAG },
+            },
           },
         },
       ],
       client_reference_id: orgId,
       customer: customerId,
-      payment_intent_data: { setup_future_usage: "off_session" },
-      metadata: { org_id: orgId },
+      billing_address_collection: "required",
+      customer_update: { address: "auto" },
+      payment_intent_data: {
+        setup_future_usage: "off_session",
+        statement_descriptor_suffix: STATEMENT_DESCRIPTOR_SUFFIX,
+        metadata,
+      },
+      metadata,
       success_url: successUrl,
       cancel_url: cancelUrl,
     },
     { idempotencyKey: crypto.randomUUID() },
   );
   const url = checkoutUrl.safeParse(session.url);
-  if (!url.success) throw new UpstreamError("Stripe did not return a Checkout URL");
-  return url.data;
+  const id = sessionId.safeParse(session.id);
+  if (!url.success || !id.success) {
+    throw new UpstreamError("Stripe did not return a Checkout URL");
+  }
+  await record("created", billing, id.data);
+  return { kind: "created", url: url.data };
 }
 
 export async function ensureStripeCustomer(
@@ -70,7 +139,7 @@ export async function ensureStripeCustomer(
   if (existing.data.stripeCustomerId) return existing.data.stripeCustomerId;
 
   const customer = await stripe.customers.create(
-    { email, metadata: { org_id: orgId } },
+    { email, metadata: { org_id: orgId, product: STRIPE_PRODUCT_TAG } },
     { idempotencyKey: `carl-customer:${orgId}` },
   );
   const id = customerId.safeParse(customer.id);

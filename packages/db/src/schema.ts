@@ -111,3 +111,24 @@ export const githubInstallations = sqliteTable(
   },
   (table) => [index("github_installations_org_id").on(table.orgId)],
 );
+
+// One row per checkout request, including refused ones, with the country Cloudflare
+// detected for the visitor's IP.
+export const checkoutAttempts = sqliteTable(
+  "checkout_attempts",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    pack: integer("pack_micro_usd").notNull(),
+    ipCountry: text("ip_country"),
+    billingCountry: text("billing_country"),
+    outcome: text("outcome", {
+      enum: ["created", "blocked_ip_country", "blocked_billing_country"],
+    }).notNull(),
+    stripeSessionId: text("stripe_session_id").unique(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("checkout_attempts_org_created_at").on(table.orgId, table.createdAt)],
+);

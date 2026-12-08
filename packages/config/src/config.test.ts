@@ -170,12 +170,45 @@ it.each([
 
 it.each([
   ["anthropic", "ANTHROPIC_API_KEY"],
+  ["bedrock", "AWS_BEARER_TOKEN_BEDROCK"],
+  ["google", "GOOGLE_GENERATIVE_AI_API_KEY"],
   ["openai", "OPENAI_API_KEY"],
-  ["openrouter", "OPENROUTER_API_KEY"],
 ])("requires a hosted key for %s", (provider, key) => {
   expect(() => parseAgentEnv({ ...hosted, MODEL_PROVIDER: provider })).toThrow(
     new ConfigError([key]),
   );
+});
+
+it("never routes hosted Carl through OpenRouter", () => {
+  expect(() =>
+    parseAgentEnv({ ...hosted, MODEL_PROVIDER: "openrouter", OPENROUTER_API_KEY: "fixture" }),
+  ).toThrow(new ConfigError(["MODEL_PROVIDER"]));
+});
+
+it("accepts Bedrock with an API key or a full IAM key pair, in us-east-1 by default", () => {
+  const bedrock = {
+    ...hosted,
+    MODEL_PROVIDER: "bedrock",
+    MODEL_ID: "global.anthropic.claude-opus-5-5",
+  };
+  expect(parseAgentEnv({ ...bedrock, AWS_BEARER_TOKEN_BEDROCK: "fixture" })).toMatchObject({
+    MODEL_PROVIDER: "bedrock",
+    AWS_REGION: "us-east-1",
+  });
+  expect(
+    parseAgentEnv({
+      ...bedrock,
+      AWS_ACCESS_KEY_ID: "fixture-id",
+      AWS_SECRET_ACCESS_KEY: "fixture-secret",
+      AWS_REGION: "eu-west-1",
+    }),
+  ).toMatchObject({ AWS_REGION: "eu-west-1" });
+  expect(() => parseAgentEnv({ ...bedrock, AWS_ACCESS_KEY_ID: "fixture-id" })).toThrow(
+    new ConfigError(["AWS_SECRET_ACCESS_KEY"]),
+  );
+  expect(() =>
+    parseAgentEnv({ ...bedrock, AWS_BEARER_TOKEN_BEDROCK: "fixture", AWS_REGION: "mars" }),
+  ).toThrow(new ConfigError(["AWS_REGION"]));
 });
 
 it("lists missing or malformed keys without exposing values", () => {

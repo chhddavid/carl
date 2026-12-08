@@ -102,7 +102,7 @@ main {
   gap: 18px;
   max-width: 720px;
   margin: 0 auto;
-  padding: 18px max(16px, env(safe-area-inset-right)) 64px max(16px, env(safe-area-inset-left));
+  padding: 18px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left));
 }
 
 main > * {
@@ -499,4 +499,67 @@ td.id {
     grid-row: 1;
     width: 104px;
   }
+}
+
+/* Landing page features */
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.features h3 {
+  margin: 0 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Long-form text such as the privacy policy */
+.prose {
+  gap: 12px;
+}
+
+.prose h2 {
+  margin-top: 12px;
+}
+
+.prose p,
+.prose ul {
+  margin: 0;
+}
+
+.prose li + li {
+  margin-top: 8px;
+}
+
+.prose code {
+  font: 400 0.9em var(--mono);
+}
+
+/* Footer */
+.site-footer {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 max(16px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left));
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 14px;
+}
+
+.site-footer a {
+  color: var(--mute);
 }
