@@ -7,6 +7,7 @@ import { mascotUrl, publishHome } from "./home-tab.js";
 import { routeInteraction } from "./interactivity/router.js";
 import { queueJob, threadAgentName, withinAckBudget } from "./job.js";
 import { mcpRoutes } from "./mcp/routes.js";
+import { scheduleWebhooks } from "./schedule-webhooks.js";
 import { setup } from "./setup.js";
 import { agentConfig, agentLogger, errorCode } from "./wiring/config.js";
 import { modeServices } from "./wiring/mode.js";
@@ -17,6 +18,7 @@ const noRetry = { "x-slack-no-retry": "1" };
 export const ingress = new Hono<{ Bindings: Env }>();
 ingress.route("/", setup);
 ingress.route("/", mcpRoutes);
+ingress.route("/", scheduleWebhooks);
 
 async function readSignedBody(request: Request, secret: string) {
   const body = new TextDecoder().decode(await request.arrayBuffer());

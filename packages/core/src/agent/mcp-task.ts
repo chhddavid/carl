@@ -27,6 +27,7 @@ import {
   searchResultText,
 } from "./connection-tools.js";
 import { startingMessages, stoppedMessage } from "./run-task.js";
+import { scheduleTools, scheduleToolsEstimate } from "./schedule-tools.js";
 import type { TaskDependencies, TaskInput, TaskOutcome } from "./run-task.js";
 import { limitMessage, upstreamFields } from "./task-helpers.js";
 import { inlineResultLimit, resultPreview, storedBody } from "./task-results.js";
@@ -167,8 +168,9 @@ export async function runMcpTask(
     }
     calls++;
     if (entry.private) privateReply = true;
+    const readOnly = task.schedule?.testRun ? { readOnly: true as const } : {};
     const result = await withAbort(signal, () =>
-      deps.callTool({ taskId: id, actor, connectionId, tool, args, deadline }),
+      deps.callTool({ taskId: id, actor, connectionId, tool, args, deadline, ...readOnly }),
     );
     if (!result.ok) {
       if (result.code === "needs_auth") reconnect.add(connectionId);
@@ -200,11 +202,13 @@ export async function runMcpTask(
   const tools = {
     ...connectionTools({ search, call, ...(results ? { read } : {}) }),
     ...(task.commands ? carlTools(task.commands, gate) : {}),
+    ...(task.schedule ? scheduleTools(task.schedule) : {}),
     ...attachments,
   };
   const toolEstimate = [
     connectionToolsEstimate(Boolean(results)),
     task.commands ? carlToolsEstimate : "",
+    task.schedule ? scheduleToolsEstimate : "",
     fileToolEstimate,
   ]
     .filter(Boolean)

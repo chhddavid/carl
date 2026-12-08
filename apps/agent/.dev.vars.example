@@ -45,7 +45,8 @@ GITHUB_APP_PRIVATE_KEY=
 # URL slug of the GitHub App.
 GITHUB_APP_SLUG=
 
-# Optional MCP connections (both modes).
+# Optional MCP connections and schedule webhooks (both modes).
+# Public HTTPS origin of the agent Worker. Needed for MCP connections and schedule webhooks.
 CARL_AGENT_URL=
 MCP_TOKEN_ENCRYPTION_KEY=
 MCP_ALLOW_PRIVATE_HOSTS=

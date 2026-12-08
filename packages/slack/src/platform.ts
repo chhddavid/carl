@@ -52,6 +52,8 @@ const userRole = z.object({
   }),
 });
 
+const messageLink = z.object({ permalink: z.url({ protocol: /^https$/ }) });
+
 interface StatusForm extends Omit<AssistantThreadsSetStatusRequest, "loading_messages"> {
   loading_messages?: string;
 }
@@ -328,6 +330,20 @@ export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
 
   async updateMessage(ref: ThreadRef, ts: string, markdown: string): Promise<void> {
     await updateMessage(await this.client(ref.workspaceId), ref.channelId, ts, markdown);
+  }
+
+  /**
+   * A link to the thread's parent message.
+   * source: https://docs.slack.dev/reference/methods/chat.getPermalink
+   */
+  async permalink(ref: ThreadRef): Promise<string> {
+    const client = await this.client(ref.workspaceId);
+    const { permalink } = await slackCall(
+      "chat.getPermalink",
+      () => client.chat.getPermalink({ channel: ref.channelId, message_ts: ref.threadTs }),
+      messageLink,
+    );
+    return permalink;
   }
 
   /**

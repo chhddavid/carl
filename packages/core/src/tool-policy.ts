@@ -29,6 +29,21 @@ export interface PolicyConnection {
 }
 
 /**
+ * A tool on its preset's curated read list that is not destructive, not denied and has a usable
+ * schema. The only connection tools a schedule's test run calls (ADR 0034); an admin's `allow`
+ * doesn't count, because an allowed tool may write.
+ */
+export function isKnownRead(tool: PolicyTool, connection: PolicyConnection): boolean {
+  return (
+    tool.access !== "deny" &&
+    tool.usableSchema &&
+    !tool.destructiveHint &&
+    connection.preset !== null &&
+    mcpPresets[connection.preset].readOnly.has(tool.name)
+  );
+}
+
+/**
  * The policy for one connection tool (ADR 0028 section 4). A read-only hint alone grants nothing:
  * only a preset's curated list or an admin's `allow` makes a tool Auto.
  */
@@ -39,19 +54,23 @@ export function decideToolPolicy(
 ): ToolPolicy {
   if (tool.access === "deny" || !tool.usableSchema) return "off";
   if (tool.destructiveHint) return "ask";
-  const knownRead =
-    (connection.preset !== null && mcpPresets[connection.preset].readOnly.has(tool.name)) ||
-    tool.access === "allow";
+  const knownRead = isKnownRead(tool, connection) || tool.access === "allow";
   // Any other tool may write. ADR 0012: after untrusted content every write asks; connection
   // writes ask in any case, so for them the rule changes nothing today.
   if (!knownRead && task.readUntrusted) return "ask";
   return knownRead ? "auto" : "ask";
 }
 
-const carlReads = new Set<CarlToolName>(["list_connections", "list_schedules", "list_memory"]);
+const carlReads = new Set<CarlToolName>([
+  "list_connections",
+  "list_schedules",
+  "list_schedule_runs",
+  "list_memory",
+]);
 const carlDestructive: Partial<Record<CarlToolName, string>> = {
   manage_connection: "disconnect",
   manage_schedule: "delete",
+  schedule_webhook: "delete",
   change_memory: "delete",
 };
 

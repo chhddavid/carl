@@ -4,7 +4,14 @@ import type { z } from "zod";
 import { commandHelp, connectionCommand } from "./mcp/commands.js";
 import { mcpSetupRequired } from "./mcp/workspace.js";
 import { changeMemory, listMemory } from "./memory-commands.js";
-import { changeSchedule, draftSchedule, listSchedules, scheduleHelp } from "./schedule-commands.js";
+import {
+  changeSchedule,
+  changeWebhook,
+  draftSchedule,
+  listSchedules,
+  scheduleHelp,
+  scheduleRuns,
+} from "./schedule-commands.js";
 import type { ScheduleCommands } from "./schedule-commands.js";
 import { errorCode } from "./wiring/config.js";
 import type { wireThread } from "./wiring/thread.js";
@@ -19,7 +26,8 @@ const failed = "Carl couldn't run that command. Try again in a moment.";
 
 /** The schedule commands' dependencies for one workspace and member. */
 export function scheduleCommands(wiring: ThreadWiring, message: InboundMessage): ScheduleCommands {
-  const { workspace, chat, deps, mcp, orgId, model, maxOutputTokens } = wiring;
+  const { workspace, chat, deps, mcp, orgId, model, maxOutputTokens, agentUrl } = wiring;
+  const { workspaceId, channelId, threadTs, userId } = message;
   return {
     store: workspace,
     profiles: chat,
@@ -27,14 +35,18 @@ export function scheduleCommands(wiring: ThreadWiring, message: InboundMessage):
     orgId,
     clock: deps.clock,
     ...(mcp && {
-      route: (text: string) =>
-        mcp.scheduleRoute({ actor: { memberId: message.userId, orgId }, text }),
+      route: (text: string) => mcp.scheduleRoute({ actor: { memberId: userId, orgId }, text }),
     }),
-    quote: (prompt) =>
+    quote: (prompt, webhook) =>
       deps.quote(model, {
-        inputTokensEstimate: estimateScheduledInput(prompt, message.userId),
+        inputTokensEstimate: estimateScheduledInput(prompt, userId, webhook),
         maxOutputTokens,
       }),
+    agentUrl,
+    // The command's reply says where the text went, so no acknowledgment is posted. An empty one
+    // still lets Slack fall back to an ephemeral message when the DM can't be opened.
+    sendPrivately: (text) =>
+      chat.postPrivateMessage({ workspaceId, channelId, threadTs }, userId, text, ""),
   };
 }
 
@@ -98,6 +110,15 @@ export function carlCommands(message: InboundMessage, wiring: ThreadWiring): Car
     listSchedules: () => run("list_schedules", () => listSchedules(message, schedules)),
     manageSchedule: ({ id, action }) =>
       run("manage_schedule", () => changeSchedule(message, schedules, id, action)),
+    listScheduleRuns: ({ id }) =>
+      run("list_schedule_runs", () => scheduleRuns(message, schedules, id)),
+    // The reply never contains the URL; it went to the member privately.
+    scheduleWebhook: ({ id, action }) =>
+      run(
+        "schedule_webhook",
+        async () =>
+          `${await changeWebhook(message, schedules, id, action)} Don't repeat or guess the URL.`,
+      ),
     remember: ({ fact }) =>
       run("remember", () =>
         changeMemory(memory, {

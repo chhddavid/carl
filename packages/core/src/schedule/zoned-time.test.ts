@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatLocal, nextFire, scheduleRule, zonedToUtc } from "./zoned-time.js";
+import { describeSchedule, formatLocal, nextFire, scheduleRule, zonedToUtc } from "./zoned-time.js";
 
 describe("zonedToUtc", () => {
   it.each([
@@ -64,5 +64,11 @@ describe("nextFire", () => {
       scheduleRule.safeParse({ kind: "once", date: "2026-02-30", time: "09:00" }).success,
     ).toBe(false);
     expect(scheduleRule.safeParse({ kind: "weekly", days: [], time: "25:00" }).success).toBe(false);
+  });
+
+  it("never fires a webhook rule on a timer", () => {
+    const rule = scheduleRule.parse({ kind: "webhook" });
+    expect(nextFire(rule, "UTC", Date.now())).toBeUndefined();
+    expect(describeSchedule(rule)).toBe("On webhook");
   });
 });

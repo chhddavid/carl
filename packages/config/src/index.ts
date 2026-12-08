@@ -135,6 +135,8 @@ const mcpFields = z
     MCP_ALLOW_PRIVATE_HOSTS: z.literal("true").optional().catch(undefined).transform(Boolean),
   })
   .transform(({ CARL_AGENT_URL, MCP_TOKEN_ENCRYPTION_KEY, MCP_ALLOW_PRIVATE_HOSTS }) => ({
+    /** The agent's public origin, for links Carl gives out such as schedule webhook URLs. */
+    agentUrl: CARL_AGENT_URL,
     /** Also seals model keys saved from App Home; needs no agent origin. */
     secretsKey: MCP_TOKEN_ENCRYPTION_KEY,
     mcp:

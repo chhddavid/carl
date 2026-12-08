@@ -35,8 +35,13 @@ const connectionId = "c_aaaaaaaa";
 const accessToken = "fixture-linear-access";
 const request = "every Monday at 9 post a digest of last week's Linear issues";
 const toolName = "list_issues";
+/** Not on Linear's curated read list: Ask. */
+const writeTool = "create_issue";
+/** An admin allowed it, so a real run calls it without asking. */
+const allowedTool = "save_issue";
 const issue = "ENG-42 Fix the digest https://linear.app/example/issue/ENG-42";
 const answer = `Last week: ${issue}`;
+const permalink = "https://example.slack.com/archives/C_SCHEDULE/p1700000000000001";
 
 beforeAll(async () => {
   if (env.DB) {
@@ -64,6 +69,8 @@ beforeEach(() => {
         case "assistant.threads.setStatus":
         case "chat.stopStream":
           return HttpResponse.json({ ok: true });
+        case "chat.getPermalink":
+          return HttpResponse.json({ ok: true, permalink });
         default:
           return HttpResponse.json({ ok: false, error: "unexpected_fixture_call" });
       }
@@ -105,7 +112,12 @@ function mockLinear() {
         case "notifications/initialized":
           return new HttpResponse(null, { status: 202 });
         case "tools/list":
-          return reply({ tools: [{ name: toolName, inputSchema: { type: "object" } }] });
+          return reply({
+            tools: [toolName, writeTool, allowedTool].map((name) => ({
+              name,
+              inputSchema: { type: "object" },
+            })),
+          });
         case "tools/call":
           call(params?.name);
           return reply({ content: [{ type: "text", text: issue }] });
@@ -172,25 +184,28 @@ async function fixture(name: string, visibility: "workspace" | "private" = "work
     });
     await store.replaceTools(
       connectionId,
-      new Map([
-        [
-          toolName,
+      new Map(
+        [toolName, writeTool, allowedTool].map((name) => [
+          name,
           {
-            name: toolName,
-            description: "List Linear issues",
+            name,
+            description: `Linear ${name}`,
             input_schema: JSON.stringify({ type: "object" }),
             annotations: "{}",
             allowed: true,
           },
-        ],
-      ]),
+        ]),
+      ),
     );
+    store.setToolAccess(connectionId, allowedTool, creator, "allow");
     const provider = agent.createMcpOAuthProvider(mcpCallbackUrl(env.CARL_AGENT_URL, team));
     provider.serverId = connectionId;
     await provider.saveTokens({ access_token: accessToken, token_type: "Bearer" });
   });
   let count = 0;
   return {
+    team,
+    org,
     workspace,
     list: () =>
       workspace.listWorkspaceSchedules({
@@ -219,8 +234,13 @@ async function fixture(name: string, visibility: "workspace" | "private" = "work
         trigger: channelId === channel ? "mention" : "direct",
       });
       const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(message));
+      const before = slackCalls.length;
       await thread.run({ kind: "message", eventId, retryNum: 0, message });
-      return slackCalls.findLast(({ method }) => method === "chat.postMessage")?.body.get("text");
+      // The reply, which comes before any test run's posts.
+      return slackCalls
+        .slice(before)
+        .find(({ method }) => method === "chat.postMessage")
+        ?.body.get("text");
     },
     async fire(scheduleId: string, occurrence: number) {
       const key = { scheduleId, occurrence };
@@ -236,6 +256,8 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 async function approve(f: Fixture) {
   await f.post(request);
+  // The test run after confirm answers without tools.
+  await wireModel(confirmThread(f), textModel("Test digest"));
   expect(await f.post("confirm")).toContain("Saved schedule");
   const [saved] = await f.list();
   if (saved?.nextFireAt == null) throw new Error("Schedule is not armed");
@@ -257,15 +279,46 @@ type StreamPart =
     ? Part
     : never;
 
+const usage = {
+  inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 4, text: 4, reasoning: undefined },
+};
+const step = (toolCallId: string, toolName: string, input: object): StreamPart[] => [
+  { type: "tool-call", toolCallId, toolName, input: JSON.stringify(input) },
+  { type: "finish", finishReason: { unified: "tool-calls", raw: "tool-calls" }, usage },
+];
+const answerParts = (text: string): StreamPart[] => [
+  { type: "text-start", id: "answer" },
+  { type: "text-delta", id: "answer", delta: text },
+  { type: "text-end", id: "answer" },
+  { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
+];
+
+function textModel(text: string) {
+  return new FakeLanguageModel({
+    doStream: () =>
+      Promise.resolve({
+        stream: simulateReadableStream<StreamPart>({ chunks: answerParts(text) }),
+      }),
+  });
+}
+
+function confirmThread(f: Fixture) {
+  return threadAgentName({ workspaceId: f.team, channelId: channel, threadTs: parent });
+}
+
+async function wireModel(name: string, model: FakeLanguageModel) {
+  const thread = await getAgentByName(env.THREAD_AGENT, name);
+  await runInDurableObject(thread, (agent) => {
+    const wire: typeof wireThread = (bindings, team) =>
+      wireThread(bindings, team, {
+        models: { resolve: (_team, spec) => Promise.resolve({ model, spec }) },
+      });
+    Object.defineProperty(agent, "wireTask", { value: wire });
+  });
+}
+
 async function observeModel(job: ScheduleJob) {
-  const usage = {
-    inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: 4, text: 4, reasoning: undefined },
-  };
-  const step = (toolCallId: string, toolName: string, input: object): StreamPart[] => [
-    { type: "tool-call", toolCallId, toolName, input: JSON.stringify(input) },
-    { type: "finish", finishReason: { unified: "tool-calls", raw: "tool-calls" }, usage },
-  ];
   const model = new FakeLanguageModel({
     doStream: ({ tools, prompt }) => {
       expect(tools?.map(({ name }) => name)).toEqual([
@@ -273,6 +326,7 @@ async function observeModel(job: ScheduleJob) {
         "call_tool",
         "read_result",
         "search_tools",
+        "update_schedule_notes",
       ]);
       const results = prompt.filter(({ role }) => role === "tool").length;
       if (results === 2) expect(JSON.stringify(prompt)).toContain(issue);
@@ -281,26 +335,11 @@ async function observeModel(job: ScheduleJob) {
           ? step("search", "search_tools", { query: "Linear issues" })
           : results === 1
             ? step("call", "call_tool", { name: `${connectionId}/${toolName}`, arguments: {} })
-            : [
-                { type: "text-start", id: "answer" },
-                { type: "text-delta", id: "answer", delta: answer },
-                { type: "text-end", id: "answer" },
-                { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
-              ];
+            : answerParts(answer);
       return Promise.resolve({ stream: simulateReadableStream<StreamPart>({ chunks }) });
     },
   });
-  const thread = await getAgentByName(
-    env.THREAD_AGENT,
-    scheduleThreadName(job, { channelId: channel, threadTs: null }),
-  );
-  await runInDurableObject(thread, (agent) => {
-    const wire: typeof wireThread = (bindings, team) =>
-      wireThread(bindings, team, {
-        models: { resolve: (_team, spec) => Promise.resolve({ model, spec }) },
-      });
-    Object.defineProperty(agent, "wireTask", { value: wire });
-  });
+  await wireModel(scheduleThreadName(job, { channelId: channel, threadTs: null }), model);
   return model;
 }
 
@@ -343,6 +382,88 @@ it("runs the Linear tool, bills the creator and ignores queue redelivery", async
   );
 });
 
+it("test-runs a new schedule with preset reads only and posts no approval card", async () => {
+  const f = await fixture("test-run");
+  const call = mockLinear();
+  await f.post(request);
+  const callTool = (id: string, tool: string) =>
+    step(id, "call_tool", { name: `${connectionId}/${tool}`, arguments: {} });
+  const plan = [
+    callTool("write", writeTool),
+    callTool("allowed", allowedTool),
+    callTool("read", toolName),
+    answerParts("Test digest"),
+  ];
+  const model = new FakeLanguageModel({
+    doStream: ({ prompt }) => {
+      const chunks = plan[prompt.filter(({ role }) => role === "tool").length] ?? [];
+      return Promise.resolve({ stream: simulateReadableStream<StreamPart>({ chunks }) });
+    },
+  });
+  await wireModel(confirmThread(f), model);
+  slackCalls.length = 0;
+  expect(await f.post("confirm")).toContain("Saved schedule");
+
+  expect(call).toHaveBeenCalledExactlyOnceWith(toolName);
+  expect(model.doStreamCalls).toHaveLength(4);
+  const prompt = JSON.stringify(model.doStreamCalls[3]?.prompt);
+  expect(prompt).toContain("This is a test run: Carl blocks tools that change other systems");
+  const refused =
+    "Test run: Carl didn't call this tool because test runs only use read tools. A real run";
+  expect(prompt).toContain(`${refused} would ask <@U_CREATOR> to approve it first.`);
+  expect(prompt).toContain(`${refused} would call it.`);
+  expect(prompt).toContain("ENG-42");
+  const posts = slackCalls.filter(({ method }) => method === "chat.postMessage");
+  expect(posts.map(({ body }) => body.get("text"))).toEqual([
+    expect.stringMatching(/^Saved schedule [a-z2-7]{6}\. Next run/),
+    expect.stringMatching(/^Test run of schedule [a-z2-7]{6}\. Carl blocks changes/),
+  ]);
+  expect(slackCalls.some(({ body }) => body.has("blocks"))).toBe(false);
+  expect(slackCalls.map(({ method }) => method)).not.toContain("conversations.open");
+  expect(
+    slackCalls
+      .filter(({ method }) => method === "chat.stopStream")
+      .map(({ body }) => body.get("markdown_text")),
+  ).toEqual(["Test digest"]);
+
+  const [saved] = await f.list();
+  if (!saved) throw new Error("Schedule was not saved");
+  expect(saved).toMatchObject({ status: "active", notes: "" });
+  const history = await f.workspace.listScheduleRuns({
+    workspaceId: f.team,
+    orgId: f.org,
+    channelId: channel,
+    memberId: creator,
+    isAdmin: false,
+    scheduleId: saved.id,
+  });
+  expect(history?.runs).toEqual([
+    {
+      occurrence: expect.any(Number) as unknown,
+      trigger: "test",
+      outcome: "done",
+      cost: expect.any(Number) as unknown,
+      permalink,
+    },
+  ]);
+  const charged = (await f.ledger()).filter(
+    (entry) => "taskId" in entry && entry.taskId.startsWith(`schedule:${saved.id}:test:`),
+  );
+  // Four model steps, each reserved and settled against the creator.
+  expect(charged.map(({ kind }) => kind)).toEqual(
+    Array.from({ length: 4 }, () => ["reserve", "settle"]).flat(),
+  );
+  expect(charged.every((entry) => "memberId" in entry && entry.memberId === creator)).toBe(true);
+  const settled = charged.reduce(
+    (sum, entry) => sum + (entry.kind === "settle" ? entry.amount : 0),
+    0,
+  );
+  // The model cost each step settled; hosted ledger entries add Carl's fee.
+  expect(history?.runs[0]?.cost).toBeGreaterThan(0);
+  expect(history?.runs[0]?.cost).toBeLessThanOrEqual(settled);
+  if (!env.DB) expect(history?.runs[0]?.cost).toBe(settled);
+});
+
 it("pauses a disconnected schedule and DMs only its creator without invoking the model", async () => {
   const f = await fixture("disconnected");
   const job = await approve(f);
@@ -356,7 +477,10 @@ it("pauses a disconnected schedule and DMs only its creator without invoking the
   await deliver(job);
   await deliver(job, 2);
   expect(model.doStreamCalls).toHaveLength(0);
-  expect((await f.ledger()).some(({ kind }) => kind === "reserve")).toBe(false);
+  const task = `schedule:${job.scheduleId}:${String(job.occurrence)}`;
+  expect((await f.ledger()).some((entry) => "taskId" in entry && entry.taskId === task)).toBe(
+    false,
+  );
   expect(await f.list()).toMatchObject([{ status: "paused", timerId: null, nextFireAt: null }]);
   await runInDurableObject(f.workspace, async (agent, state) => {
     expect(await agent.getScheduleById(timer)).toBeUndefined();

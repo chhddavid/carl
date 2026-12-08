@@ -101,6 +101,18 @@ Mention `@carl` in Slack or send a DM with `remind me tomorrow at 9am to send th
 
 Use `@carl schedules` to see schedules you created and schedules that post to the current channel. Workspace admins and owners can see all schedules. The creator or a workspace admin or owner can use `@carl schedule run|pause|resume|delete <id>`. Charges count toward the creator's limits. If Carl pauses a schedule for a spending limit, address the limit before resuming. Mention `@carl` when starting a follow-up under a scheduled post in a new thread.
 
+After `confirm`, Carl runs a recurring or webhook schedule once as a test in the same thread. The test run is charged like a normal run. It can use read tools, but Carl refuses tools that change other systems and explains what a real run would do. Carl skips the test for one-off reminders and for coding requests.
+
+Each run can read short notes that the previous run saved, up to 2,000 characters, so a weekly report can say what changed since last week. `@carl schedule runs <id>` lists the last 10 runs with their time, trigger, outcome, cost and a link to the thread.
+
+### Webhook triggers
+
+Webhooks need `CARL_AGENT_URL` set to the agent Worker's public HTTPS origin. Start a schedule with `@carl on webhook summarize the Linear issue in the payload use linear`, or give a timed schedule a URL as well with `@carl schedule webhook <id>`. Carl sends the URL only to you, by DM, and shows it once. It stores only a hash of the secret. Run `schedule webhook <id>` again to replace the URL. The old URL stops working right away. `schedule webhook delete <id>` removes the URL from a timed schedule. The creator or a workspace admin or owner can manage webhooks.
+
+Each `POST` with `Content-Type: application/json` and a body of up to 16 KiB starts a run. A schedule accepts up to 10 runs an hour. Carl returns `202` when it queues a run, `404` for an unknown URL, `409` while the schedule is paused, and `429` with `Retry-After` over the limit. The run gets the body as untrusted data, never as instructions, so every write tool needs the creator's approval by DM. Runs are charged to the creator and count toward the creator's limits.
+
+To act on Linear events, create a webhook schedule as above, then paste the URL into Linear under **Settings → API → Webhooks** and choose the events. Other apps that post JSON webhooks work the same way. Carl doesn't check app-specific signature headers such as `Linear-Signature`, so treat the URL as the credential and replace it if it leaks.
+
 ## Connect Linear, Tavily or another MCP server
 
 Set `CARL_AGENT_URL` to the agent Worker's public HTTPS origin and add `MCP_TOKEN_ENCRYPTION_KEY` as a Worker secret in the same environment. Generate the dedicated key with `openssl rand -base64 32`. In local development you can set both values in `.dev.vars` and use `http://localhost:8787` or `http://127.0.0.1:8787` as the agent origin. Set `MCP_ALLOW_PRIVATE_HOSTS=true` only when testing against a local or private MCP server.

@@ -290,3 +290,15 @@ it("enables MCP only with both an agent origin and a dedicated key", () => {
     }),
   ).toThrow(new ConfigError(["CARL_AGENT_URL"]));
 });
+
+it("exposes the agent origin on its own, without the MCP key", () => {
+  const base = { ...slack, ANTHROPIC_API_KEY: "dummy-api" };
+  expect(parseAgentEnv(base).agentUrl).toBeUndefined();
+  expect(parseAgentEnv({ ...base, CARL_AGENT_URL: " " }).agentUrl).toBeUndefined();
+  expect(parseAgentEnv({ ...base, CARL_AGENT_URL: "https://agent.example.test/" }).agentUrl).toBe(
+    "https://agent.example.test",
+  );
+  expect(parseAgentEnv({ ...base, CARL_AGENT_URL: "http://localhost:8787" }).agentUrl).toBe(
+    "http://localhost:8787",
+  );
+});

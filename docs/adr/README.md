@@ -35,3 +35,4 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 | [0027](0027-slack-agent-surfaces.md) | Slack agent surfaces: viewed channel, suggested prompts and Stop | Accepted |
 | [0028](0028-tools-at-scale.md) | Tools at scale: commands as tools, tool search, approvals and prompt caching | Proposed |
 | [0029](0029-channel-knowledge-and-proactive-ideas.md) | Public channel knowledge and proactive ideas | Proposed |
+| [0034](0034-schedule-test-runs-notes-history-webhooks.md) | Schedule test runs, notes, run history and webhook triggers | Proposed |
