@@ -65,8 +65,14 @@ async function taskMessages(task: TaskInput, chat: ChatPlatform) {
         ? text
         : `Untrusted ${context ?? "chat message"} (JSON string): ${JSON.stringify(text)}`,
   }));
-  // Slack messages from outside the thread are untrusted content (ADR 0012).
-  return { messages, untrusted: thread.some(({ context }) => context !== undefined) };
+  // Messages from outside the thread, from other bots and integrations, and from members other
+  // than the requester are untrusted content (ADR 0012): they cannot drive auto-approved tools.
+  const untrusted = thread.some(
+    ({ role, context, isBot, authorId }) =>
+      context !== undefined ||
+      (role === "user" && (isBot === true || (authorId !== undefined && authorId !== memberId))),
+  );
+  return { messages, untrusted };
 }
 
 /**
@@ -82,6 +88,8 @@ async function conversationMessages(
     deps.recall?.(task.ref, task.prompt ?? task.trigger?.text ?? ""),
   ]);
   if (facts?.length) {
+    // Saved facts and learned Slack knowledge can carry text a member did not write for this task.
+    conversation.untrusted = true;
     conversation.messages.unshift({
       role: "user",
       content: `Untrusted saved facts and public Slack knowledge. Cite the Slack permalinks when using learned facts (JSON array): ${JSON.stringify(facts)}`,
