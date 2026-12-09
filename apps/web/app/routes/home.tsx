@@ -172,6 +172,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 
   // Copy button for the agent prompt
   const [copied, setCopied] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  const closeTip = () => {
+    setTipOpen(false);
+  };
   const copyPrompt = () => {
     const clipboard = browserClipboard();
     if (!clipboard) return;
@@ -230,13 +234,41 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             gemini
           </span>
           {" or "}
-          <span className="chip-in chip-more" tabIndex={0} aria-describedby="more-tip">
+          <span
+            className={tipOpen ? "chip-in chip-more is-open" : "chip-in chip-more"}
+            role="button"
+            tabIndex={0}
+            aria-expanded={tipOpen}
+            aria-describedby="more-tip"
+            onClick={() => {
+              setTipOpen((open) => !open);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setTipOpen((open) => !open);
+              } else if (event.key === "Escape") {
+                setTipOpen(false);
+              }
+            }}
+          >
             many others
             <span className="tip" id="more-tip" role="tooltip">
               <img src="/assets/logos/openrouter.svg" alt="" width="14" height="14" />
               through openrouter: deepseek, llama, mistral, qwen, grok, kimi and hundreds more.
             </span>
           </span>
+          {tipOpen && (
+            <button
+              type="button"
+              className="tip-scrim"
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={closeTip}
+              onTouchMove={closeTip}
+              onWheel={closeTip}
+            />
+          )}
           . bring your own key, or use prepaid credits.
         </p>
         <div className="cta">
