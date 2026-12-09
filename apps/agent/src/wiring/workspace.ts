@@ -20,6 +20,7 @@ import type {
   BillingGate,
   Ledger,
   LedgerAccount,
+  LedgerEntry,
   Logger,
   MemberId,
   MicroUsd,
@@ -27,9 +28,11 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TaskId,
+  TaskReceipt,
   WorkspaceId,
 } from "@carl/core";
-import { monthlyPeriod, summarizeUsage } from "@carl/metering";
+import { buildReceipt, monthlyPeriod, summarizeUsage } from "@carl/metering";
 import type { D1SlackInstallations } from "@carl/slack";
 import type { SpendBudget } from "../spend-summary.js";
 
@@ -49,6 +52,9 @@ type Admission =
 export interface WorkspaceBilling {
   admit(): Promise<Admission>;
   /** Hosted only: what a task cost, from its ledger rows. */
+  receipt(task: TaskId): Promise<TaskReceipt | undefined>;
+  /** Hosted only: the member's latest receipts, newest first. */
+  receipts(member: MemberId, limit: number): Promise<readonly TaskReceipt[]>;
   reserve(request: SpendRequest, expectedOrg?: OrgId, id?: ReservationId): Promise<Reservation>;
   accountForReservation(
     id: ReservationId,
@@ -82,6 +88,8 @@ export function selfHostBilling(
   });
   return {
     admit: () => Promise.resolve({ kind: "ok", ownKey: false }),
+    receipt: () => Promise.resolve(undefined),
+    receipts: () => Promise.resolve([]),
     reserve: (request, _org, id) => gate.reserve(request, id),
     accountForReservation: () => Promise.resolve({ gate, ledger, account: workspaceId }),
     forget: () => Promise.resolve(),
@@ -139,6 +147,23 @@ export function hostedBilling(
     async admit() {
       const linked = await (await installations()).find(workspaceId);
       return linked ? admit(linked.orgId, linked.installedAt) : { kind: "not_installed" };
+    },
+    async receipt(task) {
+      const org = await linkedOrg();
+      return org && buildReceipt(await ledger.taskEntries(org, task), feeBps);
+    },
+    async receipts(member, limit) {
+      const org = await linkedOrg();
+      if (!org) return [];
+      const entries = await ledger.recentTaskEntries(org, member, limit);
+      const byTask = new Map<TaskId, LedgerEntry[]>();
+      for (const entry of entries) {
+        if ("taskId" in entry)
+          byTask.set(entry.taskId, [...(byTask.get(entry.taskId) ?? []), entry]);
+      }
+      return [...byTask.values()]
+        .flatMap((rows) => buildReceipt(rows, feeBps) ?? [])
+        .toSorted((left, right) => right.at - left.at);
     },
     async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID())) {
       const linked = await (await installations()).find(workspaceId);

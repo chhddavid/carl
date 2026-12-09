@@ -1,9 +1,11 @@
-import { memberId, microUsd } from "@carl/core";
+import { memberId, microUsd, taskId } from "@carl/core";
+import type { TaskReceipt } from "@carl/core";
 import type { AnyHomeTabBlock } from "slack-web-api-client";
 import { expect, it } from "vitest";
 import { autoTopUpModal } from "./auto-top-up.js";
 import { HOME_ACTIONS } from "./ids.js";
 import { memorySection } from "./memory.js";
+import { receiptText } from "../receipt-lines.js";
 import { defaultLimitModal, memberLimitModal, modelKeyModal, noticeModal } from "./modals.js";
 import { homeSections } from "./sections.js";
 import type { HomeState } from "./types.js";
@@ -299,13 +301,100 @@ it("gives members the explanation without the switch or the keys", () => {
 });
 
 it("puts a section, never a context line, under each hosted heading so spacing stays generous", () => {
-  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode }));
+  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode, receipts: [] }));
   for (const [index, block] of blocks.entries()) {
     // The intro's own header opens the view.
     if (block.type !== "header" || index === 0) continue;
     expect(blocks[index - 1]?.type).toBe("divider");
     expect(blocks[index + 1]?.type).not.toBe("context");
   }
+});
+
+const receipt: TaskReceipt = {
+  taskId: taskId.parse("task-1"),
+  at: Date.UTC(2026, 11, 9, 14, 3),
+  ownKey: false,
+  usedSandbox: true,
+  model: microUsd(12_300),
+  sandbox: microUsd(10_000),
+  tools: microUsd(0),
+  fee: microUsd(4_460),
+  total: microUsd(26_760),
+  feeBps: 2_000,
+};
+
+it("writes the private receipt with model, server time, the 20% and the total", () => {
+  expect(receiptText(receipt)).toBe(
+    [
+      "*Receipt for this task.* Only you can see this.",
+      "Model: $0.0123",
+      "Server time: $0.01",
+      "Carl 20%: $0.0045",
+      "*Total: $0.0268*",
+    ].join("\n"),
+  );
+});
+
+it("writes a chat-only receipt without a server time line, and adds up its rounded lines", () => {
+  const text = receiptText({ ...receipt, usedSandbox: false, sandbox: microUsd(0) });
+  expect(text).not.toContain("Server time");
+  expect(text).toContain("Model: $0.0123");
+  expect(text).toContain("*Total: $0.0168*");
+  expect(receiptText({ ...receipt, model: microUsd(25_000_000), usedSandbox: false })).toContain(
+    "Model: $25.",
+  );
+});
+
+it("writes an own-key receipt: your key, included server time, $0.00", () => {
+  const own = {
+    ...receipt,
+    ownKey: true,
+    model: microUsd(0),
+    sandbox: microUsd(0),
+    fee: microUsd(0),
+    total: microUsd(0),
+  };
+  expect(receiptText(own)).toBe(
+    [
+      "*Receipt for this task.* Only you can see this.",
+      "Model: your key",
+      "Server time: included",
+      "*Total: $0.00*",
+    ].join("\n"),
+  );
+  expect(receiptText({ ...own, usedSandbox: false })).not.toContain("Server time");
+  // Paid tools still cost something on a workspace's own key.
+  const withTool = receiptText({ ...own, tools: microUsd(5_000), fee: microUsd(1_000) });
+  expect(withTool).toContain("Paid tools: $0.005");
+  expect(withTool).toContain("Carl 20%: $0.001");
+  expect(withTool).toContain("*Total: $0.006*");
+});
+
+it("lists the member's receipts in App Home, newest first, with a private note", () => {
+  const older = { ...receipt, taskId: taskId.parse("task-0"), at: receipt.at - 3_600_000 };
+  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode, receipts: [receipt, older] }));
+  expect(headers(blocks)).toContain("Your receipts");
+  const shown = json(blocks);
+  expect(shown).toContain("Only you see yours, and none is posted in a thread.");
+  expect(shown).toContain("<!date^");
+  expect(shown).toContain("Model $0.0123 · Server time $0.01 · Carl 20% $0.0045 · *Total $0.0268*");
+  expect(shown.indexOf(String(receipt.at / 1000))).toBeLessThan(
+    shown.indexOf(String(older.at / 1000)),
+  );
+  const none = json(view(state({ aiMode, receipts: [] })).blocks);
+  expect(none).toContain("No receipts yet.");
+  expect(headers(view(state()).blocks)).not.toContain("Your receipts");
+});
+
+it("keeps the receipt list to eight and inside the block limit", () => {
+  const many = Array.from({ length: 30 }, (_, index) => ({
+    ...receipt,
+    taskId: taskId.parse(`task-${String(index)}`),
+    at: receipt.at - index * 1_000,
+  }));
+  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode, receipts: many }));
+  expect(blocks.length).toBeLessThanOrEqual(HOME_BLOCK_LIMIT);
+  expect(json(blocks).match(/Carl 20%/g)).toHaveLength(8);
 });
 
 it("builds a notice modal with nothing to submit", () => {

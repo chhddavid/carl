@@ -24,6 +24,7 @@ import type {
   ThreadRef,
 } from "@carl/core";
 import { parseGitHubReference } from "@carl/github";
+import { receiptText } from "@carl/slack";
 import { Agent, getAgentByName } from "agents";
 import { SerialJobExecutor } from "ai";
 import { z } from "zod";
@@ -514,7 +515,7 @@ export class ThreadAgent extends Agent<Env> {
       scheduleId: row.schedule_id ?? undefined,
     };
     const deps = { ...wiring.deps, approvals: this.approvalsFor(context, wiring) };
-    await this.whileRunning(async (signal) => {
+    const outcome = await this.whileRunning(async (signal) => {
       const { mcp } = state;
       if (state.kind === "mcp" && mcp) {
         const input = {
@@ -531,6 +532,7 @@ export class ThreadAgent extends Agent<Env> {
       }
       return runTask({ ...task, signal }, deps);
     });
+    await this.sendReceipt(task, outcome, wiring);
   }
 
   private approvalsFor(context: ApprovalContext, wiring: ThreadWiring): ApprovalRequester {
@@ -639,7 +641,35 @@ export class ThreadAgent extends Agent<Env> {
     return false;
   }
 
+  /**
+   * After a hosted task, its receipt goes to the member who asked, as a message only they see.
+   * It is never posted in the thread, and a failure to send it never fails the task. Scheduled
+   * runs have no member present, so they only appear in the receipts list in App Home.
+   */
+  private async sendReceipt(task: TaskInput, outcome: TaskOutcome, wiring: ThreadWiring) {
+    if (outcome.outcome === "waiting" || task.prompt !== undefined) return;
+    const { ref, memberId, id } = task;
+    try {
+      const receipt = await (
+        await wiring.workspace()
+      ).taskReceipt({ workspaceId: ref.workspaceId, taskId: id });
+      if (receipt) await wiring.chat.postEphemeral(ref, memberId, receiptText(receipt));
+    } catch (error) {
+      agentLogger().warn("receipt.failed", { taskId: id, code: errorCode(error) });
+    }
+  }
+
   private async executeTask(
+    task: TaskInput & { readonly text: string },
+    wiring: ThreadWiring,
+    options: TaskOptions = {},
+  ): Promise<TaskOutcome> {
+    const outcome = await this.dispatchTask(task, wiring, options);
+    await this.sendReceipt(task, outcome, wiring);
+    return outcome;
+  }
+
+  private async dispatchTask(
     task: TaskInput & { readonly text: string },
     wiring: ThreadWiring,
     options: TaskOptions = {},

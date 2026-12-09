@@ -14,12 +14,14 @@ import type {
   LedgerAccount,
   LedgerEntry,
   LedgerFilter,
+  MemberId,
   MicroUsd,
   OrgId,
+  TaskId,
 } from "@carl/core";
 import { balances, createDb, ledgerEntries } from "@carl/db";
 import { clampSettlement } from "@carl/metering";
-import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 
 const amount = z.int().nonnegative().transform(microUsd);
@@ -205,6 +207,48 @@ export class D1LedgerRepository implements Ledger {
       )
       .get();
     return row?.jobs ?? 0;
+  }
+
+  /** Every usage row of one task, for its receipt. */
+  async taskEntries(account: OrgId, task: TaskId): Promise<readonly LedgerEntry[]> {
+    const rows = await this.db
+      .select()
+      .from(ledgerEntries)
+      .where(and(eq(ledgerEntries.orgId, account), eq(ledgerEntries.taskId, task)))
+      .orderBy(asc(ledgerEntries.createdAt), asc(ledgerEntries.id));
+    return readRow(ledgerRows, rows);
+  }
+
+  /** The usage rows of a member's latest tasks that have settled, for the receipts list. */
+  async recentTaskEntries(
+    account: OrgId,
+    member: MemberId,
+    limit: number,
+  ): Promise<readonly LedgerEntry[]> {
+    const latest = await this.db
+      .select({ taskId: ledgerEntries.taskId })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.orgId, account),
+          eq(ledgerEntries.memberId, member),
+          eq(ledgerEntries.kind, "settle"),
+          // Channel learning is workspace spend that no member asked for.
+          sql`${ledgerEntries.taskId} NOT LIKE 'knowledge:%'`,
+        ),
+      )
+      .groupBy(ledgerEntries.taskId)
+      .orderBy(sql`max(${ledgerEntries.createdAt}) desc`)
+      .limit(limit)
+      .all();
+    const tasks = latest.flatMap(({ taskId: id }) => (id === null ? [] : [id]));
+    if (tasks.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(ledgerEntries)
+      .where(and(eq(ledgerEntries.orgId, account), inArray(ledgerEntries.taskId, tasks)))
+      .orderBy(asc(ledgerEntries.createdAt), asc(ledgerEntries.id));
+    return readRow(ledgerRows, rows);
   }
 
   async recordStripeTopUp(account: OrgId, eventId: string, entry: LedgerEntry): Promise<void> {

@@ -5,6 +5,7 @@ import { introSection } from "./intro.js";
 import type { HomeLearning } from "./intro.js";
 import { memorySection } from "./memory.js";
 import { modelKeySection, modelSection } from "./model.js";
+import { receiptsSection } from "./receipts.js";
 import { spendSection } from "./spend.js";
 import type { HomeState } from "./types.js";
 import { HOME_BLOCK_LIMIT, blockCount } from "./view.js";
@@ -27,6 +28,7 @@ export function homeSections(
     connectionsSection(state.connections),
     spendSection(state.spend, isAdmin),
     ...(isAdmin && state.autoTopUp ? [autoTopUpSection(state.autoTopUp)] : []),
+    ...(state.receipts ? [receiptsSection(state.receipts)] : []),
   ];
   const room = HOME_BLOCK_LIMIT - blockCount(sections);
   return [...sections, memorySection(state.memory, isAdmin, room)];

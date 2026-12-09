@@ -30,7 +30,7 @@ import type {
   WorkspaceId,
 } from "@carl/core";
 import { monthlyPeriod, quoteModelCost } from "@carl/metering";
-import { SlackChatPlatform, channelObservation } from "@carl/slack";
+import { MAX_HOME_RECEIPTS, SlackChatPlatform, channelObservation } from "@carl/slack";
 import type { ChannelObservation } from "@carl/slack";
 import { Agent } from "agents";
 import { z } from "zod";
@@ -128,6 +128,8 @@ type ReserveResult =
 /** Whether a member's task may start, answered before anything is reserved. */
 export type TaskAdmission =
   { kind: "ok" } | { kind: "plan_inactive" } | { kind: "no_key" } | { kind: "not_installed" };
+
+const receiptRequest = z.object({ workspaceId, taskId });
 
 export class WorkspaceAgent extends Agent<Env> {
   private services?: {
@@ -676,6 +678,13 @@ export class WorkspaceAgent extends Agent<Env> {
     return admission.ownKey && !home.hasStoredKey() ? { kind: "no_key" } : { kind: "ok" };
   }
 
+  /** Hosted only: what a finished task cost, for the receipt sent to the member who asked. */
+  taskReceipt(request: z.input<typeof receiptRequest>) {
+    const { workspaceId: workspace, taskId: task } = receiptRequest.parse(request);
+    this.settingsFor(workspace);
+    return this.ready().billing.receipt(task);
+  }
+
   async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
     const reservation = reservationId.parse(id);
     const account = await this.billingAccount(reservation, backgroundOrg);
@@ -829,7 +838,14 @@ export class WorkspaceAgent extends Agent<Env> {
     });
     const state = await home.state(member, isAdmin, spend);
     const autoTopUp = isAdmin ? await this.autoTopUp?.home(Date.now()) : undefined;
-    return autoTopUp ? { ...state, autoTopUp } : state;
+    const withTopUp = autoTopUp ? { ...state, autoTopUp } : state;
+    // Receipts are hosted only, and each member sees their own.
+    return state.aiMode
+      ? {
+          ...withTopUp,
+          receipts: await this.ready().billing.receipts(member, MAX_HOME_RECEIPTS),
+        }
+      : withTopUp;
   }
 
   /** Hosted only: the auto top-up settings an admin edits in App Home. */

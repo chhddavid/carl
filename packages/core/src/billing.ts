@@ -44,6 +44,27 @@ export interface DeferredStoppedCharge {
   readonly fallback: MicroUsd;
 }
 
+/**
+ * What one hosted task cost, built from its ledger rows. `model`, `sandbox` and `tools` are at
+ * cost; `fee` is Carl's flat share on top (`feeBps` basis points of the cost) and `total` is what
+ * the task took from the credits. On the workspace's own key `model` and `sandbox` are zero and
+ * `ownKey` is set.
+ */
+export interface TaskReceipt {
+  readonly taskId: TaskId;
+  /** When the task's last charge settled, in epoch milliseconds. */
+  readonly at: number;
+  readonly ownKey: boolean;
+  /** Whether the task ran a coding server, so the receipt has a server time line. */
+  readonly usedSandbox: boolean;
+  readonly model: MicroUsd;
+  readonly sandbox: MicroUsd;
+  readonly tools: MicroUsd;
+  readonly fee: MicroUsd;
+  readonly total: MicroUsd;
+  readonly feeBps: number;
+}
+
 export type LedgerAccount = OrgId | WorkspaceId;
 
 interface EntryFields {

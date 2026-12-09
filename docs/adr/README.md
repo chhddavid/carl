@@ -40,3 +40,4 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 | [0035](0035-auto-top-up.md) | Optional auto top-up for hosted credits | Proposed |
 | [0036](0036-hosted-plan.md) | The hosted plan: $39 a month per workspace | Proposed |
 | [0037](0037-plan-gate-and-own-key.md) | The plan gate and the workspace's own AI key | Proposed |
+| [0038](0038-task-receipts.md) | Private task receipts | Proposed |

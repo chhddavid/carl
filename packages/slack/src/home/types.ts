@@ -1,4 +1,4 @@
-import type { MemberId, MicroUsd, ModelSpec } from "@carl/core";
+import type { MemberId, MicroUsd, ModelSpec, TaskReceipt } from "@carl/core";
 
 /** Providers whose keys a workspace can save from App Home. */
 export type KeyProvider = "anthropic" | "openai" | "openrouter";
@@ -112,4 +112,6 @@ export interface HomeState {
   readonly spend: SpendHome;
   readonly memory: MemoryHome;
   readonly autoTopUp?: AutoTopUpHome;
+  /** Hosted only: this member's latest task receipts, newest first. */
+  readonly receipts?: readonly TaskReceipt[];
 }

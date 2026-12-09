@@ -468,7 +468,7 @@ const usageRow = (
   createdAt: at,
 });
 
-it("counts coding server jobs since a time, per org", async () => {
+it("counts coding server jobs since a time and reads one task's rows or a member's latest tasks", async () => {
   const account = await seed("receipts", 1_000_000);
   const other = await seed("receipts-other", 1_000_000);
   const rows = [
@@ -493,6 +493,23 @@ it("counts coding server jobs since a time, per org", async () => {
   expect(await ledger.sandboxJobsSince(account, 1_003)).toBe(0);
   expect(await ledger.sandboxJobsSince(other, 0)).toBe(1);
   expect(await ledger.sandboxJobsSince(orgId.parse("nobody"), 0)).toBe(0);
+
+  const task = await ledger.taskEntries(account, taskId.parse("task-a"));
+  expect(task.map(({ idempotencyKey }) => idempotencyKey)).toEqual([
+    `reserve:${account}:a`,
+    `settle:${account}:a`,
+    `reserve:${account}:b`,
+    `settle:${account}:b`,
+  ]);
+
+  const recent = await ledger.recentTaskEntries(account, memberId.parse("member"), 10);
+  const tasks = [...new Set(recent.map((row) => ("taskId" in row ? row.taskId : "")))];
+  expect(tasks.toSorted()).toEqual(["task-a", "task-b"]);
+  const latest = await ledger.recentTaskEntries(account, memberId.parse("member"), 1);
+  expect(new Set(latest.map((row) => ("taskId" in row ? row.taskId : "")))).toEqual(
+    new Set(["task-b"]),
+  );
+  expect(await ledger.recentTaskEntries(account, memberId.parse("nobody"), 5)).toEqual([]);
 });
 
 it("holds and settles at zero on the workspace's own key, with no balance", async () => {
@@ -511,5 +528,5 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
   expect(await ledger.balance(account)).toBe(0);
   // One job was reserved today, and the cap is one.
   await expect(gate.reserve({ ...request, kind: "sandbox" })).rejects.toThrow("Daily limit");
-  expect(await ledger.entries(account, {})).toHaveLength(4);
+  expect(await ledger.taskEntries(account, request.taskId)).toHaveLength(4);
 });

@@ -253,8 +253,20 @@ hostedIt("streams with team A's token and charges its org without changing org B
     "chat.startStream",
     "chat.stopStream",
     "assistant.threads.setStatus",
+    "chat.postEphemeral",
   ]);
   expect(requests.every(({ authorization }) => authorization === `Bearer ${tokenA}`)).toBe(true);
+  // The receipt goes to the member who asked, as an ephemeral message in the thread.
+  const receipt = requests.at(-1)?.body;
+  expect(receipt?.get("user")).toBe(member);
+  expect(receipt?.get("text")).toBe(
+    [
+      "*Receipt for this task.* Only you can see this.",
+      "Model: $0.0001",
+      "Carl 10%: $0.00",
+      "*Total: $0.0001*",
+    ].join("\n"),
+  );
   expect(requests[3]?.body.get("recipient_team_id")).toBe(teamA);
   expect(requests[4]?.body.get("markdown_text")).toBe(answer);
 
@@ -391,6 +403,7 @@ hostedIt("offers only paid models and never shows Carl's own keys in hosted App 
     "unset",
     "unset",
   ]);
+  expect(state.receipts).toEqual([]);
   expect(state.model.options).toContainEqual({ provider: "anthropic", id: "claude-haiku-5-5" });
   expect(state.model.options.some(({ id }) => id.endsWith(":free"))).toBe(false);
   // A saved key is sealed but unused until the workspace switches to its own key.
@@ -1264,7 +1277,7 @@ function useOwnKeyEndpoint() {
   );
 }
 
-hostedIt("runs on the workspace's own key at zero cost", async () => {
+hostedIt("runs on the workspace's own key at zero cost and says so in the receipt", async () => {
   const team = workspaceId.parse("T_own_key");
   const org = orgId.parse("own-key");
   await seed(team, org);
@@ -1296,6 +1309,14 @@ hostedIt("runs on the workspace's own key at zero cost", async () => {
     { kind: "settle", spendKind: "model", amount: 0 },
   ]);
   expect(await ledger.balance(org)).toBe(initialBalance);
+  expect(requests.at(-1)?.body.get("text")).toBe(
+    ["*Receipt for this task.* Only you can see this.", "Model: your key", "*Total: $0.00*"].join(
+      "\n",
+    ),
+  );
+  const after = await workspace.homeState({ workspaceId: team, memberId: member });
+  expect(after.receipts).toMatchObject([{ ownKey: true, total: 0 }]);
+
   // Switching back puts the next task on Carl's AI and credits again.
   expect(await set("credits")).toEqual({ kind: "saved" });
   expect(await workspace.threadModel(team)).toEqual({ model: undefined, keys: {}, ownKey: false });

@@ -1,6 +1,6 @@
 # 0011: Cost control through spend limits and usage reports, never on messages
 
-- Status: Accepted
+- Status: Accepted (amended by 0038)
 - Date: 2026-12-02
 - Deciders: Maintainers
 
@@ -14,7 +14,7 @@ Unpredictable cost is the most common complaint about Viktor (11 sources). Vikto
 A cost line on replies would clutter shared threads, make Carl feel like a running meter, and mean nothing to self-hosters.
 
 ## Decision
-- **No price or cost appears on any message.**
+- **No price or cost appears on any shared message.** The one exception is the private task receipt (ADR 0038): an ephemeral message only the requester sees, never posted in a thread.
 - **Workspace balance or cap.** Hosted workspaces have a prepaid balance. Self-hosted workspaces have an optional monthly cap.
 - **Admins.** A workspace admin is a Slack admin, owner or primary owner (never a bot or deleted user). In hosted mode, the member who installed Carl also counts. One helper in the agent (`wiring/admins.ts`) makes this decision for every feature.
 - **Spend limits per member.** Admins set a monthly limit (calendar month, UTC) per person, and a workspace default. Admins set limits directly with a text command; there is no approval card. A member's limit is their own limit if set, else the workspace default, else `DEFAULT_MEMBER_LIMIT_USD` (self-host), else none. An admin can set the workspace default to "none", which differs from unset. Limits are checked in the same serialized reservation step as the balance or cap (ADR 0018): a request is allowed when spent + open reservations + request is at most the limit. When someone reaches their limit, Carl tells them privately and stops taking their tasks until the next month or until an admin raises the limit. When the workspace cap and a member limit are both hit, the workspace message wins.
