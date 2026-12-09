@@ -117,8 +117,8 @@ export function createWebApp(deps: Dependencies) {
     const client = stripe();
     const orgId = session.org.id;
     const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
-    // Refuse blocked and unknown countries before any Stripe customer exists for them.
-    if (ipCountry === null || isBlockedCheckoutCountry(ipCountry)) {
+    // Refuse a known blocked country before any Stripe customer exists for it.
+    if (isBlockedCheckoutCountry(ipCountry)) {
       await createCreditCheckout(
         client,
         db,
@@ -168,10 +168,6 @@ export function createWebApp(deps: Dependencies) {
     const { autoTopUps, charger, config } = context.var.services();
     const orgId = session.org.id;
     const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
-    // Consent to unattended charges needs a known country: unknown (Tor, XX) is refused.
-    if (ipCountry === null && ["on", "true"].includes(text("enabled") ?? "")) {
-      return context.redirect("/app?error=region", 303);
-    }
     const result = await autoTopUps.save(
       orgId,
       {
@@ -184,7 +180,7 @@ export function createWebApp(deps: Dependencies) {
       deps.now(),
     );
     if (result.kind === "no_card") return context.redirect("/app?error=auto-top-up-card", 303);
-    if (result.kind === "blocked_region" || result.kind === "needs_web") {
+    if (result.kind === "blocked_region") {
       return context.redirect("/app?error=region", 303);
     }
     if (result.kind === "invalid") return context.redirect("/app?error=auto-top-up-invalid", 303);

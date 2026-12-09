@@ -40,7 +40,7 @@ Open the web tunnel URL, sign in with Slack, buy a test credit pack and choose *
 
 ## Visitor country behind the edge
 
-In production a public edge Worker (not part of this repository) forwards to this Worker, so Cloudflare reports its own egress here, not the visitor. The edge sends the visitor country and IP in `X-Visitor-Country` and `X-Visitor-IP` with `X-Edge-Secret`, and drops any copies a visitor sends. This Worker believes them only when `X-Edge-Secret` equals its `EDGE_SHARED_SECRET`, and otherwise falls back to Cloudflare's own country. The UAE block and its `checkout_attempts` proof depend on this. A country that is missing, `XX` or `T1` (Tor) is refused at checkout.
+In production a public edge Worker (not part of this repository) forwards to this Worker, so Cloudflare reports its own egress here, not the visitor. The edge sends the visitor country and IP in `X-Visitor-Country` and `X-Visitor-IP` with `X-Edge-Secret`, and drops any copies a visitor sends. This Worker believes them only when `X-Edge-Secret` equals its `EDGE_SHARED_SECRET`, and otherwise falls back to Cloudflare's own country. The UAE block and its `checkout_attempts` proof depend on this. Only a known `AE` IP country or `AE` billing country is refused; a visitor whose country is unknown (missing, `XX` or `T1`) can check out, and `checkout_attempts` records the country as null.
 
 Set the same random value as a secret on this Worker and on the edge Worker, which must send the headers above (generate it with `openssl rand -base64 32`; leave it unset locally):
 

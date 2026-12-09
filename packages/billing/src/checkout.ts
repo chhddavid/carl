@@ -23,10 +23,7 @@ interface Checkout {
 
 export type CheckoutResult =
   | { readonly kind: "created"; readonly url: string }
-  | {
-      readonly kind: "blocked";
-      readonly reason: "ip_country" | "billing_country" | "unknown_country";
-    };
+  | { readonly kind: "blocked"; readonly reason: "ip_country" | "billing_country" };
 
 const checkoutUrl = z.url({ protocol: /^https$/ });
 const customerId = z.string().min(1);
@@ -89,18 +86,17 @@ export async function createCreditCheckout(
     await record("blocked_ip_country", null);
     return { kind: "blocked", reason: "ip_country" };
   }
-  // No country (missing, XX, or Tor) cannot be shown to be outside the blocked list.
-  if (country === null) {
-    await record("blocked_unknown_country", null);
-    return { kind: "blocked", reason: "unknown_country" };
-  }
   const { country: billing } = await stripeCustomerDetails(stripe, customerId);
   if (isBlockedCheckoutCountry(billing)) {
     await record("blocked_billing_country", billing);
     return { kind: "blocked", reason: "billing_country" };
   }
 
-  const metadata = { org_id: orgId, product: STRIPE_PRODUCT_TAG, ip_country: country };
+  const metadata = {
+    org_id: orgId,
+    product: STRIPE_PRODUCT_TAG,
+    ...(country === null ? {} : { ip_country: country }),
+  };
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
