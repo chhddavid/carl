@@ -1,0 +1,1 @@
+DROP TABLE `org_ai_settings`;

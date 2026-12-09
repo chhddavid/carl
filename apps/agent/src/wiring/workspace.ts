@@ -155,7 +155,7 @@ export function hostedBilling(
     const graceEnds =
       plan.state === "none" ? planGraceEnds(planLaunchAt, installedAt, Date.now()) : undefined;
     if (plan.state !== "active" && graceEnds === undefined) return { kind: "plan_inactive" };
-    const ownKey = await access.ownKey(org);
+    const ownKey = await access.ownKey(org, workspaceId);
     const paid = plan.status === "active" || plan.status === "trialing";
     return graceEnds === undefined
       ? { kind: "ok", ownKey, paid }

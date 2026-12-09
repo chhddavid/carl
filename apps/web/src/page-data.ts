@@ -1,4 +1,4 @@
-import { orgActivity, ownKeyEnabled, planStatus } from "@carl/billing";
+import { orgActivity, orgRunsOnOwnKey, planStatus } from "@carl/billing";
 import { workspaceId } from "@carl/core";
 import { slackAppId } from "@carl/slack";
 import { redirect } from "react-router";
@@ -55,7 +55,8 @@ export async function appPage(
   const [credits, plan, ownKey, workspaces, repositories, autoTopUp] = await Promise.all([
     ledger.balances(active.id),
     planStatus(db, active.id),
-    ownKeyEnabled(db, active.id),
+    // The org line reads "own key" only once every workspace runs on its own key.
+    orgRunsOnOwnKey(db, active.id),
     installations().then((store) => store.listForOrg(active.id)),
     github?.installations.listForOrg(active.id),
     autoTopUps.view(active.id, Date.now()),

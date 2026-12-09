@@ -62,7 +62,7 @@ interface HomeServices {
   readonly connections: (org: OrgId | undefined, member: MemberId, admin: boolean) => Connections;
   readonly github: boolean;
   readonly currentOrg: () => Promise<OrgId | undefined>;
-  /** Hosted only: the organization's own-key switch. */
+  /** Hosted only: the workspace's own-key switch. */
   readonly access?: HostedAccess | undefined;
   /** Hosted only: coding server jobs a day on the workspace's own key. */
   readonly sandboxDailyCap?: number | undefined;
@@ -124,7 +124,11 @@ export class WorkspaceHome {
 
   private async isOwnKey(org: OrgId | undefined) {
     const { access } = this.services;
-    return org !== undefined && access !== undefined && (await access.ownKey(org));
+    return (
+      org !== undefined &&
+      access !== undefined &&
+      (await access.ownKey(org, this.services.workspace))
+    );
   }
 
   /**
@@ -236,14 +240,14 @@ export class WorkspaceHome {
     return true;
   }
 
-  /** Switches the organization between Carl's credits and its own key. Admins only. */
+  /** Switches this workspace between Carl's credits and its own key. Admins only. */
   async setAiMode({ mode, setBy }: z.output<typeof aiModeChange>): Promise<AiModeResult> {
     const { access, currentOrg, logger } = this.services;
     const org = await currentOrg();
     if (!access || !org) return { kind: "unavailable" };
     // Own-key mode with no key saved would leave the workspace unable to run anything.
     if (mode === "own" && !this.hasStoredKey()) return { kind: "no_key" };
-    await access.setOwnKey(org, mode === "own", setBy, Date.now());
+    await access.setOwnKey(org, this.services.workspace, mode === "own", setBy, Date.now());
     logger.info("settings.ai_mode_changed", { memberId: setBy, mode });
     return { kind: "saved" };
   }
