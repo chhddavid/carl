@@ -1,6 +1,17 @@
 import { z } from "zod";
 
-export const mcpPreset = z.enum(["linear", "tavily", "github", "notion", "stripe", "atlassian"]);
+export const mcpPreset = z.enum([
+  "linear",
+  "tavily",
+  "github",
+  "notion",
+  "stripe",
+  "atlassian",
+  "sentry",
+  "posthog",
+  "granola",
+  "intercom",
+]);
 export type McpPreset = z.output<typeof mcpPreset>;
 
 interface McpPresetDefinition {
@@ -172,6 +183,123 @@ export const mcpPresets: Record<McpPreset, McpPresetDefinition> = {
       "getConfluenceContent",
       "discover",
       "executeRead",
+    ]),
+  },
+  sentry: {
+    name: "Sentry",
+    // OAuth with dynamic registration or a client metadata document. Carl checked the server's
+    // OAuth metadata on 2026-12-09.
+    url: "https://mcp.sentry.dev/mcp",
+    auth: "oauth",
+    docs: "https://docs.sentry.io/product/sentry-mcp/",
+    capabilities: "look up issues, errors, stack traces, traces, releases and Sentry docs",
+    // Tools annotated readOnlyHint in getsentry/sentry-mcp packages/mcp-core/src/tools/catalog
+    // on 2026-12-09, limited to the ones issue triage needs. Writes and Seer analysis ask.
+    readOnly: new Set([
+      "whoami",
+      "find_organizations",
+      "find_teams",
+      "find_projects",
+      "find_releases",
+      "get_release_details",
+      "search_issues",
+      "search_issue_events",
+      "get_issue_details",
+      "get_issue_activity",
+      "get_issue_breadcrumbs",
+      "get_issue_tag_values",
+      "get_event_stacktrace",
+      "find_related_issues",
+      "search_events",
+      "search_errors",
+      "get_trace_details",
+      "search_docs",
+      "get_doc",
+    ]),
+  },
+  posthog: {
+    name: "PostHog",
+    // OAuth with dynamic registration or a client metadata document, checked on 2026-12-09.
+    // EU Cloud projects sign in through the same server.
+    url: "https://mcp.posthog.com/mcp",
+    auth: "oauth",
+    docs: "https://posthog.com/docs/model-context-protocol",
+    capabilities: "query product analytics, insights, dashboards, feature flags and experiments",
+    // Tools annotated readOnlyHint in PostHog/posthog services/mcp/schema on 2026-12-09, limited
+    // to product analytics. The server has over 1,300 tools; every other one asks.
+    readOnly: new Set([
+      "organizations-get",
+      "projects-get",
+      "read-data-schema",
+      "event-definition-get",
+      "execute-sql",
+      "insights-list",
+      "insight-get",
+      "insight-query",
+      "dashboards-get-all",
+      "dashboard-get",
+      "query-trends",
+      "query-funnel",
+      "query-retention",
+      "query-web-overview",
+      "query-web-stats",
+      "feature-flag-get-all",
+      "feature-flag-get-definition",
+      "experiment-list",
+      "experiment-get",
+      "experiment-results-get",
+      "query-error-tracking-issues-list",
+      "query-error-tracking-issue",
+      "surveys-get-all",
+      "survey-stats",
+      "docs-search",
+    ]),
+  },
+  granola: {
+    name: "Granola",
+    // OAuth with dynamic registration or a client metadata document, checked on 2026-12-09.
+    // Carl reads the notes the approving member can see in Granola.
+    url: "https://mcp.granola.ai/mcp",
+    auth: "oauth",
+    docs: "https://docs.granola.ai/help-center/sharing/integrations/mcp",
+    capabilities: "search and read meeting notes, summaries and transcripts",
+    // Granola's "Read-only" tools from the docs above on 2026-12-09. Transcript tools need a
+    // paid Granola plan.
+    readOnly: new Set([
+      "search_meetings",
+      "search_transcripts",
+      "get_meetings",
+      "get_meeting_transcript",
+      "get_meeting_attachment",
+      "list_meeting_folders",
+      "list_templates",
+      "get_account_info",
+    ]),
+  },
+  intercom: {
+    name: "Intercom",
+    // US-hosted workspaces. OAuth with dynamic registration, checked on 2026-12-09. EU
+    // workspaces connect https://mcp.eu.intercom.com/mcp by URL.
+    url: "https://mcp.intercom.com/mcp",
+    auth: "oauth",
+    docs: "https://developers.intercom.com/docs/guides/mcp",
+    capabilities: "search conversations, contacts, companies and Help Center articles",
+    // The read tools from the docs above on 2026-12-09. Notes, conversation updates, article
+    // edits and Fin Operator ask.
+    readOnly: new Set([
+      "search",
+      "fetch",
+      "search_conversations",
+      "get_conversation",
+      "search_contacts",
+      "get_contact",
+      "list_companies",
+      "get_company",
+      "list_articles",
+      "search_articles",
+      "get_article",
+      "list_admins",
+      "list_teams",
     ]),
   },
 };

@@ -156,7 +156,8 @@ it("lists the presets that aren't connected yet with their connect commands", ()
   });
   const text = json(view(connected).blocks);
   expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
-  expect(text).toContain("Atlassian (`connect atlassian`).");
+  expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
+  expect(text).toContain("Intercom (`connect intercom`).");
   expect(text).not.toContain("connect notion");
   const unconfigured = state({ connections: { mcp: undefined, github: false } });
   expect(json(view(unconfigured).blocks)).not.toContain("Presets:");
