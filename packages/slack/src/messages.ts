@@ -16,6 +16,7 @@ const slackMessage = z.object({
   text: z.string().optional(),
   user: z.string().optional(),
   bot_id: z.string().optional(),
+  app_id: z.string().optional(),
   subtype: z.string().optional(),
 });
 const messageResponse = z.object({
@@ -42,12 +43,34 @@ function keepMessages(messages: readonly SlackMessage[], pinned: readonly string
     .sort(compareMessages);
 }
 
-function normalizeMessages(messages: readonly SlackMessage[], context?: ChatMessage["context"]) {
-  return messages.flatMap(({ text, user, bot_id, subtype, ts }) => {
+/** Carl's own Slack identity. Only messages from it are replayed to the model as Carl's words. */
+export interface OwnIdentity {
+  readonly userId?: string | undefined;
+  readonly botId?: string | undefined;
+  readonly appId?: string | undefined;
+}
+
+function isOwn(message: SlackMessage, own: OwnIdentity | undefined) {
+  if (!own) return false;
+  return (
+    (own.userId !== undefined && message.user === own.userId) ||
+    (own.botId !== undefined && message.bot_id === own.botId) ||
+    (own.appId !== undefined && message.app_id === own.appId)
+  );
+}
+
+function normalizeMessages(
+  messages: readonly SlackMessage[],
+  context?: ChatMessage["context"],
+  own?: OwnIdentity,
+) {
+  return messages.flatMap((message) => {
+    const { text, user, bot_id, subtype, ts } = message;
     const authorId = user ?? bot_id;
     if (text === undefined || authorId === undefined) return [];
     const isBot = bot_id !== undefined || subtype === "bot_message";
-    const role = isBot && !context ? "bot" : "user";
+    // Any other bot or integration is quoted data like a human message, never Carl's own turn.
+    const role = !context && isOwn(message, own) ? "bot" : "user";
     return [
       { role, text, authorId, isBot, messageTs: ts, ...(context && { context }) },
     ] satisfies (ChatMessage & { authorId: string; isBot: boolean; messageTs: string })[];
@@ -102,6 +125,7 @@ export async function fetchThread(
   client: SlackAPIClient,
   ref: ThreadRef,
   trigger?: InboundMessage,
+  own?: OwnIdentity,
 ) {
   return normalizeMessages(
     await readThread(client, ref, {
@@ -112,6 +136,8 @@ export async function fetchThread(
         fallback: triggerMessage(trigger),
       }),
     }),
+    undefined,
+    own,
   );
 }
 

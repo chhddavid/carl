@@ -4,6 +4,7 @@ import { DocPage } from "../site/doc-page.js";
 import { SiteFooter } from "../site/site-footer.js";
 import { SiteNav } from "../site/site-nav.js";
 import docs from "../site/docs.css?url";
+import receipt from "../site/receipt.css?url";
 import site from "../site/site.css?url";
 import type { Route } from "./+types/site-layout.js";
 
@@ -24,6 +25,7 @@ export const links: Route.LinksFunction = () => [
     href: "https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Lato:wght@400;700;900&family=Pixelify+Sans:wght@600;700&display=swap",
   },
   { rel: "stylesheet", href: site },
+  { rel: "stylesheet", href: receipt },
   { rel: "stylesheet", href: docs },
 ];
 

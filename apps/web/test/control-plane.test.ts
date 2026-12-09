@@ -218,7 +218,9 @@ it("requires a session, a known pack and the site's Origin for checkout", async 
   expect(guest.status).toBe(303);
   expect(guest.headers.get("Location")).toBe("/");
   const { cookie } = await signIn("Buyer");
-  expect((await startCheckout(cookie, "20000000")).status).toBe(400);
+  expect((await startCheckout(cookie, "20000000")).headers.get("Location")).toBe(
+    "/app?error=amount",
+  );
   expect((await startCheckout(cookie, "25000000", "https://other.example.test")).status).toBe(403);
 });
 
@@ -367,6 +369,72 @@ it("refuses checkout from a UAE IP or UAE billing address before creating a sess
     { outcome: "blocked_ip_country", ip_country: "AE", billing_country: null },
     { outcome: "blocked_billing_country", ip_country: "GB", billing_country: "AE" },
     { outcome: "created", ip_country: "GB", billing_country: "GB" },
+  ]);
+});
+
+function startCustomCheckout(cookie: string, amount: string, country = "US") {
+  return send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": country },
+    body: new URLSearchParams({ amount }),
+  });
+}
+
+it("accepts any whole-dollar custom amount in range and keeps the UAE block", async () => {
+  const { cookie, org } = await signIn("Custom");
+  const amounts: string[] = [];
+  let address: { country: string } | null = null;
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => HttpResponse.json({ id: "cus_custom" })),
+    http.get("https://api.stripe.com/v1/customers/cus_custom", () =>
+      HttpResponse.json({ id: "cus_custom", object: "customer", address }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      amounts.push(fields.get("line_items[0][price_data][unit_amount]") as string);
+      expect(fields.get("payment_intent_data[setup_future_usage]")).toBe("off_session");
+      const id = `cs_custom_${String(amounts.length)}`;
+      return HttpResponse.json({ id, url: `https://checkout.stripe.com/c/pay/${id}` });
+    }),
+  );
+
+  for (const bad of ["4", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
+    expect((await startCustomCheckout(cookie, bad)).headers.get("Location")).toBe(
+      "/app?error=amount",
+    );
+  }
+  const both = await send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": "US" },
+    body: new URLSearchParams({ amount: "37", pack: "10000000" }),
+  });
+  expect(both.headers.get("Location")).toBe("/app?error=amount");
+  expect(amounts).toEqual([]);
+
+  for (const ok of ["5", "37", "500"]) {
+    const response = await startCustomCheckout(cookie, ok);
+    expect(response.headers.get("Location")).toMatch(
+      /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_custom_/,
+    );
+  }
+  expect(amounts).toEqual(["500", "3700", "50000"]);
+
+  expect((await startCustomCheckout(cookie, "37", "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  address = { country: "AE" };
+  expect((await startCustomCheckout(cookie, "37", "GB")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect(amounts).toHaveLength(3);
+  const blocked = await env.DB.prepare(
+    "SELECT outcome FROM checkout_attempts WHERE org_id = ? AND outcome LIKE 'blocked%' ORDER BY rowid",
+  )
+    .bind(org)
+    .all();
+  expect(blocked.results.map((row) => row.outcome)).toEqual([
+    "blocked_ip_country",
+    "blocked_billing_country",
   ]);
 });
 
@@ -1130,4 +1198,120 @@ it("tells the installer in Slack when the cron's auto top-up is declined", async
   expect(notices.at(-1)).toBe(
     `Carl added $25 to your credits. <${origin}/app#auto-top-up|See auto top-up>.`,
   );
+});
+
+function checkoutWith(cookie: string, headers: Record<string, string>) {
+  return send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, ...headers },
+    body: new URLSearchParams({ pack: "10000000" }),
+  });
+}
+
+it("reads the visitor country from the edge only when it proves itself, and refuses unknown", async () => {
+  const { cookie, org } = await signIn("EdgeCountry");
+  const sessionsCreated: string[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => HttpResponse.json({ id: "cus_edge" })),
+    http.get("https://api.stripe.com/v1/customers/cus_edge", () =>
+      HttpResponse.json({ id: "cus_edge", object: "customer", address: null }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", () => {
+      sessionsCreated.push("created");
+      return HttpResponse.json({ id: "cs_edge", url: "https://checkout.stripe.com/c/pay/cs_edge" });
+    }),
+  );
+  const secret = "edge-secret-fixture";
+  const location = async (headers: Record<string, string>) =>
+    (await checkoutWith(cookie, headers)).headers.get("Location");
+
+  // The edge says AE while Cloudflare's own header says GB: the edge wins and the UAE is refused.
+  expect(
+    await location({ "x-visitor-country": "AE", "x-edge-secret": secret, "cf-ipcountry": "GB" }),
+  ).toBe("/app?error=region");
+  expect(await location({ "x-visitor-country": "GB", "x-edge-secret": secret })).toBe(
+    "https://checkout.stripe.com/c/pay/cs_edge",
+  );
+  // A forged header without the secret is ignored in both directions.
+  expect(await location({ "x-visitor-country": "GB", "cf-ipcountry": "AE" })).toBe(
+    "/app?error=region",
+  );
+  expect(
+    await location({
+      "x-visitor-country": "AE",
+      "x-edge-secret": "wrong",
+      "cf-ipcountry": "GB",
+    }),
+  ).toBe("https://checkout.stripe.com/c/pay/cs_edge");
+  // Unknown (missing, XX, Tor) is refused and recorded, and no session is created.
+  sessionsCreated.length = 0;
+  for (const unknown of [{}, { "cf-ipcountry": "XX" }, { "cf-ipcountry": "T1" }]) {
+    expect(await location(unknown)).toBe("/app?error=region");
+  }
+  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(
+    "/app?error=region",
+  );
+  expect(sessionsCreated).toEqual([]);
+  const rows = await env.DB.prepare(
+    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? GROUP BY outcome",
+  )
+    .bind(org)
+    .all();
+  expect(rows.results).toContainEqual({ outcome: "blocked_unknown_country", n: 4 });
+});
+
+it("does not create a Stripe customer for a blocked or unknown country", async () => {
+  const { cookie } = await signIn("NoCustomer");
+  const customers: string[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => {
+      customers.push("created");
+      return HttpResponse.json({ id: "cus_none" });
+    }),
+  );
+  expect((await startCheckout(cookie, "10000000", origin, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect((await checkoutWith(cookie, {})).headers.get("Location")).toBe("/app?error=region");
+  expect(customers).toEqual([]);
+});
+
+it("refuses turning on auto top-up from an unknown or UAE country", async () => {
+  const { cookie, org } = await signIn("AutoUnknown");
+  await saveCard(org);
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+});
+
+it("keeps the saved card when Stripe cannot detach it, so removal can be retried", async () => {
+  const { cookie, org } = await signIn("DetachFirst");
+  await saveCard(org);
+  let failing = true;
+  network.use(
+    http.post("https://api.stripe.com/v1/payment_methods/:id/detach", ({ params }) =>
+      failing
+        ? HttpResponse.json(
+            { error: { type: "authentication_error", message: "Invalid API Key" } },
+            { status: 401 },
+          )
+        : HttpResponse.json({ id: params.id, object: "payment_method" }),
+    ),
+  );
+  const remove = () =>
+    send("/billing/card/remove", {
+      method: "POST",
+      headers: { Origin: origin, Cookie: cookie },
+      body: new URLSearchParams(),
+    });
+  const cards = () =>
+    env.DB.prepare("SELECT COUNT(*) AS n FROM saved_cards WHERE org_id = ?").bind(org).first();
+  expect((await remove()).status).toBe(500);
+  expect(await cards()).toEqual({ n: 1 });
+  failing = false;
+  expect((await remove()).headers.get("Location")).toBe("/app?autotopup=card-removed");
+  expect(await cards()).toEqual({ n: 0 });
 });

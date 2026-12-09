@@ -12,6 +12,8 @@ SLACK_TOKEN_ENCRYPTION_KEY=
 STRIPE_SECRET_KEY=
 # Signing secret printed by stripe listen.
 STRIPE_WEBHOOK_SECRET=
+# Optional. Shared with the public edge Worker, which vouches for the visitor country and IP.
+EDGE_SHARED_SECRET=
 # Hosted markup in basis points. Use the same value in both Workers. Hosted production uses 2000 (20%).
 CARL_FEE_BPS=2000
 

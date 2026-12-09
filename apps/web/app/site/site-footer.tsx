@@ -24,7 +24,7 @@ export function SiteFooter() {
           <nav className="foot-links" aria-label="Open source">
             <p className="foot-h">open source</p>
             <a href={REPO_URL}>github</a> <a href="/start.md">self-host guide</a>{" "}
-            <a href={`${REPO_URL}/blob/main/LICENSE`}>apache 2.0</a>
+            <a href={`${REPO_URL}/blob/main/LICENSE`}>licence</a>
           </nav>
           <nav className="foot-links" aria-label="Help and legal">
             <p className="foot-h">help</p>
@@ -33,7 +33,10 @@ export function SiteFooter() {
           </nav>
         </div>
       </div>
-      <p className="foot-note">carl is open source under apache 2.0.</p>
+      <p className="foot-note">
+        carl is free and open source. sample threads and numbers are illustrative. viktor facts
+        checked 9 december 2026.
+      </p>
     </footer>
   );
 }

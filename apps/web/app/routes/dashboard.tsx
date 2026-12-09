@@ -1,6 +1,6 @@
-import { CREDIT_PACKS } from "@carl/config";
+import { CREDIT_PACKS, MAXIMUM_TOP_UP, MINIMUM_TOP_UP } from "@carl/config";
 import { formatUsd, microUsd } from "@carl/core";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
@@ -8,6 +8,8 @@ import { balanceUsd } from "../../src/money-format.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
+
+const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.00$/, "");
 
 const errors = {
   "not-allowed": "You do not have permission for this action.",
@@ -22,6 +24,7 @@ const errors = {
   "github-conflict": "This GitHub installation is already connected to another organization.",
   "github-none": "No matching installation is accessible to your GitHub account.",
   "github-not-admin": "Ask a GitHub organization owner to link this installation.",
+  amount: `Enter a whole dollar amount from ${wholeDollars(MINIMUM_TOP_UP)} to ${wholeDollars(MAXIMUM_TOP_UP)}.`,
   "auto-top-up-card": "Buy a credit pack once to save a card, then turn on auto top-up.",
   "auto-top-up-invalid":
     "Use whole dollars. Each top-up must be at least the threshold, and the monthly limit at least one top-up.",
@@ -38,8 +41,6 @@ const stopReasons = {
 
 const cardName = (brand: string | null) =>
   brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : "card";
-
-const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.00$/, "");
 
 export function loader({ request, context }: Route.LoaderArgs) {
   return appPage(request, context.get(servicesContext)());
@@ -139,26 +140,73 @@ function SetupChecklist({
 
 type ActiveOrg = NonNullable<Route.ComponentProps["loaderData"]["active"]>;
 
+function PackPicker() {
+  const [custom, setCustom] = useState(false);
+  return (
+    <>
+      <div className="packs">
+        {CREDIT_PACKS.map((pack) => (
+          <form key={pack} method="post" action="/billing/checkout">
+            <button className="btn ghost" name="pack" value={pack} type="submit">
+              Add {formatUsd(pack).replace(/\.00$/, "")}
+            </button>
+          </form>
+        ))}
+        <button
+          className="btn ghost"
+          type="button"
+          aria-expanded={custom}
+          aria-controls="custom-amount"
+          onClick={() => {
+            setCustom(true);
+          }}
+        >
+          Other amount
+        </button>
+      </div>
+      {custom && (
+        <form method="post" action="/billing/checkout" id="custom-amount" className="custom-amount">
+          <label htmlFor="custom-amount-input">Amount</label>
+          <div className="custom-row">
+            <span className="dollar">
+              $
+              <input
+                autoFocus
+                id="custom-amount-input"
+                type="number"
+                name="amount"
+                inputMode="numeric"
+                min={Number(MINIMUM_TOP_UP) / 1_000_000}
+                max={Number(MAXIMUM_TOP_UP) / 1_000_000}
+                step={1}
+                required
+                placeholder="35"
+              />
+            </span>
+            <button className="btn accent" type="submit">
+              Add credits
+            </button>
+          </div>
+          <p className="fine">
+            Whole dollars, {wholeDollars(MINIMUM_TOP_UP)} to {wholeDollars(MAXIMUM_TOP_UP)}.
+          </p>
+        </form>
+      )}
+    </>
+  );
+}
+
 function AutoTopUp({ autoTopUp, canInstall }: Pick<ActiveOrg, "autoTopUp" | "canInstall">) {
   const { card, enabled, stoppedReason, chargedThisMonth, monthlyCap } = autoTopUp;
+  const [checked, setChecked] = useState(enabled);
   const fields = [
     { name: "threshold", label: "When the balance falls below", value: autoTopUp.threshold },
     { name: "amount", label: "Add", value: autoTopUp.amount },
     { name: "monthlyCap", label: "Monthly limit", value: monthlyCap },
   ];
+  const turningOff = enabled && !checked;
   return (
-    <section id="auto-top-up" className="card" aria-labelledby="auto-top-up-title">
-      <div className="card-head">
-        <h2 id="auto-top-up-title" className="eyebrow">
-          Auto top-up
-        </h2>
-        <span className="fine">{enabled ? "On" : "Off"}</span>
-      </div>
-      <p className="fine">
-        {card
-          ? `Charges your saved ${cardName(card.brand)} ending ${card.last4 ?? "----"} when credits run low. ${wholeDollars(chargedThisMonth)} of ${wholeDollars(monthlyCap)} used this month.`
-          : "Buy a credit pack once to save your card. Auto top-up then charges it when credits run low."}
-      </p>
+    <div id="auto-top-up" className="auto-top-up-block">
       {stoppedReason && (
         <p className="alert danger" role="status">
           {stopReasons[stoppedReason]} Add credits above, then turn it back on.
@@ -167,48 +215,81 @@ function AutoTopUp({ autoTopUp, canInstall }: Pick<ActiveOrg, "autoTopUp" | "can
       {canInstall ? (
         <form method="post" action="/billing/auto-top-up" className="auto-top-up">
           <label className="switch">
-            <input type="checkbox" name="enabled" defaultChecked={enabled} disabled={!card} />
-            <span>Top up automatically</span>
+            <input
+              type="checkbox"
+              name="enabled"
+              checked={checked}
+              onChange={() => {
+                setChecked((value) => !value);
+              }}
+            />
+            <span>Top up automatically when credits run low</span>
           </label>
-          <div className="amounts">
-            {fields.map(({ name, label, value }) => (
-              <label key={name} className="amount">
-                <span className="fine">{label}</span>
-                <span className="dollar">
-                  $
-                  <input
-                    type="number"
-                    name={name}
-                    inputMode="numeric"
-                    min={1}
-                    step={1}
-                    required
-                    defaultValue={wholeDollars(value).slice(1)}
-                  />
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="row">
-            <button className="btn ghost" type="submit">
-              Save auto top-up
-            </button>
-            {card && (
-              <button
-                className="btn ghost"
-                type="submit"
-                formAction="/billing/card/remove"
-                formNoValidate
-              >
-                Remove card
+          <div className="auto-options" hidden={!checked}>
+            <p className="fine">
+              {card
+                ? `Charges your saved ${cardName(card.brand)} ending ${card.last4 ?? "----"}. ${wholeDollars(chargedThisMonth)} of ${wholeDollars(monthlyCap)} used this month.`
+                : "Buy a credit pack once to save your card. Auto top-up then charges it."}
+            </p>
+            <div className="amounts">
+              {fields.map(({ name, label, value }) => (
+                <label key={name} className="amount">
+                  <span className="fine">{label}</span>
+                  <span className="dollar">
+                    $
+                    <input
+                      type="number"
+                      name={name}
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      required
+                      defaultValue={wholeDollars(value).slice(1)}
+                    />
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="row">
+              <button className="btn ghost" type="submit" disabled={!card}>
+                Save auto top-up
               </button>
-            )}
+              {card && (
+                <button
+                  className="btn ghost"
+                  type="submit"
+                  formAction="/billing/card/remove"
+                  formNoValidate
+                >
+                  Remove card
+                </button>
+              )}
+            </div>
           </div>
+          {turningOff && (
+            <div className="auto-confirm" role="alert">
+              <p className="fine">Turn off auto top-up? Carl stops when the balance runs out.</p>
+              <div className="row">
+                <button className="btn ghost" type="submit" formNoValidate>
+                  Turn off
+                </button>
+                <button
+                  className="btn ghost"
+                  type="button"
+                  onClick={() => {
+                    setChecked(true);
+                  }}
+                >
+                  Keep on
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       ) : (
         <p className="fine">An organization owner or admin can change auto top-up.</p>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -294,17 +375,9 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
             <p className="balance" title={formatUsd(active.balance)}>
               {balanceUsd(active.balance)}
             </p>
-            <div className="packs">
-              {CREDIT_PACKS.map((pack) => (
-                <form key={pack} method="post" action="/billing/checkout">
-                  <button className="btn ghost" name="pack" value={pack} type="submit">
-                    Add {formatUsd(pack).replace(/\.00$/, "")}
-                  </button>
-                </form>
-              ))}
-            </div>
+            <PackPicker />
+            <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
           </section>
-          <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
           <section className="card" aria-labelledby="workspaces-title">
             <div className="card-head">
               <h2 id="workspaces-title" className="eyebrow">

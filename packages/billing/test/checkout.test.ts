@@ -9,6 +9,7 @@ import {
   isBlockedCheckoutCountry,
   normalizeCountryCode,
   requestCountry,
+  withTrustedVisitorIp,
 } from "../src/index.js";
 
 const stripe = new Stripe("sk_test_fixture", { httpClient: Stripe.createFetchHttpClient() });
@@ -20,6 +21,7 @@ const checkout = {
   successUrl: "https://example.test/app?checkout=success",
   cancelUrl: "https://example.test/app?checkout=cancelled",
   ipCountry: "us",
+  saveCard: true,
 };
 const db = () => createDb(env.DB);
 
@@ -76,7 +78,7 @@ it("creates a tagged credit pack session with a fresh request key and records it
       kind: "created",
       url: "https://checkout.stripe.com/c/pay/fixture",
     });
-    await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: null }, () => 2);
+    await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: "gb" }, () => 2);
     const metadata = { org_id: org, product: "carl", ip_country: "US" };
     expect(create.mock.calls[0]?.[0]).toEqual({
       mode: "payment",
@@ -103,7 +105,7 @@ it("creates a tagged credit pack session with a fresh request key and records it
       success_url: checkout.successUrl,
       cancel_url: checkout.cancelUrl,
     });
-    expect(create.mock.calls[1]?.[0]?.metadata).toEqual({ ...metadata, ip_country: "unknown" });
+    expect(create.mock.calls[1]?.[0]?.metadata).toEqual({ ...metadata, ip_country: "GB" });
     expect(typeof create.mock.calls[0]?.[1]?.idempotencyKey).toBe("string");
     expect(create.mock.calls[0]?.[1]?.idempotencyKey).not.toBe(
       create.mock.calls[1]?.[1]?.idempotencyKey,
@@ -117,7 +119,7 @@ it("creates a tagged credit pack session with a fresh request key and records it
       },
       {
         outcome: "created",
-        ip_country: null,
+        ip_country: "GB",
         billing_country: null,
         stripe_session_id: "cs_fixture_2",
       },
@@ -175,6 +177,24 @@ it("refuses a UAE IP or billing address before creating a session", async () => 
   }
 });
 
+it("does not save a member's card for auto top-up", async () => {
+  customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+    id: "cs_member",
+    url: "https://checkout.stripe.com/c/pay/member",
+  } as Stripe.Response<Stripe.Checkout.Session>);
+  try {
+    await createCreditCheckout(stripe, db(), { ...checkout, saveCard: false });
+    expect(create.mock.calls[0]?.[0]?.payment_intent_data).toEqual({
+      statement_descriptor_suffix: "HIRECARL.COM",
+      metadata: { org_id: org, product: "carl", ip_country: "US" },
+    });
+  } finally {
+    vi.restoreAllMocks();
+    await env.DB.prepare("DELETE FROM checkout_attempts").run();
+  }
+});
+
 it("rejects an unsupported pack and a missing Stripe URL", async () => {
   const retrieve = customerWith(null);
   const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
@@ -182,9 +202,9 @@ it("rejects an unsupported pack and a missing Stripe URL", async () => {
     url: null,
   } as Stripe.Response<Stripe.Checkout.Session>);
   try {
-    await expect(
-      createCreditCheckout(stripe, db(), { ...checkout, pack: usd(15) }),
-    ).rejects.toThrow(ValidationError);
+    await expect(createCreditCheckout(stripe, db(), { ...checkout, pack: usd(4) })).rejects.toThrow(
+      ValidationError,
+    );
     expect(create).not.toHaveBeenCalled();
     await expect(createCreditCheckout(stripe, db(), checkout)).rejects.toThrow(UpstreamError);
     expect(await attempts()).toEqual([]);
@@ -253,5 +273,110 @@ it("replaces a saved customer that Stripe no longer has", async () => {
   } finally {
     create.mockRestore();
     retrieve.mockRestore();
+  }
+});
+
+const edgeSecret = "edge-secret-fixture";
+const edge = (headers: Record<string, string>) =>
+  new Request("https://example.test", { headers, cf: { country: "DE" } });
+
+it("trusts the edge country only with the shared secret", () => {
+  const trusted = { "x-visitor-country": "ae", "x-edge-secret": edgeSecret };
+  expect(requestCountry(edge(trusted), edgeSecret)).toBe("AE");
+  expect(requestCountry(edge({ ...trusted, "x-visitor-country": "XX" }), edgeSecret)).toBeNull();
+  expect(requestCountry(edge({ ...trusted, "x-visitor-country": "T1" }), edgeSecret)).toBeNull();
+  // A visitor-supplied header without the secret, or with a wrong one, is ignored.
+  expect(requestCountry(edge({ "x-visitor-country": "AE" }), edgeSecret)).toBe("DE");
+  expect(requestCountry(edge({ ...trusted, "x-edge-secret": "wrong" }), edgeSecret)).toBe("DE");
+  expect(requestCountry(edge(trusted), undefined)).toBe("DE");
+  expect(requestCountry(edge({ "x-visitor-country": "US", "x-edge-secret": "" }), "")).toBe("DE");
+});
+
+it("takes the visitor IP from the edge only with the shared secret", () => {
+  const headers = { "x-visitor-ip": "203.0.113.9", "cf-connecting-ip": "198.51.100.1" };
+  const trusted = withTrustedVisitorIp(
+    edge({ ...headers, "x-edge-secret": edgeSecret }),
+    edgeSecret,
+  );
+  expect(trusted.headers.get("cf-connecting-ip")).toBe("203.0.113.9");
+  const forged = withTrustedVisitorIp(edge(headers), edgeSecret);
+  expect(forged.headers.get("cf-connecting-ip")).toBe("198.51.100.1");
+});
+
+it("refuses an unknown country before any session and records it", async () => {
+  const create = vi.spyOn(stripe.checkout.sessions, "create");
+  const retrieve = customerWith(null);
+  try {
+    expect(
+      await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: null }, () => 1),
+    ).toEqual({
+      kind: "blocked",
+      reason: "unknown_country",
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(await attempts()).toEqual([
+      {
+        outcome: "blocked_unknown_country",
+        ip_country: null,
+        billing_country: null,
+        stripe_session_id: null,
+      },
+    ]);
+  } finally {
+    create.mockRestore();
+    retrieve.mockRestore();
+  }
+});
+
+it("still redirects when the attempt row cannot be written after the session exists", async () => {
+  customerWith(null);
+  vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+    id: "cs_audit_fails",
+    url: "https://checkout.stripe.com/c/pay/audit",
+  } as Stripe.Response<Stripe.Checkout.Session>);
+  const log = vi.fn();
+  const real = db();
+  const failing = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key === "insert") {
+        return () => {
+          throw new Error("D1 down");
+        };
+      }
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  try {
+    expect(
+      await createCreditCheckout(stripe, failing, { ...checkout, onAuditError: log }, () => 1),
+    ).toEqual({
+      kind: "created",
+      url: "https://checkout.stripe.com/c/pay/audit",
+    });
+    expect(log).toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("reuses the customer another checkout saved when Stripe reports an idempotency clash", async () => {
+  const racing = orgId.parse("racing");
+  await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(racing, 0).run();
+  const create = vi.spyOn(stripe.customers, "create").mockImplementation(async () => {
+    await env.DB.prepare("UPDATE orgs SET stripe_customer_id = ? WHERE id = ?")
+      .bind("cus_winner", racing)
+      .run();
+    throw new Stripe.errors.StripeIdempotencyError({
+      type: "idempotency_error",
+      message: "Keys for idempotent requests can only be used with the same parameters",
+    });
+  });
+  try {
+    expect(await ensureStripeCustomer(stripe, db(), racing, "second@example.test")).toBe(
+      "cus_winner",
+    );
+  } finally {
+    create.mockRestore();
   }
 });

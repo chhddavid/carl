@@ -19,8 +19,10 @@ Use Node 22.22 or newer. Install the workspace dependencies from the repository 
 2. Set `STRIPE_SECRET_KEY` to your test secret key. With the Stripe CLI signed into the same test environment, start the listener and copy the printed signing secret to `STRIPE_WEBHOOK_SECRET`.
 
    ```sh
-   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded --forward-to http://localhost:5173/webhooks/stripe
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,charge.dispute.created --forward-to http://localhost:5173/webhooks/stripe
    ```
+
+   A deployed endpoint (`https://hirecarl.com/webhooks/stripe`) must subscribe to the same six events. Without `payment_intent.succeeded` and `payment_intent.payment_failed`, auto top-up credits wait for the 10-minute reconcile and failed cards are noticed late. Without `charge.refunded` and `charge.dispute.created`, refunds and disputes never take credits back.
 
    Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (hosted production uses `2000`, a 20% fee) in both Workers.
 
@@ -35,6 +37,16 @@ Use Node 22.22 or newer. Install the workspace dependencies from the repository 
    Both Workers must bind the same database ID. Vite's `persistState.path` and Wrangler's `--persist-to` both take `../../.wrangler/state` relative to their app directories and add `v3`. They share the D1 files under the repo root's `.wrangler/state/v3/d1`. The `dev:hosted` script comes from the agent's hosted-mode implementation.
 
 Open the web tunnel URL, sign in with Slack, buy a test credit pack and choose **Add to Slack**. The balance updates after Stripe delivers the signed webhook.
+
+## Visitor country behind the edge
+
+In production a public edge Worker (not part of this repository) forwards to this Worker, so Cloudflare reports its own egress here, not the visitor. The edge sends the visitor country and IP in `X-Visitor-Country` and `X-Visitor-IP` with `X-Edge-Secret`, and drops any copies a visitor sends. This Worker believes them only when `X-Edge-Secret` equals its `EDGE_SHARED_SECRET`, and otherwise falls back to Cloudflare's own country. The UAE block and its `checkout_attempts` proof depend on this. A country that is missing, `XX` or `T1` (Tor) is refused at checkout.
+
+Set the same random value as a secret on this Worker and on the edge Worker, which must send the headers above (generate it with `openssl rand -base64 32`; leave it unset locally):
+
+```sh
+pnpm --filter @carl/web exec wrangler secret put EDGE_SHARED_SECRET
+```
 
 ## GitHub App setup
 

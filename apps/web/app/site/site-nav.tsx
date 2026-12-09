@@ -4,6 +4,7 @@ import { AddToSlack } from "./add-to-slack.js";
 import { useRepoStats } from "./repo-stats.js";
 
 const sections = [
+  { href: "/#costs", label: "what a task costs" },
   { href: "/#compare", label: "vs viktor" },
   { href: "/#open", label: "built in the open" },
   { href: "/#pricing", label: "pricing" },

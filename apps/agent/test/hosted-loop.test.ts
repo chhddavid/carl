@@ -91,6 +91,9 @@ beforeEach(() => {
   network.use(
     http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
       const { method } = params;
+      // Carl's own identity lookup is not part of what these tests count.
+      if (method === "auth.test")
+        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
       requests.push({
         method,
         authorization: request.headers.get("authorization"),
@@ -228,6 +231,7 @@ hostedIt("streams with team A's token and charges its org without changing org B
   await mention(teamA, "Ev_hosted_paid");
   expect(modelCalls).toBe(1);
   expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
     "assistant.threads.setStatus",
     "conversations.history",
     "chat.startStream",
@@ -235,8 +239,8 @@ hostedIt("streams with team A's token and charges its org without changing org B
     "assistant.threads.setStatus",
   ]);
   expect(requests.every(({ authorization }) => authorization === `Bearer ${tokenA}`)).toBe(true);
-  expect(requests[2]?.body.get("recipient_team_id")).toBe(teamA);
-  expect(requests[3]?.body.get("markdown_text")).toBe(answer);
+  expect(requests[3]?.body.get("recipient_team_id")).toBe(teamA);
+  expect(requests[4]?.body.get("markdown_text")).toBe(answer);
 
   const entries = (await ledger.entries(orgA, {})).filter(({ kind }) => kind !== "topup");
   expect(entries).toHaveLength(2);
@@ -451,8 +455,8 @@ hostedIt("lets admins set auto top-up from App Home with the web's rules", async
   expect(await invalid.json()).toEqual({
     response_action: "errors",
     errors: {
-      amount: "Each top-up must be whole dollars from $10 to $500.",
-      monthlyCap: "The monthly limit must be whole dollars from $10 to $5000.",
+      amount: "Each top-up must be whole dollars from $5 to $500.",
+      monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
     },
   });
 
