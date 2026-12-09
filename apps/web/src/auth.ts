@@ -25,6 +25,8 @@ export function createWebAuth(
   db: ReturnType<typeof createDb>,
   config: ReturnType<typeof parseWebEnv>,
   now: () => number,
+  /** Runs once a Slack sign-in created the user, with that request's headers. Never throws. */
+  onSignUp?: (userId: string, headers: Headers | undefined) => Promise<void>,
 ) {
   // Better Auth encrypts access and refresh tokens. Its ID token field needs a separate hook.
   const sealIdToken = async ({ idToken }: { idToken?: string | null | undefined }) => {
@@ -63,6 +65,13 @@ export function createWebAuth(
     account: { encryptOAuthTokens: true },
     disabledPaths: ["/get-access-token", "/refresh-token", "/account-info"],
     databaseHooks: {
+      user: {
+        create: {
+          async after(user, context) {
+            await onSignUp?.(user.id, context?.request?.headers ?? context?.headers);
+          },
+        },
+      },
       account: {
         create: { before: sealIdToken },
         update: { before: sealIdToken },

@@ -112,6 +112,8 @@ export function stripeInvoiceEvent(fields: {
         object: "invoice",
         customer: fields.customerId,
         billing_reason: fields.reason ?? "subscription_create",
+        amount_paid: 3_900,
+        currency: "usd",
         customer_address:
           fields.country === undefined
             ? { country: "US" }

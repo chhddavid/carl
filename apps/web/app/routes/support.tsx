@@ -7,7 +7,7 @@ export const meta: Route.MetaFunction = () =>
   pageMeta({
     path: "/support",
     title: "support | carl",
-    description: "Get help with Carl: email dev@shipper.now or open an issue on GitHub.",
+    description: "Get help with Carl: email support@hirecarl.com or open an issue on GitHub.",
   });
 
 export default function Support() {

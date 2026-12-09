@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
+import { billingCountries } from "../../src/billing-country.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
@@ -198,6 +199,7 @@ function Plan({
       )}
       {canInstall && state !== "active" && planAvailable && (
         <form method="post" action="/billing/plan/checkout">
+          <BillingCountry />
           <button className="btn accent" type="submit">
             {state === "none" ? "Start the plan" : "Start the plan again"}
           </button>
@@ -217,32 +219,57 @@ function Plan({
   );
 }
 
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryOptions = billingCountries
+  .map((code) => ({ code, name: countryNames.of(code) ?? code }))
+  .sort((a, b) => a.name.localeCompare(b.name, "en"));
+
+function BillingCountry() {
+  return (
+    <label className="billing-country">
+      Billing country
+      <select name="billingCountry" autoComplete="billing country" defaultValue="" required>
+        <option value="" disabled>
+          Country
+        </option>
+        {countryOptions.map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function PackPicker() {
   const [custom, setCustom] = useState(false);
   return (
     <>
-      <div className="packs">
-        {CREDIT_PACKS.map((pack) => (
-          <form key={pack} method="post" action="/billing/checkout">
-            <button className="btn ghost" name="pack" value={pack} type="submit">
+      <form method="post" action="/billing/checkout">
+        <BillingCountry />
+        <div className="packs">
+          {CREDIT_PACKS.map((pack) => (
+            <button key={pack} className="btn ghost" name="pack" value={pack} type="submit">
               Add {formatUsd(pack).replace(/\.00$/, "")}
             </button>
-          </form>
-        ))}
-        <button
-          className="btn ghost"
-          type="button"
-          aria-expanded={custom}
-          aria-controls="custom-amount"
-          onClick={() => {
-            setCustom(true);
-          }}
-        >
-          Other amount
-        </button>
-      </div>
+          ))}
+          <button
+            className="btn ghost"
+            type="button"
+            aria-expanded={custom}
+            aria-controls="custom-amount"
+            onClick={() => {
+              setCustom(true);
+            }}
+          >
+            Other amount
+          </button>
+        </div>
+      </form>
       {custom && (
         <form method="post" action="/billing/checkout" id="custom-amount" className="custom-amount">
+          <BillingCountry />
           <label htmlFor="custom-amount-input">Amount</label>
           <div className="custom-row">
             <span className="dollar">
@@ -459,6 +486,11 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
                 Usage history
               </a>
             </div>
+            <p className="mode" data-mode={active.ownKey ? "own-key" : "credits"}>
+              {active.ownKey
+                ? "own key: $0 on top of your ai bill"
+                : `carl credits: ${formatUsd(active.credits.included)} of ${wholeDollars(PLAN_INCLUDED_CREDITS)} left${active.plan.periodEnd === null ? "" : `, resets ${renewalDate(active.plan.periodEnd)}`}`}
+            </p>
             <p className="balance">{formatUsd(active.credits.total)}</p>
             <dl className="buckets">
               <div>

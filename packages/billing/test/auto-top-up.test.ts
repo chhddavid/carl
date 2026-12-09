@@ -574,6 +574,23 @@ it("keeps a charge open on a network error and replays it with the same key", as
   });
 });
 
+it("does not retry a charge after the billing address changes to AE", async () => {
+  const org = await seed("replay-ae", { balance: 1 });
+  const retrieve = customerIn("US");
+  const create = vi
+    .spyOn(stripe.paymentIntents, "create")
+    .mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ message: "offline" }));
+  await expect(charger.consider(org)).rejects.toThrow(Stripe.errors.StripeConnectionError);
+  retrieve.mockResolvedValue({ id: "cus", address: { country: "AE" } } as never);
+  clock = may + 10 * 60 * 1_000 + 1;
+  await charger.sweep();
+  expect(create).toHaveBeenCalledOnce();
+  expect(await charges(org)).toEqual([
+    expect.objectContaining({ status: "blocked", billing_country: "AE" }),
+  ]);
+  expect((await store.view(org, clock)).enabled).toBe(false);
+});
+
 it("does not replay an unsent charge after auto top-up was turned off", async () => {
   const org = await seed("replay-off", { balance: 1 });
   customerIn("US");

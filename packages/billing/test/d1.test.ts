@@ -19,6 +19,7 @@ import {
   D1LedgerRepository,
   HostedBillingGate,
   handleStripeWebhook,
+  orgActivity,
   orgLedger,
   orgSpendSinceTopUp,
 } from "../src/index.js";
@@ -466,6 +467,40 @@ const usageRow = (
   amount: microUsd(amount),
   idempotencyKey: `${kind}:${account}:${suffix}`,
   createdAt: at,
+});
+
+it("shows one receipt per task beside top-ups, never repeating a task across pages", async () => {
+  const account = await seed("activity", 1_000_000);
+  const rows = [
+    usageRow(account, "a", "reserve", "model", 130_000, "task-a", 1_000),
+    usageRow(account, "a", "settle", "model", 120_000, "task-a", 1_001),
+    usageRow(account, "b", "reserve", "sandbox", 70_000, "task-a", 1_002),
+    usageRow(account, "b", "settle", "sandbox", 60_000, "task-a", 1_003),
+    usageRow(account, "c", "reserve", "model", 50_000, "task-open", 2_000),
+  ];
+  for (const row of rows) await ledger.append(account, row);
+  for (const kind of ["grant", "refund"] as const) {
+    await ledger.append(account, {
+      kind,
+      amount: microUsd(100),
+      idempotencyKey: `${kind}-activity`,
+      createdAt: 500,
+    });
+  }
+  const db = createDb(env.DB);
+  const first = await orgActivity(db, account, { limit: 3, feeBps: 2000 });
+  expect(first.items.map(({ type }) => type)).toEqual(["task"]);
+  const cursor = first.older;
+  if (!cursor) throw new Error("Expected an older page");
+  const second = await orgActivity(db, account, { limit: 10, before: cursor, feeBps: 2000 });
+  expect(second.items.map(({ type }) => type)).toEqual(expect.arrayContaining(["grant", "refund"]));
+  expect(second.items.map(({ type }) => type)).not.toContain("task");
+  const [task] = first.items;
+  expect(task).toMatchObject({
+    type: "task",
+    receipt: { model: 100_000, sandbox: 50_000, fee: 30_000, total: 180_000 },
+  });
+  expect(first.items.concat(second.items).filter(({ type }) => type === "task")).toHaveLength(1);
 });
 
 it("counts coding server jobs since a time and reads one task's rows or a member's latest tasks", async () => {
