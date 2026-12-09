@@ -143,7 +143,6 @@ async function saveLimit(actor: Actor, view: ViewSubmission["view"], isDefault: 
 const autoTopUpRefusals = {
   no_card: "Buy a credit pack in the dashboard once to save a card first.",
   blocked_region: "Carl credits are not available in your billing region.",
-  needs_web: "Turn auto top-up on once in the dashboard first. After that you can change it here.",
   not_installed: "Connect this workspace to a Carl organization first.",
 };
 

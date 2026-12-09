@@ -298,10 +298,7 @@ it("needs a saved card outside a blocked region to switch on, and records consen
   expect(await store.save(org, defaults, { by: "user_1", ipCountry: "ae" }, 3)).toEqual({
     kind: "blocked_region",
   });
-  // Slack alone cannot turn it on: no IP country is known to check against the UAE block.
-  expect(await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 3)).toEqual({
-    kind: "needs_web",
-  });
+  // An unknown IP country (Slack, Tor) is not refused: only a known AE country is.
   await store.save(org, defaults, { by: "user_1", ipCountry: "us" }, 3);
   const saved = await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 4);
   expect(saved).toMatchObject({
