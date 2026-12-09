@@ -103,15 +103,22 @@
     {
       "idx": 14,
       "version": "6",
-      "when": 1796852131130,
-      "tag": "0014_workspace_ai_settings",
+      "when": 1796850360099,
+      "tag": "0014_auth_rate_limit",
       "breakpoints": true
     },
     {
       "idx": 15,
       "version": "6",
-      "when": 1796852131610,
-      "tag": "0015_drop_org_ai_settings",
+      "when": 1796852541856,
+      "tag": "0015_workspace_ai_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796852542319,
+      "tag": "0016_drop_org_ai_settings",
       "breakpoints": true
     }
   ]
