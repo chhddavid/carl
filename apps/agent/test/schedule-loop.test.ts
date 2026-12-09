@@ -59,7 +59,12 @@ beforeEach(() => {
       const { method } = params;
       // Carl's own identity lookup is not part of what these tests count.
       if (method === "auth.test")
-        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
+        return HttpResponse.json({
+          ok: true,
+          user_id: "U_carl",
+          bot_id: "B_carl",
+          team_id: botTeam,
+        });
       const body = await request.formData();
       slackCalls.push({ method, body });
       if (method === "users.info") {
@@ -86,7 +91,6 @@ beforeEach(() => {
         return HttpResponse.json({ ok: true, channel: { id: "D_PRIVATE" } });
       }
       if (method === "chat.getPermalink") return HttpResponse.json({ ok: true, permalink });
-      if (method === "auth.test") return HttpResponse.json({ ok: true, team_id: botTeam });
       return HttpResponse.json({ ok: false, error: "unexpected_fixture_call" });
     }),
     http.all("*", () => HttpResponse.error()),
