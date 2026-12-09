@@ -13,13 +13,13 @@ function dollars(count: number): string {
   return `$${String(whole)}.${fraction}`;
 }
 
-interface Line {
+export interface Line {
   readonly label: string;
   readonly value: string;
 }
 
 /** The receipt's lines, each rounded on its own so the total is exactly their sum. */
-function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
+export function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
   const { ownKey, usedSandbox, feeBps } = receipt;
   const priced = [
     ...(ownKey ? [] : [{ label: "Model", count: units(receipt.model) }]),
