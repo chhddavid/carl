@@ -51,7 +51,7 @@ function loadReceiptScript(): () => void {
 }
 
 const AGENT_PROMPT =
-  "set up carl, the open-source ai coworker for slack, on my cloudflare account. follow the steps in https://hirecarl.com/start.md";
+  "set up carl, the open-source ai employee for slack, on my cloudflare account. follow the steps in https://hirecarl.com/start.md";
 
 // The models tape scrolls, so its names render twice back to back.
 const MODEL_LOGOS = [
@@ -134,8 +134,8 @@ export const meta: Route.MetaFunction = () =>
     path: "/",
     title: "carl: the free, open-source viktor alternative for slack",
     description:
-      "Carl is an AI coworker in your Slack and the free, open-source Viktor alternative. He fixes bugs, opens pull requests and runs scheduled tasks. Each task costs what the AI costs us + a flat 20%. Or self-host it free, it is open source.",
-    ogTitle: "carl: an ai coworker in your slack",
+      "Carl is an AI employee in your Slack and the free, open-source Viktor alternative. He fixes bugs, opens pull requests and runs scheduled tasks. Each task costs what the AI costs us + a flat 20%. Or self-host it free, it is open source.",
+    ogTitle: "carl: an ai employee in your slack",
     ogDescription:
       "the free, open-source viktor alternative. each task costs what the ai costs us + a flat 20%. or self-host free, it is open source.",
   });
@@ -826,7 +826,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         <div className="split">
           <h2>carl and viktor, line by line.</h2>
           <p>
-            same idea: an ai coworker you tag in a thread. the difference is how the bill works, who
+            same idea: an ai employee you tag in a thread. the difference is how the bill works, who
             owns the code, and where it runs.
           </p>
         </div>
@@ -1092,7 +1092,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       {/* features grid */}
       <section className="sec">
         <div className="split">
-          <h2>one coworker. all your tools.</h2>
+          <h2>one employee. all your tools.</h2>
           <p>
             carl lives in your slack, works in his own sandbox, remembers how your team does things,
             and never spends more than you allow.
@@ -1448,7 +1448,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       </section>
       {/* steps */}
       <section className="sec">
-        <h2 className="h-left">from slack to a working coworker in a few minutes.</h2>
+        <h2 className="h-left">from slack to a working employee in a few minutes.</h2>
         <ol className="steps">
           <li className="st st-b">
             <span className="n">1</span>
@@ -1493,7 +1493,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <details>
             <summary>how is carl different from viktor?</summary>
             <p>
-              same idea, an ai coworker you tag in slack. viktor sells credits and doesn't show the
+              same idea, an ai employee you tag in slack. viktor sells credits and doesn't show the
               model cost behind them. carl shows what every task costs in dollars and adds a flat
               20%, with spend limits per member. and carl is open source, so you can run him on your
               own servers for free.
@@ -1551,7 +1551,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <h2>
             {"meet your next "}
             <span className="nw">(open-source)</span>
-            {" coworker."}
+            {" employee."}
           </h2>
           <p>add carl to slack today, or run him yourself for free.</p>
           <div className="cta">

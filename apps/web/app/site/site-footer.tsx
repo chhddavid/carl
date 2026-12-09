@@ -11,7 +11,7 @@ export function SiteFooter() {
             <span>carl</span>
           </a>
           <p className="foot-tag">
-            an ai coworker in your slack. the free, open-source alternative to viktor.
+            an ai employee in your slack. the free, open-source alternative to viktor.
           </p>
         </div>
         <div className="foot-cols">

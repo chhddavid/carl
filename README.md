@@ -1,7 +1,7 @@
 <div align="center">
   <img src="apps/web/public/assets/brand/og-v1.png" alt="Pixel Carl, the open-source Viktor alternative: open source, self-host free, your own AI key" width="720" />
   <h1>Carl</h1>
-  <p><strong>An AI coworker that lives in your Slack.</strong><br />
+  <p><strong>An AI employee that lives in your Slack.</strong><br />
   The free, open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com).</p>
   <p>
     <a href="https://github.com/chhddavid/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/chhddavid/carl?style=flat&logo=github" /></a>
