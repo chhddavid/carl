@@ -3,6 +3,8 @@ import { queueJob, scheduleThreadName, threadAgentName } from "./job.js";
 import type { ApprovalJob, ScheduleJob } from "./job.js";
 import { agentLogger, errorCode } from "./wiring/config.js";
 
+const maxRunAttempts = 3;
+
 /** Decisions are idempotent, so a failed delivery is retried. */
 async function decideApproval(job: ApprovalJob, delivery: Message, env: Env) {
   try {
@@ -87,10 +89,22 @@ async function processJob(delivery: Message, env: Env): Promise<void> {
     } else {
       logger.info("event.duplicate", fields);
     }
+    delivery.ack();
   } catch (error) {
     logger.error("queue.run.failed", { ...fields, code: errorCode(error) });
-  } finally {
-    delivery.ack();
+    // Free the claim so the retry can run; after the last attempt the message is dropped.
+    if (delivery.attempts >= maxRunAttempts) {
+      delivery.ack();
+      return;
+    }
+    try {
+      const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId);
+      await workspace.releaseEvent(eventId, workspaceId);
+      delivery.retry();
+    } catch (releaseError) {
+      logger.error("queue.release.failed", { ...fields, code: errorCode(releaseError) });
+      delivery.ack();
+    }
   }
 }
 

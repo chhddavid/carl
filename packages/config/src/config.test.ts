@@ -4,6 +4,8 @@ import { modelPrice } from "@carl/metering";
 import { expect, it } from "vitest";
 import {
   CREDIT_PACKS,
+  MAXIMUM_TOP_UP,
+  isValidTopUp,
   DEFAULT_MAX_OUTPUT_TOKENS,
   MINIMUM_TOP_UP,
   SLACK_ACK_BUDGET_MS,
@@ -18,7 +20,7 @@ const hosted = {
   CARL_MODE: "hosted",
   SLACK_SIGNING_SECRET: slack.SLACK_SIGNING_SECRET,
   SLACK_TOKEN_ENCRYPTION_KEY: btoa("x".repeat(32)),
-  CARL_FEE_BPS: "627",
+  CARL_FEE_BPS: "977",
 };
 const web = {
   ...stripe,
@@ -27,7 +29,7 @@ const web = {
   SLACK_CLIENT_ID: "fixture-client",
   SLACK_CLIENT_SECRET: "fixture-client-secret",
   SLACK_TOKEN_ENCRYPTION_KEY: hosted.SLACK_TOKEN_ENCRYPTION_KEY,
-  CARL_FEE_BPS: "627",
+  CARL_FEE_BPS: "977",
 };
 
 it("uses the metered Claude Sonnet default and the self-host mode", () => {
@@ -139,7 +141,7 @@ it("parses hosted provider settings and an optional HTTPS gateway", () => {
     CARL_MODE: "hosted",
     SLACK_BOT_TOKEN: undefined,
     SLACK_TOKEN_ENCRYPTION_KEY: hosted.SLACK_TOKEN_ENCRYPTION_KEY,
-    CARL_FEE_BPS: 627,
+    CARL_FEE_BPS: 977,
     AI_GATEWAY_BASE_URL: gateway,
     MODEL_PROVIDER: "openai",
     MODEL_ID: "gpt-test",
@@ -160,7 +162,7 @@ it.each([
   ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(31))],
   ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(33))],
   ["CARL_FEE_BPS", undefined],
-  ["CARL_FEE_BPS", 626],
+  ["CARL_FEE_BPS", 976],
   ["AI_GATEWAY_BASE_URL", "http://gateway.example.test"],
 ])("rejects an invalid hosted %s (%j)", (key, value) => {
   expect(() => parseAgentEnv({ ...hosted, ANTHROPIC_API_KEY: "fixture", [key]: value })).toThrow(
@@ -223,11 +225,16 @@ it("lists missing or malformed keys without exposing values", () => {
 
 it("requires the fee on the smallest credit pack to cover domestic card fees", () => {
   expect(CREDIT_PACKS).toEqual([10_000_000, 25_000_000, 50_000_000]);
-  expect(CREDIT_PACKS[0]).toBe(MINIMUM_TOP_UP);
-  expect(coversStripeFee(626)).toBe(false);
-  expect(coversStripeFee(627)).toBe(true);
-  expect(parseWebEnv(web).CARL_FEE_BPS).toBe(627);
-  for (const fee of [626, -1, 10_001, "600.5"]) {
+  expect(CREDIT_PACKS.every((pack) => isValidTopUp(pack))).toBe(true);
+  expect(isValidTopUp(MINIMUM_TOP_UP)).toBe(true);
+  expect(isValidTopUp(MAXIMUM_TOP_UP)).toBe(true);
+  expect([4_000_000, 5_500_000, 501_000_000, 0, -5_000_000].some((v) => isValidTopUp(v))).toBe(
+    false,
+  );
+  expect(coversStripeFee(976)).toBe(false);
+  expect(coversStripeFee(977)).toBe(true);
+  expect(parseWebEnv(web).CARL_FEE_BPS).toBe(977);
+  for (const fee of [976, -1, 10_001, "600.5"]) {
     expect(() => parseWebEnv({ ...web, CARL_FEE_BPS: fee })).toThrow(
       new ConfigError(["CARL_FEE_BPS"]),
     );
@@ -237,7 +244,7 @@ it("requires the fee on the smallest credit pack to cover domestic card fees", (
 it("normalizes the HTTPS origin and allows HTTP on localhost", () => {
   expect(parseWebEnv({ ...web, BETTER_AUTH_URL: `${web.BETTER_AUTH_URL}/` })).toEqual({
     ...web,
-    CARL_FEE_BPS: 627,
+    CARL_FEE_BPS: 977,
   });
   expect(parseWebEnv({ ...web, BETTER_AUTH_URL: "http://localhost:5173/" }).BETTER_AUTH_URL).toBe(
     "http://localhost:5173",

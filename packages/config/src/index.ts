@@ -5,8 +5,17 @@ import { z } from "zod";
 const mode = z.enum(["selfhost", "hosted"]).default("selfhost");
 export type CarlMode = z.output<typeof mode>;
 
-export const MINIMUM_TOP_UP = usd(10);
-export const CREDIT_PACKS = Object.freeze([MINIMUM_TOP_UP, usd(25), usd(50)]);
+export const MINIMUM_TOP_UP = usd(5);
+export const MAXIMUM_TOP_UP = usd(500);
+export const CREDIT_PACKS = Object.freeze([usd(10), usd(25), usd(50)]);
+
+/** A buyer may type any whole-dollar amount from the minimum to the maximum. */
+export function isValidTopUp(amount: bigint | number): boolean {
+  const value = BigInt(amount);
+  return (
+    value >= BigInt(MINIMUM_TOP_UP) && value <= BigInt(MAXIMUM_TOP_UP) && value % 1_000_000n === 0n
+  );
+}
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
 export const SLACK_ACK_BUDGET_MS = 3_000;
 
@@ -272,6 +281,8 @@ const webEnv = stripeEnv
     SLACK_CLIENT_ID: secret,
     SLACK_CLIENT_SECRET: secret,
     SLACK_TOKEN_ENCRYPTION_KEY: slackTokenEncryptionKey,
+    // Shared with the public edge Worker, which vouches for the visitor country and IP.
+    EDGE_SHARED_SECRET: optionalSecret,
   })
   .superRefine((env, context) => {
     requireGitHubFields(env, context, [

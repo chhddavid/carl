@@ -37,6 +37,7 @@ import {
   postMessage,
   updateMessage,
 } from "./messages.js";
+import type { OwnIdentity } from "./messages.js";
 import { openReplyStream } from "./reply-stream.js";
 import { setSuggestedPrompts } from "./suggested-prompts.js";
 import { openView, publishView } from "./views.js";
@@ -68,8 +69,19 @@ const memberInfo = z.object({
   }),
 });
 
+function outsider(user: z.infer<typeof userRole>["user"], workspace: WorkspaceId) {
+  const foreign = user.team_id !== undefined && user.team_id !== workspace;
+  return [user.is_stranger, user.is_restricted, user.is_ultra_restricted, foreign].includes(true);
+}
+
+const authIdentity = z.object({
+  user_id: z.string().optional(),
+  bot_id: z.string().optional(),
+});
+
 export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
   private readonly client;
+  private readonly identities = new Map<WorkspaceId, Promise<OwnIdentity>>();
 
   constructor(
     tokens: TokenProvider,
@@ -78,6 +90,25 @@ export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
     private readonly clock = Date.now,
   ) {
     this.client = createSlackClient(tokens, options);
+  }
+
+  /**
+   * Carl's own bot user and bot IDs in this workspace. When Slack can't say, nothing counts as
+   * Carl's own, so every message in a thread stays quoted data.
+   */
+  private ownIdentity(workspaceId: WorkspaceId, client: SlackAPIClient): Promise<OwnIdentity> {
+    let known = this.identities.get(workspaceId);
+    if (!known) {
+      known = slackCall("auth.test", () => client.auth.test(), authIdentity).then(
+        ({ user_id, bot_id }) => ({ userId: user_id, botId: bot_id }),
+      );
+      this.identities.set(workspaceId, known);
+      known.catch(() => this.identities.delete(workspaceId));
+    }
+    return known.catch((error: unknown) => {
+      this.logger.warn("slack.identity.failed", { workspaceId, slack_code: slackErrorCode(error) });
+      return {};
+    });
   }
 
   async memberProfile(workspaceId: WorkspaceId, userId: MemberId) {
@@ -152,12 +183,13 @@ export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
       throw new ValidationError("Trigger does not match the Slack thread");
     }
     const client = await this.client(ref.workspaceId);
-    if (!trigger) return fetchThread(client, ref);
+    const own = await this.ownIdentity(ref.workspaceId, client);
+    if (!trigger) return fetchThread(client, ref, undefined, own);
 
     const [conversation, linked, viewed] = await Promise.all([
       trigger.trigger === "mention" && trigger.messageTs === ref.threadTs
         ? this.channelContext(client, trigger)
-        : fetchThread(client, ref, trigger),
+        : fetchThread(client, ref, trigger, own),
       readMessageLinks(client, ref, trigger, this.logger),
       this.viewedChannel(client, trigger),
     ]);
@@ -249,6 +281,28 @@ export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
     );
   }
 
+  /**
+   * True only when Slack says the member is a guest, a Slack Connect stranger or from another
+   * workspace. A failed lookup is logged and counts as no, so a Slack hiccup never stops Carl.
+   */
+  async isOutsider(workspace: WorkspaceId, member: MemberId): Promise<boolean> {
+    try {
+      const client = await this.client(workspace);
+      const { user } = await slackCall(
+        "users.info",
+        () => client.users.info({ user: member }),
+        userRole,
+      );
+      return outsider(user, workspace);
+    } catch (error) {
+      this.logger.warn("slack.outsider.failed", {
+        workspaceId: workspace,
+        slack_code: slackErrorCode(error),
+      });
+      return false;
+    }
+  }
+
   async memberRole(workspace: WorkspaceId, member: MemberId): Promise<MemberRole> {
     try {
       const client = await this.client(workspace);
@@ -257,13 +311,7 @@ export class SlackChatPlatform implements ChatPlatform, MemberProfiles {
         () => client.users.info({ user: member }),
         userRole,
       );
-      if (
-        user.is_stranger ||
-        user.is_restricted ||
-        user.is_ultra_restricted ||
-        (user.team_id !== undefined && user.team_id !== workspace)
-      )
-        return "ineligible";
+      if (outsider(user, workspace)) return "ineligible";
       return user.is_admin || user.is_owner ? "admin" : "member";
     } catch (error) {
       this.logger.warn("slack.role.failed", {

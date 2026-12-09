@@ -4,6 +4,7 @@ import {
   HOME_ACTIONS,
   HOME_INPUTS,
   HOME_MODALS,
+  autoTopUpModal,
   defaultLimitModal,
   memberLimitModal,
   modelKeyModal,
@@ -68,6 +69,13 @@ async function handleAction(actor: Actor, payload: BlockActions) {
       return openModal(actor, payload.trigger_id, memberLimitModal());
     case HOME_ACTIONS.openDefaultLimit:
       return openModal(actor, payload.trigger_id, defaultLimitModal());
+    case HOME_ACTIONS.openAutoTopUp: {
+      const current = await (
+        await workspaceOf(actor)
+      ).autoTopUpHome({ workspaceId, memberId: member });
+      if (!current) return acknowledged();
+      return openModal(actor, payload.trigger_id, autoTopUpModal(current));
+    }
     case HOME_ACTIONS.selectModel: {
       const value = readField(z.string().min(1), action.selected_option?.value);
       await (await workspaceOf(actor)).setDefaultModel({ workspaceId, setBy: member, value });
@@ -132,6 +140,41 @@ async function saveLimit(actor: Actor, view: ViewSubmission["view"], isDefault: 
   return undefined;
 }
 
+const autoTopUpRefusals = {
+  no_card: "Buy a credit pack in the dashboard once to save a card first.",
+  blocked_region: "Carl credits are not available in your billing region.",
+  needs_web: "Turn auto top-up on once in the dashboard first. After that you can change it here.",
+  not_installed: "Connect this workspace to a Carl organization first.",
+};
+
+async function saveAutoTopUp(actor: Actor, view: ViewSubmission["view"]) {
+  const field = (id: string) => inputValue(view, id) ?? "";
+  const enabled = field(HOME_INPUTS.enabled) === "on" ? "on" : "off";
+  const { workspaceId, member: setBy } = actor;
+  const result = await (
+    await workspaceOf(actor)
+  ).saveAutoTopUp({
+    workspaceId,
+    setBy,
+    input: {
+      enabled,
+      threshold: field(HOME_INPUTS.threshold).slice(0, 16),
+      amount: field(HOME_INPUTS.amount).slice(0, 16),
+      monthlyCap: field(HOME_INPUTS.monthlyCap).slice(0, 16),
+    },
+  });
+  if (result.kind === "saved") return undefined;
+  if (result.kind === "invalid") {
+    const { threshold, amount, monthlyCap } = result.errors;
+    return inputErrors({
+      ...(threshold && { [HOME_INPUTS.threshold]: threshold }),
+      ...(amount && { [HOME_INPUTS.amount]: amount }),
+      ...(monthlyCap && { [HOME_INPUTS.monthlyCap]: monthlyCap }),
+    });
+  }
+  return inputErrors({ [HOME_INPUTS.enabled]: autoTopUpRefusals[result.kind] });
+}
+
 async function handleSubmission(actor: Actor, { view }: ViewSubmission) {
   let failed: Response | undefined;
   switch (view.callback_id) {
@@ -143,6 +186,9 @@ async function handleSubmission(actor: Actor, { view }: ViewSubmission) {
       break;
     case HOME_MODALS.defaultLimit:
       failed = await saveLimit(actor, view, true);
+      break;
+    case HOME_MODALS.autoTopUp:
+      failed = await saveAutoTopUp(actor, view);
       break;
     default:
       actor.context.logger.debug("home.submission.unknown", { workspaceId: actor.workspaceId });

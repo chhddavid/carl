@@ -24,3 +24,10 @@ Carl reads untrusted content (web pages, issues, emails, Slack messages) and hol
 
 ## Alternatives considered
 - Auto by default, Viktor-style, with approvals only for "irreversible" actions: too permissive for an agent that also reads web content.
+
+## Addendum: untrusted thread content and who may use Carl (2026-12)
+
+- Only Carl's own Slack identity (found with `auth.test`) is replayed to the model as his words. Every other bot or integration message is a user message. A thread that holds such a message, a message from a member other than the requester, or recalled memory facts marks the tool gate untrusted, so write tools ask for approval.
+- A GitHub link starts a coding task only when Carl is mentioned (or messaged directly) and the text has a coding verb such as fix, implement, investigate, review or open a PR. Unmentioned follow-ups never start a sandbox.
+- On the chat path, Slack guests, Slack Connect strangers and members of another workspace are refused before any model call or charge. If Slack's profile lookup fails, Carl still answers. A hosted default member limit is a pricing decision and is not set here.
+

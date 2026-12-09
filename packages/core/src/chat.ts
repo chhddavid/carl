@@ -5,6 +5,10 @@ import { ValidationError } from "./errors.js";
 export interface ChatMessage {
   readonly role: "bot" | "user";
   readonly text: string;
+  /** Slack user or bot ID of the author, when the platform reports it. */
+  readonly authorId?: string;
+  /** True for a bot or integration message that is not Carl's own. */
+  readonly isBot?: boolean;
   readonly context?:
     | "recent channel history"
     | "linked Slack thread"
