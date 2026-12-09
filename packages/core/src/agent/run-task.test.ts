@@ -223,6 +223,17 @@ async function runCachedSteps(spec: TaskInput["model"]) {
   return model.doStreamCalls;
 }
 
+it("adds the workspace instructions to the cached system block", async () => {
+  const { deps, model } = setup();
+  await runTask(task, { ...deps, workspaceInstructions: "Reply in British English." });
+  const [system] = model.doStreamCalls[0]?.prompt ?? [];
+  expect(system?.role).toBe("system");
+  expect(system?.content).toMatch(
+    /^You are Carl[\s\S]*<workspace_instructions>\nReply in British English\.\n<\/workspace_instructions>$/,
+  );
+  expect(system?.providerOptions).toEqual({ anthropic: { cacheControl: { type: "ephemeral" } } });
+});
+
 it("keeps the tools and the prompt prefix stable across steps, with three breakpoints", async () => {
   const steps = await runCachedSteps(task.model);
   const [first] = steps;

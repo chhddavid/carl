@@ -134,6 +134,7 @@ export async function wireThread(
       return [...saved, ...learned];
     },
     ...(services.topUpUrl === undefined ? {} : { topUpUrl: services.topUpUrl }),
+    ...(chosen.instructions ? { workspaceInstructions: chosen.instructions } : {}),
   };
   const coding = wireCoding(env, config, orgId, logger, overrides);
   const verifyWorkspace = async () => {

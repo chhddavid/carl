@@ -36,4 +36,6 @@ export interface TaskDependencies extends StoppedBilling {
   readonly clock: () => number;
   readonly topUpUrl?: string;
   readonly recall?: (ref: ThreadRef, request: string) => Promise<readonly string[]>;
+  /** What the workspace's admins told Carl to always follow, added to every task's prompt. */
+  readonly workspaceInstructions?: string;
 }

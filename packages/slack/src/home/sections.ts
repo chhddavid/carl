@@ -1,6 +1,7 @@
 import { aiModeSection } from "./ai-mode.js";
 import { autoTopUpSection } from "./auto-top-up.js";
 import { connectionsSection } from "./connections.js";
+import { instructionsSection } from "./instructions.js";
 import { introSection } from "./intro.js";
 import type { HomeLearning } from "./intro.js";
 import { memorySection } from "./memory.js";
@@ -25,6 +26,7 @@ export function homeSections(
     modelSection(state.model, isAdmin),
     // On hosted, keys only matter to the admins who can switch to their own.
     ...(modelKeys && (!aiMode || isAdmin) ? [modelKeySection(modelKeys, isAdmin)] : []),
+    instructionsSection(state.instructions, isAdmin),
     connectionsSection(state.connections),
     spendSection(state.spend, isAdmin),
     ...(isAdmin && state.autoTopUp ? [autoTopUpSection(state.autoTopUp)] : []),
