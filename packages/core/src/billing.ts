@@ -31,9 +31,15 @@ export interface Reservation {
   readonly request: SpendRequest;
 }
 
+/** Tokens a model call used, as its provider reported them. Kept for own-key receipts. */
+export interface TokenCount {
+  readonly input: number;
+  readonly output: number;
+}
+
 export interface BillingGate {
   reserve(request: SpendRequest): Promise<Reservation>;
-  settle(id: ReservationId, actual: MicroUsd): Promise<void>;
+  settle(id: ReservationId, actual: MicroUsd, tokens?: TokenCount): Promise<void>;
   release(id: ReservationId): Promise<void>;
 }
 
@@ -65,6 +71,8 @@ export interface TaskReceipt {
   readonly feeBps: number;
   /** A charge of the task is still open (a stopped model call settles later), so the total may grow. */
   readonly pending: boolean;
+  /** Model tokens of the settled calls that reported them, so an own-key bill can be matched. */
+  readonly tokens?: TokenCount | undefined;
 }
 
 export type LedgerAccount = OrgId | WorkspaceId;
@@ -85,6 +93,8 @@ export type LedgerEntry = EntryFields &
         readonly taskId: TaskId;
         readonly spendKind: SpendKind;
         readonly priceTableVersion: string;
+        /** Settled model calls only: the tokens the provider reported. */
+        readonly tokens?: TokenCount | undefined;
       }
   );
 

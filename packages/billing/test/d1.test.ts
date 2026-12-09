@@ -566,6 +566,37 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
   expect(await ledger.taskEntries(account, request.taskId)).toHaveLength(4);
 });
 
+it("keeps the tokens of each own-key model call for the task's receipt", async () => {
+  const account = await seed("own-key-tokens");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 1, toolDailyCap: 1, serverTimeFree: true },
+  });
+  const call = { ...request, taskId: taskId.parse("task-tokens"), maxCost: microUsd(5_000) };
+  const first = await gate.reserve(call);
+  await gate.settle(first.id, microUsd(4_000), { input: 1_200, output: 340 });
+  const second = await gate.reserve(call);
+  await gate.settle(second.id, microUsd(1_000), { input: 800, output: 60 });
+  // A call whose provider reported no usage keeps no tokens.
+  const third = await gate.reserve(call);
+  await gate.settle(third.id, microUsd(1_000));
+
+  const rows = await ledger.taskEntries(account, call.taskId);
+  const tokens = (kind: string) =>
+    rows.filter((row) => row.kind === kind).map((row) => ("tokens" in row ? row.tokens : "none"));
+  expect(tokens("reserve")).toEqual(["none", "none", "none"]);
+  expect(tokens("settle")).toEqual(
+    expect.arrayContaining([{ input: 1_200, output: 340 }, { input: 800, output: 60 }, "none"]),
+  );
+  const { items } = await orgActivity(createDb(env.DB), account, { limit: 10, feeBps: 2_000 });
+  expect(items).toMatchObject([
+    { type: "task", receipt: { ownKey: true, total: 0, tokens: { input: 2_000, output: 400 } } },
+  ]);
+});
+
 it("lets only the capped number of parallel coding jobs through on the workspace's own key", async () => {
   const account = await seed("own-key-parallel");
   const gate = new HostedBillingGate({

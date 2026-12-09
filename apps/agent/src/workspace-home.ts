@@ -6,7 +6,7 @@ import { MAX_HOME_FACTS, modelOptionValue } from "@carl/slack";
 import type { HomeState, KeyProvider, ModelOption } from "@carl/slack";
 import { z } from "zod";
 import type { McpCrypto } from "./mcp/crypto.js";
-import { modelChoices, sameModel } from "./model-choices.js";
+import { modelChoices, ownKeyDefault, sameModel } from "./model-choices.js";
 import { errorCode } from "./wiring/config.js";
 import type { WorkspaceMemory } from "./workspace-memory.js";
 import { keyProvider, modelKeyInput } from "./workspace-settings.js";
@@ -115,10 +115,10 @@ export class WorkspaceHome {
     if (chosen && options.some((spec) => sameModel(spec, chosen))) {
       return { current: chosen, source: "workspace" };
     }
-    // Carl's configured model needs Carl's keys, so a workspace on its own key gets the first
-    // model its keys can run.
-    const [first] = options;
-    if (ownKey && first) return { current: first, source: "default" };
+    // Carl's configured model needs Carl's keys, so a workspace on its own key gets the
+    // everyday model of a provider it has a key for, never the priciest.
+    const fallback = ownKeyDefault(options);
+    if (ownKey && fallback) return { current: fallback, source: "default" };
     return { current: this.services.configuredModel, source: "environment" };
   }
 
@@ -234,6 +234,12 @@ export class WorkspaceHome {
     settings.removeSealedKey(provider);
     logger.info("settings.model_key_removed", { memberId: removedBy, provider });
     return true;
+  }
+
+  /** Hosted only: which AI the organization runs on. Undefined on self-host. */
+  async aiMode(): Promise<"credits" | "own" | undefined> {
+    if (!this.services.access) return undefined;
+    return (await this.isOwnKey(await this.services.currentOrg())) ? "own" : "credits";
   }
 
   /** Switches the organization between Carl's credits and its own key. Admins only. */

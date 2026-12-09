@@ -149,3 +149,14 @@ export function noticeModal(title: string, text: string): ModalView {
     blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
   };
 }
+
+/** After a key is saved on Carl's AI: the key does nothing until the workspace switches to it. */
+export function switchToOwnKeyModal(): ModalView {
+  return {
+    ...modal("Your own key", HOME_MODALS.switchToOwn, [
+      section("*Key saved.* Switch to your own key to use it?"),
+    ]),
+    submit: plain("Switch to my key"),
+    close: plain("Not now"),
+  };
+}

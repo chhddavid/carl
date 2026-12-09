@@ -28,6 +28,7 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TokenCount,
   WorkspaceId,
 } from "@carl/core";
 import { monthlyPeriod, quoteModelCost } from "@carl/metering";
@@ -134,6 +135,9 @@ export type TaskAdmission =
   { kind: "ok" } | { kind: "plan_inactive" } | { kind: "no_key" } | { kind: "not_installed" };
 
 const receiptRequest = z.object({ workspaceId, taskId });
+const tokenCount = z
+  .object({ input: z.int().nonnegative(), output: z.int().nonnegative() })
+  .optional();
 
 export class WorkspaceAgent extends Agent<Env> {
   private services?: {
@@ -704,10 +708,15 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.ready().billing.receipt(task);
   }
 
-  async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
+  async settle(
+    id: ReservationId,
+    actual: MicroUsd,
+    backgroundOrg?: OrgId,
+    tokens?: TokenCount,
+  ): Promise<void> {
     const reservation = reservationId.parse(id);
     const account = await this.billingAccount(reservation, backgroundOrg);
-    await this.settleReservation(reservation, microUsd(actual), account);
+    await this.settleReservation(reservation, microUsd(actual), account, tokenCount.parse(tokens));
   }
 
   async deferStoppedCharge(input: DeferredStoppedCharge): Promise<void> {
@@ -767,9 +776,10 @@ export class WorkspaceAgent extends Agent<Env> {
     reservation: ReservationId,
     actual: MicroUsd,
     { gate, ledger, account }: BillingAccount,
+    tokens?: TokenCount,
   ): Promise<void> {
     const { billing, logger } = this.ready();
-    await gate.settle(reservation, actual);
+    await gate.settle(reservation, actual, tokens);
     await billing.forget(reservation);
     this.checkSpendAlerts(false);
     const rows = await ledger.entries(account, { reservationId: reservation });
@@ -898,6 +908,11 @@ export class WorkspaceAgent extends Agent<Env> {
   setAiMode(change: z.input<typeof aiModeChange>) {
     const parsed = aiModeChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.setAiMode(parsed);
+  }
+
+  /** Hosted only: `credits` or `own`, so a key saved on Carl's AI can offer the switch. */
+  aiMode(workspace: WorkspaceId) {
+    return this.settingsFor(workspaceId.parse(workspace)).home.aiMode();
   }
 
   /** Returns only whether the key was saved. */
