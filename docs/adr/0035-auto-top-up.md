@@ -16,11 +16,11 @@ Hosted Carl is prepaid (ADR 0018). A team that runs out of credits mid-week stop
 - Credits are written only for a `payment_intent.succeeded` webhook whose metadata says `product=carl` and `purpose=auto_top_up`, idempotent by PaymentIntent ID (`topup:<pi_id>`). Checkout PaymentIntents carry `product=carl` but no `purpose`, so they are ignored there and keep crediting from their session event.
 
 ### Saving the card
-- Credit pack Checkout already sets `setup_future_usage=off_session`. When a paid session is credited, the webhook reads its PaymentIntent and saves the card (brand, last 4, expiry, billing country) in `saved_cards`. The latest purchase's card is the one auto top-up charges.
+- Credit Checkout sets `setup_future_usage=off_session` only when an owner or admin pays, so a member's card never becomes the saved one. When a paid session is credited, the webhook reads its PaymentIntent and saves the card (brand, last 4, expiry, billing country) in `saved_cards`. The latest purchase's card is the one auto top-up charges.
 
 ### Settings (`auto_top_ups`)
 - Off by default. Defaults when switched on: when the balance falls below **$5**, add **$25**, up to **$100 a month**.
-- Whole dollars. Threshold $1 to $500; each top-up $10 to $500 (at least the smallest pack, so it covers Stripe's fee) and at least the threshold, so one top-up lifts the balance back over it; monthly limit $10 to $5,000 and at least one top-up.
+- Whole dollars. Threshold $1 to $500; each top-up $5 to $500 (at least the smallest top-up, so it covers Stripe's fee) and at least the threshold, so one top-up lifts the balance back over it; monthly limit $5 to $5,000 and at least one top-up.
 - Switching on needs a saved card and records who consented and when. From the web dashboard it also records the visitor's IP country; from Slack App Home there is none.
 - Org owners and admins change it in the web dashboard; workspace admins change it in Slack App Home. Both write the same D1 row through `AutoTopUps`.
 
