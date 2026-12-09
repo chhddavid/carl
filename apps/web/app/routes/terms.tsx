@@ -22,7 +22,7 @@ const mail = <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
 export default function Terms() {
   return (
     <DocPage
-      eyebrow="last updated 8 december 2026"
+      eyebrow="last updated 9 december 2026"
       title="terms of service."
       lede="These terms cover the hosted Carl service and this website. Please read them before you add Carl to your Slack workspace."
     >
@@ -64,20 +64,33 @@ export default function Terms() {
         </li>
       </ul>
 
-      <h2>4. Prepaid credits and payment</h2>
+      <h2>4. Plan, credits and payment</h2>
       <ul>
         <li>
-          Hosted Carl with managed AI is paid for with prepaid credits. Each task is charged at the
-          model provider’s cost plus 20%, and the cost is shown on every task. There are no seats or
-          subscriptions.
+          Hosted Carl costs $39 a month per Slack workspace. The plan renews each month until you
+          cancel.
         </li>
         <li>
-          If you use your own AI provider key, your provider bills you directly for model usage and
-          we don’t charge you for it.
+          On Carl’s AI, the plan includes $39 of credits each month. Monthly credits reset at each
+          billing date and don’t carry over. Each task is charged at what the AI model and coding
+          server cost us, plus 20%, and the cost is shown on every task.
         </li>
         <li>
-          Credits are bought in advance through Stripe. Prices are in US dollars and may not include
-          taxes, which are added where required.
+          If you use your own AI provider key, no monthly credits are added. Your provider bills you
+          directly for model usage, and we add nothing on top.
+        </li>
+        <li>
+          You can buy extra credits at any time. Bought credits don’t expire and are used after the
+          monthly credits.
+        </li>
+        <li>
+          Payments go through Stripe. Prices are in US dollars and may not include taxes, which are
+          added where required.
+        </li>
+        <li>
+          You can cancel at any time from the billing page. Cancelling stops the next renewal, and
+          Carl keeps working until the end of the month you paid for. The plan fee isn’t refunded
+          for part months, except where the law requires a refund or as stated in section 9.
         </li>
         <li>
           Carl stops working when your balance or a spend limit set by an admin is reached. You are

@@ -21,6 +21,24 @@ const profile = z.object({
 const membership = z.object({ role: z.string() });
 const signInErrorUrl = "/?error=signin";
 
+/**
+ * Better Auth only turns its limiter on by itself when NODE_ENV is production, which a Worker
+ * never sees, and its default store lives in one isolate. Counts are kept in D1 instead, per
+ * visitor IP (cf-connecting-ip, set from the edge's X-Visitor-IP when its secret matches).
+ */
+const AUTH_RATE_LIMIT = {
+  enabled: true,
+  storage: "database",
+  window: 60,
+  max: 100,
+  customRules: {
+    // Each attempt writes a verification row: a person needs a few clicks, never ten a minute.
+    "/sign-in/*": { window: 60, max: 10 },
+    // Slack returning a real user to finish signing in is never refused.
+    "/callback/*": false,
+  },
+} as const;
+
 export function createWebAuth(
   db: ReturnType<typeof createDb>,
   config: ReturnType<typeof parseWebEnv>,
@@ -44,6 +62,7 @@ export function createWebAuth(
     secret: config.BETTER_AUTH_SECRET,
     trustedOrigins: [config.BETTER_AUTH_URL],
     database: drizzleAdapter(db, { provider: "sqlite" }),
+    rateLimit: AUTH_RATE_LIMIT,
     advanced: {
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       useSecureCookies: new URL(config.BETTER_AUTH_URL).hostname !== "localhost",
@@ -108,12 +127,23 @@ export function createWebAuth(
 export function webAuth(db: ReturnType<typeof createDb>, auth: ReturnType<typeof createWebAuth>) {
   return {
     handle: auth.handler,
-    signIn: (headers: Headers) =>
-      auth.api.signInSocial({
-        headers,
-        body: { provider: "slack", callbackURL: "/app", errorCallbackURL: signInErrorUrl },
-        asResponse: true,
-      }),
+    // Through the HTTP handler, not auth.api, so the sign-in rate limit applies to the form too.
+    signIn(headers: Headers) {
+      const forwarded = new Headers(headers);
+      forwarded.set("content-type", "application/json");
+      forwarded.delete("content-length");
+      return auth.handler(
+        new Request(new URL("/api/auth/sign-in/social", auth.options.baseURL), {
+          method: "POST",
+          headers: forwarded,
+          body: JSON.stringify({
+            provider: "slack",
+            callbackURL: "/app",
+            errorCallbackURL: signInErrorUrl,
+          }),
+        }),
+      );
+    },
     signOut: (headers: Headers) => auth.api.signOut({ headers, asResponse: true }),
     async session(headers: Headers) {
       const signedIn = await auth.api.getSession({ headers, query: { disableRefresh: true } });
