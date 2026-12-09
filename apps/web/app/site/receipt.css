@@ -581,3 +581,7 @@
   font-weight: 500;
   color: var(--cr-ink);
 }
+
+.cost-receipt .cr-jobs {
+  margin: 20px 0 14px;
+}

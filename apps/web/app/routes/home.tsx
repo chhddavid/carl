@@ -754,7 +754,9 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         <div className="cost-vs">
           <article className="cost-vs-c cost-vs-carl">
             <p className="cost-vs-k">carl, this task</p>
-            <p className="cost-vs-n">$0.09</p>
+            <p className="cost-vs-n" data-vs-carl>
+              $0.10
+            </p>
             <p className="cost-vs-d">the exact dollars, on the receipt above.</p>
           </article>
           <article className="cost-vs-c">
