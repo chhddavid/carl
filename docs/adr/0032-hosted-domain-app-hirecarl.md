@@ -1,6 +1,6 @@
 # 0032: Serve hosted Carl on app.hirecarl.com
 
-- Status: Accepted
+- Status: Superseded by [0033](0033-one-site-hirecarl.md)
 - Date: 2026-12-08
 - Deciders: Carl maintainers
 
