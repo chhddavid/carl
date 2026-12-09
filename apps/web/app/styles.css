@@ -330,8 +330,9 @@ h2 {
   margin-top: 20px;
 }
 
-.packs form {
+.card .packs form {
   display: grid;
+  margin: 0;
 }
 
 .custom-amount {
@@ -769,4 +770,33 @@ td.id {
   min-height: 2.5rem;
   padding-inline: 0.65rem;
   font: inherit;
+}
+
+.mode {
+  margin: 0 0 16px;
+  color: var(--mute);
+  font-size: 15px;
+}
+
+.receipt {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipt div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.receipt dt {
+  white-space: nowrap;
+  color: var(--mute);
+}
+
+.receipt dd {
+  margin: 0;
 }

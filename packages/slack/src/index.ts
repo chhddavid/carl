@@ -18,7 +18,7 @@ export { D1SlackInstallations } from "./installations.js";
 export { BOT_SCOPES, exchangeInstallCode, slackAppId, slackInstallUrl } from "./oauth.js";
 export { SlackChatPlatform } from "./platform.js";
 export { readSlackRetry } from "./retry.js";
-export { receiptText } from "./receipt-lines.js";
+export { receiptLines, receiptText } from "./receipt-lines.js";
 export { budgetLine, defaultLimitLine } from "./spend-lines.js";
 export { importTokenKey, openToken, sealToken } from "./token-seal.js";
 export { verifySignature } from "./verify-signature.js";

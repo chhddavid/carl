@@ -486,6 +486,11 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
                 Usage history
               </a>
             </div>
+            <p className="mode" data-mode={active.ownKey ? "own-key" : "credits"}>
+              {active.ownKey
+                ? "own key: $0 on top of your ai bill"
+                : `carl credits: ${formatUsd(active.credits.included)} of ${wholeDollars(PLAN_INCLUDED_CREDITS)} left${active.plan.periodEnd === null ? "" : `, resets ${renewalDate(active.plan.periodEnd)}`}`}
+            </p>
             <p className="balance">{formatUsd(active.credits.total)}</p>
             <dl className="buckets">
               <div>

@@ -665,18 +665,20 @@ it("only returns balance and paginated ledger rows for the active organization",
     services,
   );
   if (older instanceof Response) throw new Error("Expected the second ledger page");
-  expect(page.entries).toHaveLength(25);
-  expect(older.entries).toHaveLength(1);
+  expect(page.items).toHaveLength(25);
+  expect(older.items).toHaveLength(1);
   expect(older.older).toBeUndefined();
-  expect(new Set([...page.entries, ...older.entries].map(({ id }) => id)).size).toBe(26);
-  expect([...page.entries, ...older.entries].every(({ amount }) => amount === 123)).toBe(true);
+  expect(new Set([...page.items, ...older.items].map(({ id }) => id)).size).toBe(26);
+  expect(
+    [...page.items, ...older.items].every((item) => item.type === "topup" && item.amount === 123),
+  ).toBe(true);
 
   const theirPage = await usagePage(
     new Request(`${origin}/app/usage`, { headers: { Cookie: other.cookie } }),
     services,
   );
   if (theirPage instanceof Response) throw new Error("Expected ledger data");
-  expect(theirPage.entries.map(({ amount }) => amount)).toEqual([999]);
+  expect(theirPage.items.map((item) => (item.type === "task" ? 0 : item.amount))).toEqual([999]);
   await expect(usagePage(new Request(`${origin}/app/usage`), services)).resolves.toMatchObject({
     status: 302,
   });
