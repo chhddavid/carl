@@ -298,6 +298,11 @@ it("needs a saved card outside a blocked region to switch on, and records consen
   expect(await store.save(org, defaults, { by: "user_1", ipCountry: "ae" }, 3)).toEqual({
     kind: "blocked_region",
   });
+  // Slack alone cannot turn it on: no IP country is known to check against the UAE block.
+  expect(await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 3)).toEqual({
+    kind: "needs_web",
+  });
+  await store.save(org, defaults, { by: "user_1", ipCountry: "us" }, 3);
   const saved = await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 4);
   expect(saved).toMatchObject({
     kind: "saved",
@@ -309,6 +314,12 @@ it("needs a saved card outside a blocked region to switch on, and records consen
     .bind(org)
     .first();
   expect(consent).toEqual({ consented_by: "slack:U1", consented_at: 4 });
+  const country = await env.DB.prepare(
+    "SELECT consent_ip_country FROM auto_top_ups WHERE org_id = ?",
+  )
+    .bind(org)
+    .first("consent_ip_country");
+  expect(country).toBe("us");
 });
 
 it("charges the saved card off-session and credits only when Stripe's webhook confirms it", async () => {
@@ -331,7 +342,7 @@ it("charges the saved card off-session and credits only when Stripe's webhook co
       confirm: true,
       receipt_email: "billing@example.test",
       description: "Carl credits (auto top-up)",
-      statement_descriptor_suffix: "CARL",
+      statement_descriptor_suffix: "HIRECARL.COM",
       metadata: { product: "carl", purpose: "auto_top_up", org_id: org, charge_id: row?.id },
     },
     { idempotencyKey: `carl-auto-top-up:${String(row?.id)}` },
@@ -564,6 +575,37 @@ it("keeps a charge open on a network error and replays it with the same key", as
     status: "pending",
     payment_intent_id: "pi_replay",
   });
+});
+
+it("does not replay an unsent charge after auto top-up was turned off", async () => {
+  const org = await seed("replay-off", { balance: 1 });
+  customerIn("US");
+  const create = vi
+    .spyOn(stripe.paymentIntents, "create")
+    .mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ message: "offline" }));
+  await expect(charger.consider(org)).rejects.toThrow(Stripe.errors.StripeConnectionError);
+  await env.DB.prepare("UPDATE auto_top_ups SET enabled = 0 WHERE org_id = ?").bind(org).run();
+  clock = may + 10 * 60 * 1_000 + 1;
+  await charger.sweep();
+  expect(create).toHaveBeenCalledOnce();
+  expect((await charges(org))[0]).toMatchObject({ status: "failed", failure_code: "disabled" });
+});
+
+it("claims atomically: a run that lost the race cannot charge inside the cooldown or cap", async () => {
+  const org = await seed("claim", { balance: 1 });
+  customerIn("US");
+  const create = intentsReturn();
+  const outcomes = await Promise.all([charger.consider(org), charger.consider(org)]);
+  expect(outcomes.sort()).toEqual(["busy", "charged"]);
+  expect(create).toHaveBeenCalledOnce();
+  const [row] = await charges(org);
+  await deliver(intentEvent("evt_claim", org, row));
+  // Credited a moment ago: a second claim is refused by the same statement, cooldown included.
+  await env.DB.prepare("UPDATE balances SET available_micro_usd = 0 WHERE org_id = ?")
+    .bind(org)
+    .run();
+  expect(await charger.consider(org)).toBe("cooldown");
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it("credits a succeeded charge whose webhook never arrived, once", async () => {

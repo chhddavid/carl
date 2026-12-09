@@ -87,14 +87,14 @@ it("creates a tagged credit pack session with a fresh request key and records it
       customer_update: { address: "auto" },
       payment_intent_data: {
         setup_future_usage: "off_session",
-        statement_descriptor_suffix: "CARL",
+        statement_descriptor_suffix: "HIRECARL.COM",
         metadata,
       },
       line_items: [
         {
           price_data: {
             currency: "usd",
-            product_data: { name: "Carl credits ($25)", metadata: { product: "carl" } },
+            product_data: { name: "HireCarl.com credits ($25)", metadata: { product: "carl" } },
             unit_amount: 2500,
           },
           quantity: 1,

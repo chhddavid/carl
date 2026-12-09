@@ -462,6 +462,14 @@ hostedIt("lets admins set auto top-up from App Home with the web's rules", async
     )
     .bind(org)
     .run();
+  const refused = await interact(team, autoTopUpSubmission(on));
+  expect(await refused.text()).toContain("Turn auto top-up on once in the dashboard first");
+  await hostedDb()
+    .prepare(
+      "INSERT INTO auto_top_ups (org_id, enabled, threshold_micro_usd, amount_micro_usd, monthly_cap_micro_usd, consent_ip_country, updated_at) VALUES (?, 0, 5000000, 25000000, 100000000, 'US', 0)",
+    )
+    .bind(org)
+    .run();
   const saved = await interact(team, autoTopUpSubmission(on));
   expect(saved.status).toBe(200);
   expect(await saved.text()).toBe("");
