@@ -1,6 +1,7 @@
 import { memberId, microUsd } from "@carl/core";
 import type { AnyHomeTabBlock } from "slack-web-api-client";
 import { expect, it } from "vitest";
+import { autoTopUpModal } from "./auto-top-up.js";
 import { HOME_ACTIONS } from "./ids.js";
 import { memorySection } from "./memory.js";
 import { defaultLimitModal, memberLimitModal, modelKeyModal } from "./modals.js";
@@ -78,7 +79,11 @@ it("starts with the unchanged intro and lists every settings section for admins"
   ]);
   expect(controls(blocks)).toEqual(["static_select", "button", "button", "actions", "button"]);
   const text = json(blocks);
-  for (const id of Object.values(HOME_ACTIONS)) expect(text).toContain(id);
+  // Auto top-up is hosted only, so a self-hosted view has none of its actions.
+  for (const id of Object.values(HOME_ACTIONS)) {
+    if (id.startsWith("home:auto-top-up:")) expect(text).not.toContain(id);
+    else expect(text).toContain(id);
+  }
   expect(text).toContain("Saved in Slack");
   expect(text).toContain("Replace key");
   expect(text).toContain("<@U_ALICE> $12.50");
@@ -174,4 +179,60 @@ it("builds modals with the provider in private metadata and named inputs", () =>
     callback_id: "home:default-limit:submit",
     blocks: [{ block_id: "amount" }],
   });
+});
+
+const autoTopUp = {
+  enabled: true,
+  threshold: microUsd(5_000_000),
+  amount: microUsd(25_000_000),
+  monthlyCap: microUsd(100_000_000),
+  chargedThisMonth: microUsd(25_000_000),
+  stoppedReason: null,
+  card: { brand: "visa", last4: "4242" },
+  dashboardUrl: "https://app.example.test/app#auto-top-up",
+} as const;
+
+it("shows hosted admins auto top-up with an edit button and a link to add credits", () => {
+  const blocks = view(state({ autoTopUp })).blocks;
+  expect(headers(blocks)).toContain("Auto top-up");
+  const shown = json(blocks);
+  expect(shown).toContain("When credits fall below $5, Carl adds $25, up to $100 a month.");
+  expect(shown).toContain("*Saved card:* Visa ending 4242");
+  expect(shown).toContain("*This month:* $25 of $100");
+  expect(shown).toContain(HOME_ACTIONS.openAutoTopUp);
+  expect(shown).toContain(HOME_ACTIONS.addCredits);
+  expect(shown).toContain('"url":"https://app.example.test/app#auto-top-up"');
+
+  const stopped = json(
+    view(
+      state({
+        autoTopUp: {
+          ...autoTopUp,
+          enabled: false,
+          stoppedReason: "needs_authentication",
+          card: undefined,
+          dashboardUrl: undefined,
+        },
+      }),
+    ).blocks,
+  );
+  expect(stopped).toContain("*Status:* off.");
+  expect(stopped).toContain("Turned off because your bank asked to confirm the payment.");
+  expect(stopped).toContain("none yet. Buy a credit pack once to save one.");
+  expect(stopped).not.toContain('"url"');
+
+  const member = view(state({ isAdmin: false, autoTopUp })).blocks;
+  expect(headers(member)).not.toContain("Auto top-up");
+});
+
+it("prefills the auto top-up modal with whole dollars and the current switch", () => {
+  const modal = autoTopUpModal({ ...autoTopUp, enabled: false });
+  expect(modal.callback_id).toBe("home:auto-top-up:submit");
+  const shown = JSON.stringify(modal.blocks);
+  expect(shown).toContain('"initial_value":"5"');
+  expect(shown).toContain('"initial_value":"25"');
+  expect(shown).toContain('"initial_value":"100"');
+  expect(shown).toContain(
+    '"initial_option":{"text":{"type":"plain_text","text":"Off"},"value":"off"}',
+  );
 });

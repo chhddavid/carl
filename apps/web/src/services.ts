@@ -1,11 +1,17 @@
-import { D1LedgerRepository, HostedBillingGate, handleStripeWebhook } from "@carl/billing";
+import {
+  AutoTopUps,
+  D1LedgerRepository,
+  PaymentReversals,
+  handleStripeWebhook,
+} from "@carl/billing";
 import { parseStripeEnv, parseWebEnv } from "@carl/config";
 import { createDb } from "@carl/db";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
 import Stripe from "stripe";
 import { createWebAuth, webAuth } from "./auth.js";
-import { billingLogger } from "./log.js";
+import { autoTopUpCharger, creditPayment } from "./auto-top-up.js";
+import { billingLogger, logRequestError } from "./log.js";
 
 interface Bindings {
   readonly DB: D1Database;
@@ -44,6 +50,9 @@ export function webServices(env: Bindings, now: () => number) {
     github,
     auth: webAuth(db, createWebAuth(db, config, now)),
     stripe: () => makeStripe(config.STRIPE_SECRET_KEY),
+    autoTopUps: new AutoTopUps(db),
+    charger: () =>
+      autoTopUpCharger(env, makeStripe(config.STRIPE_SECRET_KEY), config.CARL_FEE_BPS, now),
     installations: async () =>
       new D1SlackInstallations(env.DB, await importTokenKey(config.SLACK_TOKEN_ENCRYPTION_KEY)),
     ledger: new D1LedgerRepository(env.DB),
@@ -53,17 +62,34 @@ export function webServices(env: Bindings, now: () => number) {
 export function stripeWebhook(request: Request, env: Bindings) {
   const config = parseStripeEnv(env);
   const stripe = makeStripe(config.STRIPE_SECRET_KEY);
-  const ledger = new D1LedgerRepository(env.DB);
+  const charger = autoTopUpCharger(env, stripe, config.CARL_FEE_BPS);
   return handleStripeWebhook(request, {
     stripe,
     webhookSecret: config.STRIPE_WEBHOOK_SECRET,
     logger: billingLogger,
-    credit: (orgId, payment) =>
-      new HostedBillingGate({
-        orgId,
-        ledger,
-        feeBps: config.CARL_FEE_BPS,
-        logger: billingLogger,
-      }).credit(payment),
+    credit: creditPayment(env, config.CARL_FEE_BPS),
+    autoTopUp: charger,
+    reversals: new PaymentReversals({
+      stripe,
+      d1: env.DB,
+      ledger: new D1LedgerRepository(env.DB),
+      stopAutoTopUp: (orgId, reason) => charger.stop(orgId, reason),
+      logger: billingLogger,
+    }),
   });
+}
+
+/** The cron sweep: charges organizations below their auto top-up threshold. */
+export async function autoTopUpSweep(env: Bindings, now: () => number) {
+  try {
+    const config = parseStripeEnv(env);
+    await autoTopUpCharger(
+      env,
+      makeStripe(config.STRIPE_SECRET_KEY),
+      config.CARL_FEE_BPS,
+      now,
+    ).sweep();
+  } catch (error) {
+    logRequestError(error);
+  }
 }

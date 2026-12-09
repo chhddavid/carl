@@ -4,6 +4,8 @@ import Stripe from "stripe";
 import { z } from "zod";
 import { STRIPE_PRODUCT_TAG } from "./checkout.js";
 import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
+import { REVERSAL_EVENTS } from "./reversal.js";
+import type { ReversalEvent } from "./reversal.js";
 
 export interface StripeTopUp {
   readonly eventId: string;
@@ -11,13 +13,50 @@ export interface StripeTopUp {
   readonly amount: MicroUsd;
 }
 
+/** PaymentIntent metadata `purpose` of an off-session auto top-up. */
+export const AUTO_TOP_UP_PURPOSE = "auto_top_up";
+
+export interface AutoTopUpIntent {
+  readonly id: string;
+  readonly amount_received: number;
+  readonly status: string;
+  readonly last_payment_error?:
+    | {
+        readonly code?: string | null | undefined;
+        readonly decline_code?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  readonly metadata: { readonly org_id: OrgId; readonly charge_id: string };
+}
+
+/** Auto top-up bookkeeping the webhook drives. Credits never depend on it. */
+export interface AutoTopUpEvents {
+  credited(intent: AutoTopUpIntent): Promise<void>;
+  failed(intent: AutoTopUpIntent): Promise<void>;
+  saveCheckoutCard(orgId: OrgId, paymentIntentId: string, country: string | null): Promise<void>;
+}
+
 interface WebhookDependencies {
   readonly stripe: Stripe;
   readonly webhookSecret: string;
   readonly credit: (orgId: OrgId, payment: StripeTopUp) => Promise<void>;
+  readonly autoTopUp?: AutoTopUpEvents;
+  /** Refunds and disputes on Carl payments take their credits back. */
+  readonly reversals?: { handle(type: ReversalEvent, object: unknown): Promise<void> };
   readonly logger?: Pick<Logger, "error">;
 }
 
+/** The ledger entry for a succeeded auto top-up, keyed by PaymentIntent like a session. */
+export function intentTopUp(eventId: string, intent: AutoTopUpIntent): StripeTopUp {
+  return {
+    eventId,
+    sessionId: intent.id,
+    amount: microUsd(BigInt(intent.amount_received) * 10_000n),
+  };
+}
+
+const reversalEvent = z.enum(REVERSAL_EVENTS);
 const eventEnvelope = z.object({
   id: z.string().min(1),
   type: z.string(),
@@ -26,6 +65,25 @@ const eventEnvelope = z.object({
 // The Stripe account is shared with other products, whose sessions reach this
 // endpoint too. Only sessions Carl created carry this tag.
 const carlSession = z.object({ metadata: z.object({ product: z.literal(STRIPE_PRODUCT_TAG) }) });
+const autoTopUpIntent = z.object({
+  id: z.string().min(1),
+  object: z.literal("payment_intent"),
+  amount_received: z
+    .int()
+    .nonnegative()
+    .max(Math.floor(Number.MAX_SAFE_INTEGER / 10_000)),
+  currency: z.literal("usd"),
+  status: z.string(),
+  last_payment_error: z
+    .object({ code: z.string().nullish(), decline_code: z.string().nullish() })
+    .nullish(),
+  metadata: z.object({
+    product: z.literal(STRIPE_PRODUCT_TAG),
+    purpose: z.literal(AUTO_TOP_UP_PURPOSE),
+    org_id: orgId,
+    charge_id: z.string().min(1),
+  }),
+});
 const paymentStatus = z.object({
   payment_status: z.enum(["paid", "unpaid", "no_payment_required"]),
 });
@@ -44,6 +102,11 @@ const checkout = z.object({
     .nullish(),
 });
 
+function paymentIntentId(session: z.infer<typeof checkout>): string | undefined {
+  const intent = session.payment_intent;
+  return typeof intent === "string" ? intent : intent?.id;
+}
+
 // A first purchase only reveals the billing address inside Checkout. A blocked billing
 // country is refunded in full and never credited.
 async function refundBlockedPayment(
@@ -51,8 +114,7 @@ async function refundBlockedPayment(
   country: string | null,
   deps: WebhookDependencies,
 ): Promise<void> {
-  const intent = session.payment_intent;
-  const paymentIntent = typeof intent === "string" ? intent : intent?.id;
+  const paymentIntent = paymentIntentId(session);
   if (!paymentIntent) throw new Error("Blocked checkout has no payment to refund");
   try {
     await deps.stripe.refunds.create(
@@ -97,6 +159,26 @@ async function verify(request: Request, deps: WebhookDependencies): Promise<Stri
   }
 }
 
+// Checkout PaymentIntents carry the product tag too but no auto top-up purpose: their
+// credit comes from the session event, so they are ignored here.
+async function handleAutoTopUpIntent(
+  id: string,
+  type: string,
+  object: unknown,
+  deps: WebhookDependencies,
+): Promise<Response> {
+  const tagged = autoTopUpIntent.safeParse(object);
+  if (!tagged.success) return new Response("OK");
+  const intent = tagged.data;
+  if (type === "payment_intent.succeeded") {
+    await deps.credit(intent.metadata.org_id, intentTopUp(id, intent));
+    await deps.autoTopUp?.credited(intent);
+  } else {
+    await deps.autoTopUp?.failed(intent);
+  }
+  return new Response("OK");
+}
+
 export async function handleStripeWebhook(
   request: Request,
   deps: WebhookDependencies,
@@ -115,6 +197,14 @@ export async function handleStripeWebhook(
   if (!parsed.success) return new Response("Invalid event", { status: 400 });
   const { id, type, data } = parsed.data;
 
+  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
+    return handleAutoTopUpIntent(id, type, data.object, deps);
+  }
+  const reversal = reversalEvent.safeParse(type);
+  if (reversal.success) {
+    await deps.reversals?.handle(reversal.data, data.object);
+    return new Response("OK");
+  }
   if (
     type === "checkout.session.completed" ||
     type === "checkout.session.async_payment_succeeded"
@@ -131,11 +221,15 @@ export async function handleStripeWebhook(
         await refundBlockedPayment(session.data, country, deps);
         return new Response("OK");
       }
-      await deps.credit(session.data.client_reference_id, {
+      const org = session.data.client_reference_id;
+      await deps.credit(org, {
         eventId: id,
         sessionId: session.data.id,
         amount: microUsd(BigInt(session.data.amount_subtotal) * 10_000n),
       });
+      // The pack's card was saved for off-session use; auto top-up charges it later.
+      const intent = paymentIntentId(session.data);
+      if (intent) await deps.autoTopUp?.saveCheckoutCard(org, intent, country);
     }
   }
   return new Response("OK");

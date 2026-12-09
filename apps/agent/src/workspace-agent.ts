@@ -72,6 +72,7 @@ import { modeServices } from "./wiring/mode.js";
 import { bedrockCredentials } from "./wiring/model.js";
 import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
 import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
+import { WorkspaceAutoTopUp, autoTopUpChange } from "./workspace-auto-top-up.js";
 import { WorkspaceContext } from "./workspace-context.js";
 import {
   WorkspaceHome,
@@ -132,6 +133,7 @@ export class WorkspaceAgent extends Agent<Env> {
   private integrations?: WorkspaceMcp;
   private mcpState?: { store: McpStore; crypto: McpCrypto; baseUrl: string };
   private settings?: { home: WorkspaceHome; admins: ReturnType<typeof workspaceAdmins> };
+  private autoTopUp?: WorkspaceAutoTopUp;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -286,6 +288,14 @@ export class WorkspaceAgent extends Agent<Env> {
         logger,
       }),
     };
+    if (mode.autoTopUps) {
+      this.autoTopUp = new WorkspaceAutoTopUp({
+        store: mode.autoTopUps,
+        currentOrg: async () => (await mode.credentials(account)).orgId,
+        dashboardUrl: mode.topUpUrl && `${mode.topUpUrl}#auto-top-up`,
+        logger,
+      });
+    }
     this.sql`CREATE TABLE IF NOT EXISTS event_claims (
       event_id TEXT PRIMARY KEY NOT NULL,
       claimed_at INTEGER NOT NULL
@@ -775,7 +785,22 @@ export class WorkspaceAgent extends Agent<Env> {
       memberId: member,
       includeWorkspace: isAdmin,
     });
-    return home.state(member, isAdmin, spend);
+    const state = await home.state(member, isAdmin, spend);
+    const autoTopUp = isAdmin ? await this.autoTopUp?.home(Date.now()) : undefined;
+    return autoTopUp ? { ...state, autoTopUp } : state;
+  }
+
+  /** Hosted only: the auto top-up settings an admin edits in App Home. */
+  autoTopUpHome(request: z.input<typeof homeRequest>) {
+    this.settingsFor(homeRequest.parse(request).workspaceId);
+    return this.autoTopUp?.home(Date.now());
+  }
+
+  async saveAutoTopUp(change: z.input<typeof autoTopUpChange>) {
+    const parsed = autoTopUpChange.parse(change);
+    this.settingsFor(parsed.workspaceId);
+    if (!this.autoTopUp) return { kind: "not_installed" } as const;
+    return this.autoTopUp.save(parsed, Date.now());
   }
 
   isWorkspaceAdmin(workspace: WorkspaceId, member: MemberId) {
