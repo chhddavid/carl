@@ -32,3 +32,7 @@ GITHUB_CLIENT_SECRET=
 GITHUB_APP_ID=
 # PKCS#8 PEM key for the GitHub App. Escaped newlines are accepted.
 GITHUB_APP_PRIVATE_KEY=
+
+# Optional for hosted Carl. Do not copy production values into source control.
+FB_ORIGIN=
+CF_WEB_ANALYTICS_TOKEN=

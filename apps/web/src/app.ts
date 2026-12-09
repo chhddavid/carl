@@ -5,6 +5,7 @@ import {
   detachCard,
   ensureStripeCustomer,
   isBlockedCheckoutCountry,
+  isTrustedEdge,
   requestCountry,
   withTrustedVisitorIp,
 } from "@carl/billing";
@@ -15,6 +16,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
+import { parseBillingCountry } from "./billing-country.js";
+import { proxyFeedback } from "./feedback.js";
 import { githubRoutes } from "./github.js";
 import { logRequestError } from "./log.js";
 import { slackRoutes } from "./slack.js";
@@ -87,6 +90,7 @@ async function stripeBilling(
   context: Context<WebEnv>,
   session: { readonly email: string; readonly org: { readonly id: OrgId } },
   now: () => number,
+  billingCountry: string,
   account: "credits" | "plan" = "credits",
 ) {
   const { db, stripe, planStripe, config } = context.var.services();
@@ -95,7 +99,7 @@ async function stripeBilling(
   const origin = config.BETTER_AUTH_URL;
   const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
   // A known blocked country is refused (and logged) before any Stripe customer exists for it.
-  const refused = isBlockedCheckoutCountry(ipCountry);
+  const refused = isBlockedCheckoutCountry(ipCountry) || isBlockedCheckoutCountry(billingCountry);
   const customerId = refused
     ? ""
     : await ensureStripeCustomer(client, db, orgId, session.email, account);
@@ -111,6 +115,7 @@ async function stripeBilling(
           successUrl: `${origin}/app?${param}=success`,
           cancelUrl: `${origin}/app?${param}=cancelled`,
           ipCountry,
+          billingCountry,
           ...fields,
         },
         now,
@@ -121,19 +126,38 @@ async function stripeBilling(
 export function createWebApp(deps: Dependencies) {
   const app = new Hono<WebEnv>();
 
+  app.all("/_fb/*", (context) => {
+    const request = withTrustedVisitorIp(context.req.raw, context.env.EDGE_SHARED_SECRET);
+    return proxyFeedback(request, context.env.FB_ORIGIN, request.headers.get("cf-connecting-ip"));
+  });
+
   app.use(async (context, next) => {
     let services: Services | undefined;
     context.set("services", () => (services ??= deps.services(context.env, deps.now)));
     const nonce = crypto.randomUUID();
+    const host = new URL(context.req.url).hostname;
+    const rum =
+      host === "hirecarl.com" ||
+      host === "app.hirecarl.com" ||
+      isTrustedEdge(context.req.raw, context.env.EDGE_SHARED_SECRET) ||
+      Boolean(context.env.CF_WEB_ANALYTICS_TOKEN);
     const protect = secureHeaders({
       referrerPolicy: "same-origin",
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", `'nonce-${nonce}'`],
+        scriptSrc: [
+          "'self'",
+          `'nonce-${nonce}'`,
+          ...(rum ? ["https://static.cloudflareinsights.com"] : []),
+        ],
         // The public site's fonts (Fontshare and Google Fonts) and its live GitHub numbers.
         styleSrc: ["'self'", "https://api.fontshare.com", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://cdn.fontshare.com", "https://fonts.gstatic.com"],
-        connectSrc: ["'self'", "https://api.github.com"],
+        connectSrc: [
+          "'self'",
+          "https://api.github.com",
+          ...(rum ? ["https://cloudflareinsights.com"] : []),
+        ],
         // The public site's stylesheet draws its checkmarks with data: SVG images.
         imgSrc: ["'self'", "data:"],
         objectSrc: ["'none'"],
@@ -162,7 +186,9 @@ export function createWebApp(deps: Dependencies) {
     const pack = requestedAmount(fields);
     if (pack === undefined) return context.redirect("/app?error=amount", 303);
 
-    const { checkout } = await stripeBilling(context, session, deps.now);
+    const billingCountry = parseBillingCountry(fields);
+    if (!billingCountry) return context.text("Invalid billing country", 400);
+    const { checkout } = await stripeBilling(context, session, deps.now, billingCountry);
     const result = await createCreditCheckout(
       ...checkout("checkout", {
         pack,
@@ -178,10 +204,12 @@ export function createWebApp(deps: Dependencies) {
   app.post("/billing/plan/checkout", async (context) => {
     const form = await adminForm(context, "Invalid plan form");
     if (form instanceof Response) return form;
-    const { session } = form;
+    const { session, fields } = form;
     const priceId = context.var.services().config.STRIPE_PLAN_PRICE_ID;
     if (!priceId) return context.redirect("/app?error=plan-unavailable", 303);
-    const { checkout } = await stripeBilling(context, session, deps.now, "plan");
+    const billingCountry = parseBillingCountry(fields);
+    if (!billingCountry) return context.text("Invalid billing country", 400);
+    const { checkout } = await stripeBilling(context, session, deps.now, billingCountry, "plan");
     const result = await createPlanCheckout(...checkout("plan", { priceId }));
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
     if (result.kind === "already_active") return context.redirect("/app?error=plan-active", 303);

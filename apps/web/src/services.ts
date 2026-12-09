@@ -18,6 +18,9 @@ import { billingLogger, logRequestError } from "./log.js";
 
 interface Bindings {
   readonly DB: D1Database;
+  readonly EDGE_SHARED_SECRET?: string;
+  readonly FB_ORIGIN?: string;
+  readonly CF_WEB_ANALYTICS_TOKEN?: string;
 }
 
 export interface WebEnv {
