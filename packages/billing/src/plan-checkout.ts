@@ -5,6 +5,7 @@ import type { createDb } from "@carl/db";
 import type Stripe from "stripe";
 import { z } from "zod";
 import { STRIPE_PRODUCT_TAG, recordSession, screenCheckout } from "./checkout.js";
+import type { CheckoutResult } from "./checkout.js";
 import { planStatus } from "./plan-status.js";
 
 interface PlanCheckout {
@@ -17,10 +18,7 @@ interface PlanCheckout {
   readonly ipCountry: string | null;
 }
 
-export type PlanCheckoutResult =
-  | { readonly kind: "created"; readonly url: string }
-  | { readonly kind: "blocked"; readonly reason: "ip_country" | "billing_country" }
-  | { readonly kind: "already_active" };
+export type PlanCheckoutResult = CheckoutResult | { readonly kind: "already_active" };
 
 const checkoutUrl = z.url({ protocol: /^https$/ });
 
