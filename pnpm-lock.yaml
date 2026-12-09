@@ -193,6 +193,9 @@ importers:
       jscpd:
         specifier: 5.4.3
         version: 5.4.3
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
       knip:
         specifier: 6.50.0
         version: 6.50.0(@clack/prompts@1.9.0)

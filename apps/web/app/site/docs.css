@@ -1,0 +1,153 @@
+/* Text pages: privacy, terms, security, support. Uses the tokens from styles.css. */
+.doc {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 96px 28px 24px;
+}
+.doc-eyebrow {
+  font: 500 13px/1.4 var(--mono);
+  color: var(--ink-3);
+}
+.doc h1 {
+  margin-top: 18px;
+  font-size: clamp(40px, 5.5vw, 72px);
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+  font-weight: 500;
+}
+.doc-lede {
+  margin-top: 22px;
+  font-size: 17.5px;
+  line-height: 1.75;
+  color: var(--ink-2);
+  font-weight: 450;
+  text-wrap: pretty;
+}
+.doc h2 {
+  margin-top: 56px;
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 500;
+}
+.doc h3 {
+  margin-top: 28px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.doc p,
+.doc li {
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: var(--ink-2);
+  font-weight: 450;
+  text-wrap: pretty;
+}
+.doc p {
+  margin-top: 14px;
+}
+.doc ul,
+.doc ol {
+  margin: 14px 0 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 8px;
+}
+.doc a:not(.btn) {
+  color: var(--ink);
+  text-underline-offset: 3px;
+}
+.doc strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.doc code {
+  font: 500 0.88em/1 var(--mono);
+  background: var(--wash);
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.doc-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 40px;
+}
+.doc-cards h3 {
+  margin-top: 0;
+}
+.doc-cards .card > p {
+  margin-top: 8px;
+}
+.doc-cards .btn {
+  margin-top: 22px;
+  align-self: flex-start;
+}
+.doc-cards + h2 {
+  margin-top: 64px;
+}
+@media (max-width: 760px) {
+  .doc {
+    padding-top: 56px;
+  }
+  .doc h2 {
+    margin-top: 44px;
+    font-size: 23px;
+  }
+  .doc-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Add to Slack is a form button (it starts Sign in with Slack), styled exactly like the links around it. */
+.sts-form {
+  display: contents;
+}
+button.btn {
+  margin: 0;
+  border: 0;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.foot-btn {
+  all: unset;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.foot-btn:focus-visible,
+button.btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.signin-error {
+  margin-top: 14px;
+  font-size: 13px;
+  color: #b4441f;
+}
+
+/* Inline styles moved to classes: the app's content security policy blocks style attributes. */
+.plan-art-sky {
+  background-image: url(/assets/scenes/plan-sky.svg);
+}
+.plan-art-hills {
+  background-image: url(/assets/scenes/plan-hills.svg);
+}
+.plan-art-mountains {
+  background-image: url(/assets/scenes/plan-mountains.svg);
+}
+.bar .w-18 {
+  width: 18%;
+}
+.bar .w-42 {
+  width: 42%;
+}
+.bar .w-71 {
+  width: 71%;
+}
+.bar .w-100 {
+  width: 100%;
+}

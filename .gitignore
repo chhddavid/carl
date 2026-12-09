@@ -13,3 +13,6 @@ coverage/
 .turbo/
 .react-router/
 .briefs/
+# hosted Carl deploy settings and generated configs (scripts/deploy-hosted.mjs)
+.hosted/
+wrangler.hosted.jsonc

@@ -1,23 +1,37 @@
-import { REPO_URL, SUPPORT_EMAIL, SUPPORT_URL } from "../site.js";
+import { DocPage } from "../site/doc-page.js";
+import { pageMeta } from "../site/head.js";
+import type { Route } from "./+types/privacy.js";
+import {
+  COMPANY_ADDRESS,
+  COMPANY_NAME,
+  SITE_URL,
+  SUPPORT_URL,
+  REPO_URL,
+  SUPPORT_EMAIL,
+} from "../site.js";
+
+export const meta: Route.MetaFunction = () =>
+  pageMeta({
+    path: "/privacy",
+    title: "privacy policy | carl",
+    description: "What data the hosted Carl service handles, why, and how you can have it deleted.",
+  });
 
 const mail = <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
 
 export default function Privacy() {
   return (
-    <article className="card prose" aria-labelledby="privacy-title">
-      <title>Privacy policy | Carl</title>
-      <p className="eyebrow">Last updated 8 December 2026</p>
-      <h1 id="privacy-title">Privacy policy</h1>
-      <p className="sub">
-        This policy explains what data the hosted Carl service handles, why, and how you can have it
-        deleted.
-      </p>
-
+    <DocPage
+      eyebrow="last updated 8 december 2026"
+      title="privacy policy."
+      lede="This policy explains what data the hosted Carl service handles, why, and how you can have it deleted."
+    >
       <h2>Who we are</h2>
       <p>
-        Carl is an open-source AI coworker for Slack, operated by Shipper. In this policy, “we”
-        means the operators of the hosted service at this website. For privacy questions or
-        requests, email {mail}.
+        Carl is an open-source AI coworker for Slack, operated by Shipper ({COMPANY_NAME},{" "}
+        {COMPANY_ADDRESS}). In this policy, “we” means the operators of the hosted service and
+        website at <a href={SITE_URL}>hirecarl.com</a>. For privacy questions or requests, email{" "}
+        {mail}.
       </p>
       <p>
         If you run Carl yourself from the <a href={REPO_URL}>open-source code</a>, you control that
@@ -112,8 +126,8 @@ export default function Privacy() {
       <h2>Security</h2>
       <p>
         Data is encrypted in transit. Slack and third-party tokens are encrypted at rest. Access to
-        each workspace’s data is limited to that workspace. To report a vulnerability, follow our{" "}
-        <a href={`${REPO_URL}/security/policy`}>security policy</a>.
+        each workspace’s data is limited to that workspace. To report a vulnerability, see our{" "}
+        <a href="/security">security page</a>.
       </p>
 
       <h2>Children</h2>
@@ -129,6 +143,6 @@ export default function Privacy() {
       <p>
         Email {mail} or open an issue on <a href={SUPPORT_URL}>GitHub</a>.
       </p>
-    </article>
+    </DocPage>
   );
 }
