@@ -3,6 +3,7 @@ import {
   UpstreamError,
   ValidationError,
   describePendingCall,
+  planMessage,
   replyPrivately,
   runCodeTask,
   runMcpTask,
@@ -13,6 +14,7 @@ import type {
   ApprovalRequester,
   InboundMessage,
   McpActor,
+  MemberId,
   OrgId,
   PendingCall,
   SuspendedTask,
@@ -22,6 +24,7 @@ import type {
   ThreadRef,
 } from "@carl/core";
 import { parseGitHubReference } from "@carl/github";
+import { receiptText } from "@carl/slack";
 import { Agent, getAgentByName } from "agents";
 import { SerialJobExecutor } from "ai";
 import { z } from "zod";
@@ -54,6 +57,9 @@ import { wireThread } from "./wiring/thread.js";
 const recentMessageLimit = 1_024;
 const notEligible =
   "Carl only works for full members of this Slack workspace, so it can't take requests from guests or from other workspaces.";
+const privateRefusal = "I couldn't run this. I sent you a direct message with the reason.";
+const noKeyMessage =
+  "This workspace is set to use its own AI key, but none is saved. A workspace admin can save one in Carl's App Home, or switch back to Carl's AI there.";
 const approvedCallFailed =
   "Carl couldn't finish what was approved. Nothing more will run; ask again to retry.";
 // A coding verb, so a bare GitHub link in conversation never starts a sandbox.
@@ -78,6 +84,13 @@ export function startsCodingTask(task: {
 }
 
 type ThreadWiring = Awaited<ReturnType<typeof wireThread>>;
+
+/** A scheduled run names its connection and schedule; a message names neither. */
+interface TaskOptions {
+  readonly route?:
+    { readonly connectionIds: readonly string[]; readonly actor: McpActor } | undefined;
+  readonly scheduleId?: string | undefined;
+}
 
 /** What an approval request needs from the task that asked. */
 interface ApprovalContext {
@@ -192,7 +205,7 @@ export class ThreadAgent extends Agent<Env> {
             (await memoryCommand(message, memory(message))) ??
             (await knowledgeCommand(message, knowledge(message)));
           if (reply) await chat.postMessage(ref, reply);
-          else {
+          else if (await this.admitted(wiring, ref, userId)) {
             await this.whileRunning((signal) => this.executeTask({ ...input, signal }, wiring));
           }
         }
@@ -502,7 +515,7 @@ export class ThreadAgent extends Agent<Env> {
       scheduleId: row.schedule_id ?? undefined,
     };
     const deps = { ...wiring.deps, approvals: this.approvalsFor(context, wiring) };
-    await this.whileRunning(async (signal) => {
+    const outcome = await this.whileRunning(async (signal) => {
       const { mcp } = state;
       if (state.kind === "mcp" && mcp) {
         const input = {
@@ -519,6 +532,7 @@ export class ThreadAgent extends Agent<Env> {
       }
       return runTask({ ...task, signal }, deps);
     });
+    await this.sendReceipt(task, outcome, wiring);
   }
 
   private approvalsFor(context: ApprovalContext, wiring: ThreadWiring): ApprovalRequester {
@@ -616,14 +630,49 @@ export class ThreadAgent extends Agent<Env> {
     return outcome;
   }
 
+  /** A task may start only on a working plan, and on its own key only once a key is saved. */
+  private async admitted(wiring: ThreadWiring, ref: ThreadRef, member: MemberId) {
+    const admission = await (await wiring.workspace()).admit(ref.workspaceId);
+    if (admission.kind === "ok") return true;
+    if (admission.kind === "not_installed") throw new NotInstalledError();
+    const message =
+      admission.kind === "plan_inactive" ? planMessage(wiring.deps.topUpUrl) : noKeyMessage;
+    await replyPrivately(wiring.deps.chat, ref, member, message, privateRefusal);
+    return false;
+  }
+
+  /**
+   * After a hosted task, its receipt goes to the member who asked, as a message only they see.
+   * It is never posted in the thread, and a failure to send it never fails the task. Scheduled
+   * runs have no member present, so they only appear in the receipts list in App Home.
+   */
+  private async sendReceipt(task: TaskInput, outcome: TaskOutcome, wiring: ThreadWiring) {
+    if (outcome.outcome === "waiting" || task.prompt !== undefined) return;
+    const { ref, memberId, id } = task;
+    try {
+      const receipt = await (
+        await wiring.workspace()
+      ).taskReceipt({ workspaceId: ref.workspaceId, taskId: id });
+      if (receipt) await wiring.chat.postEphemeral(ref, memberId, receiptText(receipt));
+    } catch (error) {
+      agentLogger().warn("receipt.failed", { taskId: id, code: errorCode(error) });
+    }
+  }
+
   private async executeTask(
     task: TaskInput & { readonly text: string },
     wiring: ThreadWiring,
-    options: {
-      readonly route?:
-        { readonly connectionIds: readonly string[]; readonly actor: McpActor } | undefined;
-      readonly scheduleId?: string | undefined;
-    } = {},
+    options: TaskOptions = {},
+  ): Promise<TaskOutcome> {
+    const outcome = await this.dispatchTask(task, wiring, options);
+    await this.sendReceipt(task, outcome, wiring);
+    return outcome;
+  }
+
+  private async dispatchTask(
+    task: TaskInput & { readonly text: string },
+    wiring: ThreadWiring,
+    options: TaskOptions = {},
   ): Promise<TaskOutcome> {
     const { mcp, orgId, coding } = wiring;
     const { route, scheduleId } = options;

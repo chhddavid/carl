@@ -198,7 +198,7 @@ it("refuses every admin action from a member without changing anything", async (
   log.mockRestore();
 
   const stub = await workspace(team);
-  expect(await stub.threadModel(team)).toEqual({ model: undefined, keys: {} });
+  expect(await stub.threadModel(team)).toEqual({ model: undefined, keys: {}, ownKey: false });
   const usage = await stub.usageSummary({
     workspaceId: team,
     memberId: admin,

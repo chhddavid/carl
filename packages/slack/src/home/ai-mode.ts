@@ -1,0 +1,60 @@
+import type { PlainTextOption } from "slack-web-api-client";
+import { actions, divider, header, section } from "./blocks.js";
+import { HOME_ACTIONS } from "./ids.js";
+import type { AiModeHome } from "./types.js";
+import type { HomeSection } from "./view.js";
+
+const plain = (text: string) => ({ type: "plain_text" as const, text });
+
+const credits: PlainTextOption = {
+  text: plain("Carl's AI (credits)"),
+  description: plain("Each task costs what the AI costs us, plus 20%."),
+  value: "credits",
+};
+const own: PlainTextOption = {
+  text: plain("Your own key"),
+  description: plain("Pay us $0 on top of your AI bill."),
+  value: "own",
+};
+
+/**
+ * Hosted only. The explanation lives here, in plain words, because this is where the choice is
+ * made. Every block is a section so nothing sits tight against the one above it.
+ */
+export function aiModeSection(ai: AiModeHome, isAdmin: boolean, hasKey: boolean): HomeSection {
+  const current = ai.mode === "own" ? own : credits;
+  return [
+    divider,
+    header("AI and billing"),
+    section(`*Right now:* ${ai.mode === "own" ? "your own key" : "Carl's AI (credits)"}.`),
+    section(
+      [
+        "Each task costs what the AI costs us, plus a flat 20%. Or use your own key and pay us $0 on top.",
+        "",
+        "*On Carl's AI,* $39 of credits land each month and reset each billing cycle. Credits you buy never expire.",
+        "",
+        "*On your own key,* no monthly credits land. The $39 plan is the whole fee, and we add $0 on top of your AI bill. Coding server time is included, up to " +
+          `${String(ai.sandboxDailyCap)} coding jobs a day. Credits you already bought stay in your balance.`,
+        "",
+        "If you switch part way through a month, this month's credits stay until your next billing date.",
+      ].join("\n"),
+    ),
+    ...(isAdmin
+      ? [
+          ...(hasKey
+            ? []
+            : [
+                section(
+                  "To use your own key, save an Anthropic, OpenAI or OpenRouter key below first.",
+                ),
+              ]),
+          actions({
+            type: "radio_buttons",
+            action_id: HOME_ACTIONS.selectAiMode,
+            options: [credits, own],
+            initial_option: current,
+          }),
+        ]
+      : []),
+  ];
+}

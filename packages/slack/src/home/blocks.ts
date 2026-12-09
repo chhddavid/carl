@@ -31,6 +31,6 @@ export function button(text: string, actionId: string, value?: string): Button {
   };
 }
 
-export function actions(...elements: Button[]): ActionsBlock {
+export function actions(...elements: ActionsBlock["elements"]): ActionsBlock {
   return { type: "actions", elements };
 }

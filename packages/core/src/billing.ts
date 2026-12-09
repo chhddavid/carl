@@ -44,6 +44,29 @@ export interface DeferredStoppedCharge {
   readonly fallback: MicroUsd;
 }
 
+/**
+ * What one hosted task cost, built from its ledger rows. `model`, `sandbox` and `tools` are at
+ * cost; `fee` is Carl's flat share on top (`feeBps` basis points of the cost) and `total` is what
+ * the task took from the credits. On the workspace's own key `model` and `sandbox` are zero and
+ * `ownKey` is set.
+ */
+export interface TaskReceipt {
+  readonly taskId: TaskId;
+  /** When the task's last charge settled, in epoch milliseconds. */
+  readonly at: number;
+  readonly ownKey: boolean;
+  /** Whether the task ran a coding server, so the receipt has a server time line. */
+  readonly usedSandbox: boolean;
+  readonly model: MicroUsd;
+  readonly sandbox: MicroUsd;
+  readonly tools: MicroUsd;
+  readonly fee: MicroUsd;
+  readonly total: MicroUsd;
+  readonly feeBps: number;
+  /** A charge of the task is still open (a stopped model call settles later), so the total may grow. */
+  readonly pending: boolean;
+}
+
 export type LedgerAccount = OrgId | WorkspaceId;
 
 interface EntryFields {
@@ -54,7 +77,7 @@ interface EntryFields {
 
 export type LedgerEntry = EntryFields &
   (
-    | { readonly kind: "topup" | "refund" }
+    | { readonly kind: "topup" | "refund" | "grant" | "expire" }
     | {
         readonly kind: "reserve" | "settle" | "release";
         readonly reservationId: ReservationId;
@@ -64,6 +87,17 @@ export type LedgerEntry = EntryFields &
         readonly priceTableVersion: string;
       }
   );
+
+/**
+ * An org's credits in two buckets. `included` is granted each paid billing cycle and wiped
+ * when the next cycle is granted; `purchased` is bought as top-ups and never expires.
+ * Reservations spend `included` first.
+ */
+export interface CreditBalances {
+  readonly included: MicroUsd;
+  readonly purchased: MicroUsd;
+  readonly total: MicroUsd;
+}
 
 export interface LedgerFilter {
   readonly from?: number;

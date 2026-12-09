@@ -8,6 +8,8 @@ import {
   isValidTopUp,
   DEFAULT_MAX_OUTPUT_TOKENS,
   MINIMUM_TOP_UP,
+  PLAN_INCLUDED_CREDITS,
+  PLAN_PRICE,
   SLACK_ACK_BUDGET_MS,
   coversStripeFee,
   parseAgentEnv,
@@ -154,6 +156,33 @@ it("parses hosted provider settings and an optional HTTPS gateway", () => {
   ).toMatchObject({ AI_GATEWAY_BASE_URL: undefined, MODEL_PROVIDER: "anthropic" });
 });
 
+it("caps coding jobs a day on a workspace's own key at 50 unless configured", () => {
+  const base = { ...hosted, ANTHROPIC_API_KEY: "fixture" };
+  expect(parseAgentEnv(base)).toMatchObject({ BYOK_SANDBOX_DAILY_CAP: 50 });
+  expect(parseAgentEnv({ ...base, BYOK_SANDBOX_DAILY_CAP: "5" })).toMatchObject({
+    BYOK_SANDBOX_DAILY_CAP: 5,
+  });
+  for (const bad of ["0", "10001", "many"]) {
+    expect(() => parseAgentEnv({ ...base, BYOK_SANDBOX_DAILY_CAP: bad })).toThrow(
+      new ConfigError(["BYOK_SANDBOX_DAILY_CAP"]),
+    );
+  }
+});
+
+it("reads the plan launch time, unset by default", () => {
+  const base = { ...hosted, ANTHROPIC_API_KEY: "fixture" };
+  expect(Reflect.get(parseAgentEnv(base), "PLAN_LAUNCH_AT")).toBeUndefined();
+  expect(parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "1800000000000" })).toMatchObject({
+    PLAN_LAUNCH_AT: 1_800_000_000_000,
+  });
+  expect(
+    Reflect.get(parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "" }), "PLAN_LAUNCH_AT"),
+  ).toBeUndefined();
+  expect(() => parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "soon" })).toThrow(
+    new ConfigError(["PLAN_LAUNCH_AT"]),
+  );
+});
+
 it.each([
   ["SLACK_SIGNING_SECRET", undefined],
   ["SLACK_BOT_TOKEN", "fixture-bot"],
@@ -162,7 +191,7 @@ it.each([
   ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(31))],
   ["SLACK_TOKEN_ENCRYPTION_KEY", btoa("x".repeat(33))],
   ["CARL_FEE_BPS", undefined],
-  ["CARL_FEE_BPS", 976],
+  ["CARL_FEE_BPS", 626],
   ["AI_GATEWAY_BASE_URL", "http://gateway.example.test"],
 ])("rejects an invalid hosted %s (%j)", (key, value) => {
   expect(() => parseAgentEnv({ ...hosted, ANTHROPIC_API_KEY: "fixture", [key]: value })).toThrow(
@@ -228,13 +257,13 @@ it("requires the fee on the smallest credit pack to cover domestic card fees", (
   expect(CREDIT_PACKS.every((pack) => isValidTopUp(pack))).toBe(true);
   expect(isValidTopUp(MINIMUM_TOP_UP)).toBe(true);
   expect(isValidTopUp(MAXIMUM_TOP_UP)).toBe(true);
-  expect([4_000_000, 5_500_000, 501_000_000, 0, -5_000_000].some((v) => isValidTopUp(v))).toBe(
-    false,
-  );
-  expect(coversStripeFee(976)).toBe(false);
-  expect(coversStripeFee(977)).toBe(true);
+  expect(
+    [5_000_000, 9_000_000, 10_500_000, 501_000_000, 0, -5_000_000].some((v) => isValidTopUp(v)),
+  ).toBe(false);
+  expect(coversStripeFee(626)).toBe(false);
+  expect(coversStripeFee(627)).toBe(true);
   expect(parseWebEnv(web).CARL_FEE_BPS).toBe(977);
-  for (const fee of [976, -1, 10_001, "600.5"]) {
+  for (const fee of [626, -1, 10_001, "600.5"]) {
     expect(() => parseWebEnv({ ...web, CARL_FEE_BPS: fee })).toThrow(
       new ConfigError(["CARL_FEE_BPS"]),
     );
@@ -296,4 +325,28 @@ it("enables MCP only with both an agent origin and a dedicated key", () => {
       MCP_TOKEN_ENCRYPTION_KEY: key,
     }),
   ).toThrow(new ConfigError(["CARL_AGENT_URL"]));
+});
+
+it("reads the optional Customer portal configuration that only allows cancelling", () => {
+  expect(parseWebEnv(web).STRIPE_PLAN_PORTAL_CONFIG_ID).toBeUndefined();
+  expect(
+    parseWebEnv({ ...web, STRIPE_PLAN_PORTAL_CONFIG_ID: " bpc_1AbC " })
+      .STRIPE_PLAN_PORTAL_CONFIG_ID,
+  ).toBe("bpc_1AbC");
+  expect(() => parseWebEnv({ ...web, STRIPE_PLAN_PORTAL_CONFIG_ID: "price_1AbC" })).toThrow(
+    new ConfigError(["STRIPE_PLAN_PORTAL_CONFIG_ID"]),
+  );
+});
+
+it("prices the plan at $39 and reads its optional Stripe price id", () => {
+  expect(PLAN_PRICE).toBe(39_000_000);
+  expect(PLAN_INCLUDED_CREDITS).toBe(39_000_000);
+  expect(parseWebEnv(web).STRIPE_PLAN_PRICE_ID).toBeUndefined();
+  expect(parseWebEnv({ ...web, STRIPE_PLAN_PRICE_ID: "" }).STRIPE_PLAN_PRICE_ID).toBeUndefined();
+  expect(parseWebEnv({ ...web, STRIPE_PLAN_PRICE_ID: " price_1AbC " }).STRIPE_PLAN_PRICE_ID).toBe(
+    "price_1AbC",
+  );
+  expect(() => parseWebEnv({ ...web, STRIPE_PLAN_PRICE_ID: "prod_1AbC" })).toThrow(
+    new ConfigError(["STRIPE_PLAN_PRICE_ID"]),
+  );
 });

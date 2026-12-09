@@ -6,6 +6,9 @@ export type ErrorCode =
   | "installation_conflict"
   | "not_installed"
   | "spend_limit"
+  | "plan_inactive"
+  | "sandbox_limit"
+  | "tool_limit"
   | "model_price_unavailable"
   | "reservation"
   | "upstream"
@@ -72,6 +75,27 @@ export class NotInstalledError extends CarlError<"not_installed"> {
 export class SpendLimitError extends CarlError<"spend_limit"> {
   constructor(readonly scope: "workspace" | "member") {
     super("spend_limit", `Monthly ${scope} spend limit reached`);
+  }
+}
+
+/** The workspace has no working hosted plan, so Carl takes no new tasks until it has one. */
+export class PlanInactiveError extends CarlError<"plan_inactive"> {
+  constructor() {
+    super("plan_inactive", "The workspace has no active plan");
+  }
+}
+
+/** A workspace on its own key used up its coding server jobs for the day. */
+export class SandboxLimitError extends CarlError<"sandbox_limit"> {
+  constructor(readonly limit: number) {
+    super("sandbox_limit", `Daily limit of ${String(limit)} coding jobs reached`);
+  }
+}
+
+/** A workspace on its own key used up its included paid-tool calls (web search and the like) for the day. */
+export class ToolLimitError extends CarlError<"tool_limit"> {
+  constructor(readonly limit: number) {
+    super("tool_limit", `Daily limit of ${String(limit)} tool calls reached`);
   }
 }
 

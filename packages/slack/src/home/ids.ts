@@ -1,6 +1,7 @@
 /** Interaction identifiers. Every App Home action and modal starts with `home:`. */
 export const HOME_ACTIONS = Object.freeze({
   selectModel: "home:model:select",
+  selectAiMode: "home:ai-mode:select",
   openKey: "home:key:open",
   openLimit: "home:limit:open",
   openDefaultLimit: "home:default-limit:open",

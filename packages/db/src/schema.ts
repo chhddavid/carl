@@ -13,7 +13,10 @@ export const orgs = sqliteTable("orgs", {
   // Matches the Better Auth organization ID.
   id: text("id").primaryKey(),
   createdAt: integer("created_at").notNull(),
+  // The customer on the credits Stripe account: credit packs, saved card, auto top-up.
   stripeCustomerId: text("stripe_customer_id").unique(),
+  // The customer on the plan's Stripe account, when the plan is billed on a separate account.
+  planStripeCustomerId: text("plan_stripe_customer_id").unique(),
 });
 
 export const slackInstallations = sqliteTable(
@@ -54,11 +57,16 @@ export const balances = sqliteTable(
     orgId: text("org_id")
       .primaryKey()
       .references(() => orgs.id),
-    available: integer("available_micro_usd").notNull(),
+    // Credits granted each paid billing cycle. Wiped when the next cycle is granted.
+    included: integer("included_micro_usd").notNull(),
+    // Credits bought as top-ups. They never expire.
+    purchased: integer("purchased_micro_usd").notNull(),
   },
   (table) => [
-    check("balances_non_negative", sql`${table.available} >= 0`),
-    check("balances_safe_integer", sql`${table.available} <= 9007199254740991`),
+    check("balances_non_negative", sql`${table.purchased} >= 0`),
+    check("balances_included_non_negative", sql`${table.included} >= 0`),
+    check("balances_safe_integer", sql`${table.purchased} <= 9007199254740991`),
+    check("balances_included_safe_integer", sql`${table.included} <= 9007199254740991`),
   ],
 );
 
@@ -69,8 +77,12 @@ export const ledgerEntries = sqliteTable(
     orgId: text("org_id")
       .notNull()
       .references(() => orgs.id),
-    kind: text("kind", { enum: ["topup", "reserve", "settle", "release", "refund"] }).notNull(),
+    kind: text("kind", {
+      enum: ["topup", "reserve", "settle", "release", "refund", "grant", "expire"],
+    }).notNull(),
     amount: integer("amount_micro_usd").notNull(),
+    // The part of the amount that moved in the included bucket (the rest is purchased).
+    included: integer("included_micro_usd").notNull().default(0),
     reservationId: text("reservation_id"),
     memberId: text("member_id"),
     taskId: text("task_id"),
@@ -122,6 +134,10 @@ export const checkoutAttempts = sqliteTable(
       .notNull()
       .references(() => orgs.id),
     pack: integer("pack_micro_usd").notNull(),
+    // A credit top-up or the monthly plan; `pack` is the amount charged either way.
+    kind: text("kind", { enum: ["credits", "plan"] })
+      .notNull()
+      .default("credits"),
     ipCountry: text("ip_country"),
     billingCountry: text("billing_country"),
     outcome: text("outcome", {
@@ -208,3 +224,62 @@ export const autoTopUpCharges = sqliteTable(
     index("auto_top_up_charges_org_month").on(table.orgId, table.month),
   ],
 );
+
+// One row per Stripe subscription of the hosted plan. Webhooks keep it current; the newest
+// Stripe event wins. A subscription refused for a blocked billing country keeps that country.
+export const subscriptions = sqliteTable(
+  "subscriptions",
+  {
+    stripeSubscriptionId: text("stripe_subscription_id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    stripeCustomerId: text("stripe_customer_id").notNull(),
+    status: text("status", {
+      enum: [
+        "incomplete",
+        "incomplete_expired",
+        "trialing",
+        "active",
+        "past_due",
+        "canceled",
+        "unpaid",
+        "paused",
+      ],
+    }).notNull(),
+    // End of the paid period in epoch milliseconds; Carl works until then even after a cancel.
+    currentPeriodEnd: integer("current_period_end"),
+    cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull(),
+    blockedCountry: text("blocked_country"),
+    // When a refund or dispute on a plan payment ended the plan, in epoch milliseconds.
+    reversedAt: integer("reversed_at"),
+    // The period end (epoch milliseconds) whose included credits were granted, so a cycle that
+    // began on the workspace's own key can grant them once when it switches back to credits.
+    creditedPeriodEnd: integer("credited_period_end"),
+    // The period end (epoch milliseconds) of the newest paid invoice processed, whether or not it
+    // granted credits. A switch to credits grants only for a period whose invoice is in already.
+    paidPeriodEnd: integer("paid_period_end"),
+    // When Stripe created the subscription (epoch seconds): of two plans on one workspace, the
+    // oldest is kept.
+    stripeCreated: integer("stripe_created"),
+    // When Carl refused this subscription as a duplicate plan and refunded it, in epoch
+    // milliseconds. Carl's own refund is not a customer's reversal.
+    refusedAt: integer("refused_at"),
+    // Stripe event time in epoch seconds of the newest event applied.
+    eventCreated: integer("event_created").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("subscriptions_org_id").on(table.orgId)],
+);
+
+// Whether an organization's workspaces run on their own AI key instead of Carl's credits. No
+// row means credits. On their own key no included credits are granted and model calls and
+// coding server time are not charged. Read by the agent and by the plan webhook.
+export const orgAiSettings = sqliteTable("org_ai_settings", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => orgs.id),
+  ownKey: integer("own_key", { mode: "boolean" }).notNull(),
+  setBy: text("set_by").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

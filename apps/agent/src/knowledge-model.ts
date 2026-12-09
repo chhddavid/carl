@@ -27,6 +27,7 @@ interface BackgroundBilling {
     request: SpendRequest,
     org: OrgId | undefined,
     id: ReservationId,
+    ownKey: boolean,
   ): Promise<{ kind: string }>;
   close(id: ReservationId, org: OrgId | undefined, actual: MicroUsd | undefined): Promise<void>;
 }
@@ -38,6 +39,14 @@ interface ModelOptions {
   readonly models: ModelKeyProvider;
   readonly spec: ModelSpec;
   readonly workspaceId: WorkspaceId;
+  /**
+   * Hosted only. When the workspace runs on its own AI key, the model, keys and spec it chose:
+   * learning then runs on that key and costs Carl's credits nothing. "no_key" means it is on its
+   * own key without one saved, so learning waits. Undefined means Carl's keys and credits.
+   */
+  readonly ownKey?: () => Promise<
+    { readonly models: ModelKeyProvider; readonly spec: ModelSpec } | "no_key" | undefined
+  >;
 }
 
 const checkpoint = z.object({
@@ -88,7 +97,14 @@ export class KnowledgeModel {
     schema: z.ZodType<T>;
     apply: (value: T) => void;
   }) {
-    const { storage, billing, models, spec, workspaceId, logger } = this.options;
+    const { storage, billing, workspaceId, logger } = this.options;
+    const own = await this.options.ownKey?.();
+    if (own === "no_key") {
+      logger.info("knowledge.model.skipped", { workspaceId, code: "no_key" });
+      return false;
+    }
+    const models = own?.models ?? this.options.models;
+    const spec = own?.spec ?? this.options.spec;
     const maxOutputTokens = 3_000;
     const inputTokensEstimate = new TextEncoder().encode(instructions + prompt).length + 5_000;
     const id = reservationId.parse(crypto.randomUUID());
@@ -113,6 +129,7 @@ export class KnowledgeModel {
         { workspaceId, memberId: member, taskId: requestId, kind: "model", maxCost: cost },
         org,
         id,
+        own !== undefined,
       );
       if (result.kind !== "reserved") {
         storage.sql.exec("DELETE FROM background_model_reservation WHERE reservation = ?", id);

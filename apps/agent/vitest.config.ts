@@ -38,6 +38,8 @@ function loopProject(mode: "hosted" | "selfhost") {
                   SLACK_BOT_TOKEN: "",
                   SLACK_TOKEN_ENCRYPTION_KEY: btoa("\x07".repeat(32)),
                   CARL_FEE_BPS: "1000",
+                  // The plan launched yesterday: workspaces installed before it get the grace window.
+                  PLAN_LAUNCH_AT: String(Date.now() - 24 * 60 * 60 * 1_000),
                   AI_GATEWAY_BASE_URL: "https://gateway.example.test/v1/account/carl/",
                   CARL_WEB_URL: "https://carl.example.test",
                   TEST_MIGRATIONS: await readD1Migrations("../../packages/db/migrations"),

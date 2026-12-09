@@ -100,6 +100,7 @@ it("creates a tagged credit pack session with a fresh request key and records it
       customer: checkout.customerId,
       metadata,
       client_reference_id: org,
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       payment_intent_data: {

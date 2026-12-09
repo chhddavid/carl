@@ -8,6 +8,7 @@ import {
   defaultLimitModal,
   memberLimitModal,
   modelKeyModal,
+  noticeModal,
 } from "@carl/slack";
 import { getAgentByName } from "agents";
 import { z } from "zod";
@@ -21,6 +22,9 @@ import { acknowledged, inputErrors } from "./types.js";
 import type { InteractionContext, InteractionRoute } from "./types.js";
 
 const adminsOnly = "Only workspace admins and owners can change Carl's settings.";
+const aiMode = z.enum(["credits", "own"]);
+const needsKey =
+  "Save an Anthropic, OpenAI or OpenRouter key under *Model keys* first, then switch to your own key.";
 const factValue = z
   .string()
   .regex(/^[A-Z0-9]{1,32}:\d{1,12}$/)
@@ -79,6 +83,18 @@ async function handleAction(actor: Actor, payload: BlockActions) {
     case HOME_ACTIONS.selectModel: {
       const value = readField(z.string().min(1), action.selected_option?.value);
       await (await workspaceOf(actor)).setDefaultModel({ workspaceId, setBy: member, value });
+      break;
+    }
+    case HOME_ACTIONS.selectAiMode: {
+      const mode = readField(aiMode, action.selected_option?.value);
+      const result = await (
+        await workspaceOf(actor)
+      ).setAiMode({ workspaceId, setBy: member, mode });
+      if (result.kind === "no_key") {
+        // Slack has already moved the switch, so Home is published again to put it back.
+        refreshLater(actor);
+        return openModal(actor, payload.trigger_id, noticeModal("Save a key first", needsKey));
+      }
       break;
     }
     case HOME_ACTIONS.deleteMemory: {

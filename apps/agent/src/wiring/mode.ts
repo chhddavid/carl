@@ -1,4 +1,4 @@
-import { AutoTopUps } from "@carl/billing";
+import { AutoTopUps, HostedAccess } from "@carl/billing";
 import { ConfigError, NotInstalledError } from "@carl/core";
 import type { Logger, MemberId, MicroUsd, ModelKeyProvider, OrgId, WorkspaceId } from "@carl/core";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
@@ -28,11 +28,16 @@ interface ModeServices {
   learningWorkspaces(after: string): Promise<readonly WorkspaceId[]>;
   retryKnowledgeWipes?: (logger: Logger) => Promise<void>;
   removeInstallation: (workspace: WorkspaceId, occurredAt: number) => Promise<void>;
-  /** `stored` holds keys saved in App Home; hosted ignores them. */
-  models(fetcher?: typeof fetch, stored?: StoredModelKeys): ModelKeyProvider;
+  /**
+   * `stored` holds keys saved in App Home. Self-host lets them win over the environment's. Hosted
+   * uses Carl's keys, unless the workspace runs on its own key: then only `stored` is used.
+   */
+  models(fetcher?: typeof fetch, stored?: StoredModelKeys, ownKey?: boolean): ModelKeyProvider;
   billing(services: WorkspaceServices): WorkspaceBilling;
   /** Hosted only: auto top-up settings, shared with the web dashboard through D1. */
   autoTopUps?: AutoTopUps;
+  /** Hosted only: the organization's plan and own-key switch, shared with the web through D1. */
+  access?: HostedAccess;
   topUpUrl?: string;
 }
 
@@ -93,6 +98,7 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
   const db = d1Binding.safeParse(env.DB);
   if (!db.success) throw new ConfigError(["DB"]);
   const database = db.data;
+  const access = new HostedAccess(database);
   const keySecret = config.SLACK_TOKEN_ENCRYPTION_KEY;
   async function installations() {
     return new D1SlackInstallations(database, await tokenKey(keySecret));
@@ -150,15 +156,30 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
         await workspace.clearChannelMemory(team, removed.orgId);
       }
     },
-    models: (fetcher) =>
-      new PlatformModelKeyProvider(
-        keys,
-        config.AI_GATEWAY_BASE_URL,
-        fetcher,
-        config.OPENAI_BASE_URL,
+    models: (fetcher, stored = {}, ownKey = false) =>
+      // On their own key a workspace never touches Carl's keys, not even as a fallback.
+      ownKey
+        ? new ByokModelKeyProvider({}, stored, fetcher)
+        : new PlatformModelKeyProvider(
+            keys,
+            config.AI_GATEWAY_BASE_URL,
+            fetcher,
+            config.OPENAI_BASE_URL,
+          ),
+    billing: (services) =>
+      hostedBilling(
+        {
+          database,
+          access,
+          installations,
+          feeBps: config.CARL_FEE_BPS,
+          ...(config.PLAN_LAUNCH_AT !== undefined && { planLaunchAt: config.PLAN_LAUNCH_AT }),
+        },
+        { sandboxDaily: config.BYOK_SANDBOX_DAILY_CAP, toolDaily: config.BYOK_TOOL_DAILY_CAP },
+        services,
       ),
-    billing: (services) => hostedBilling(database, installations, config.CARL_FEE_BPS, services),
     autoTopUps: AutoTopUps.forD1(database),
+    access,
     ...(config.CARL_WEB_URL ? { topUpUrl: new URL("/app", config.CARL_WEB_URL).href } : {}),
   };
 }

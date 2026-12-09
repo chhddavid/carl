@@ -25,11 +25,11 @@ interface SlackInstallation {
 }
 
 const linkedTeam = z.object({ teamId: workspaceId });
-const owner = z.object({ orgId, botUserId: memberId });
+const installTime = z.int().nonnegative();
+const owner = z.object({ orgId, botUserId: memberId, installedAt: installTime });
 const installedBy = z.object({ installedBy: memberId });
 const credential = z.object({ orgId, botTokenSealed: z.string().min(1) });
 const chatCredential = credential.extend({ learning: z.int().nonnegative().nullable() });
-const installTime = z.int().nonnegative();
 const learningInstall = credential.extend({
   botUserId: memberId,
   installerUserId: memberId,
@@ -133,7 +133,11 @@ export class D1SlackInstallations implements TokenProvider {
 
   async find(teamId: WorkspaceId) {
     const row = await this.db
-      .select({ orgId: slackInstallations.orgId, botUserId: slackInstallations.botUserId })
+      .select({
+        orgId: slackInstallations.orgId,
+        botUserId: slackInstallations.botUserId,
+        installedAt: slackInstallations.installedAt,
+      })
       .from(slackInstallations)
       .where(eq(slackInstallations.teamId, teamId))
       .get()

@@ -691,3 +691,65 @@ it("charges a completed model call even when its output cannot be applied", asyn
     expect(close).toHaveBeenCalledWith(expect.any(String), org, microUsd(10));
   });
 });
+
+it("learns on the workspace's own key, billed as an own-key hold, and waits when it has no key", async () => {
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse("TOWNKEYLEARN"));
+  const org = orgId.parse("org-own");
+  await runInDurableObject(workspace, async (_instance, state) => {
+    const reserve = vi.fn().mockResolvedValue({ kind: "reserved" });
+    const close = vi.fn().mockResolvedValue(undefined);
+    const fake = (label: string) =>
+      new FakeLanguageModel({
+        doGenerate: {
+          content: [{ type: "text", text: JSON.stringify(modelNotes("1.000000", label)) }],
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            inputTokens: { total: 20, noCache: 20, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 15, text: 15, reasoning: undefined },
+          },
+          warnings: [],
+        },
+      });
+    const carls = fake("carl");
+    const theirs = fake("theirs");
+    let own: Awaited<
+      ReturnType<NonNullable<ConstructorParameters<typeof KnowledgeModel>[0]["ownKey"]>>
+    > = {
+      spec: { provider: "anthropic", id: "claude-haiku-5-5" },
+      models: { resolve: (_team, spec) => Promise.resolve({ spec, model: theirs }) },
+    };
+    const model = new KnowledgeModel({
+      storage: state.storage,
+      billing: { reserve, close },
+      logger: createLogger(vi.fn()),
+      workspaceId: team,
+      spec: { provider: "anthropic", id: "claude-haiku-5-5" },
+      models: { resolve: (_team, spec) => Promise.resolve({ spec, model: carls }) },
+      ownKey: () => Promise.resolve(own),
+    });
+    const run = () =>
+      model.run({
+        batch: "own-batch",
+        org,
+        member: author,
+        instructions: "Learn facts",
+        prompt: "Atlas",
+        schema: extraction,
+        apply: () => undefined,
+      });
+    await expect(run()).resolves.toBe(true);
+    // Their key ran it, and the hold says so, so Carl's credits pay nothing.
+    expect(theirs.doGenerateCalls).toHaveLength(1);
+    expect(carls.doGenerateCalls).toHaveLength(0);
+    expect(reserve.mock.calls[0]?.[3]).toBe(true);
+    // On its own key with no key saved: nothing runs, nothing is reserved.
+    own = "no_key";
+    await expect(run()).resolves.toBe(false);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    // On Carl's credits: Carl's key, and a charged hold.
+    own = undefined;
+    await expect(run()).resolves.toBe(true);
+    expect(carls.doGenerateCalls).toHaveLength(1);
+    expect(reserve.mock.calls[1]?.[3]).toBe(false);
+  });
+});

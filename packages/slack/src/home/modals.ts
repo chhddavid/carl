@@ -27,9 +27,12 @@ function amountInput(label: string): ModalView["blocks"][number] {
   };
 }
 
+const keyPrefix = { anthropic: "sk-ant-", openai: "sk-", openrouter: "sk-or-" } as const;
+const keyName = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" } as const;
+
 export function modelKeyModal(provider: KeyProvider): ModalView {
-  const name = provider === "anthropic" ? "Anthropic" : "OpenRouter";
-  const prefix = provider === "anthropic" ? "sk-ant-" : "sk-or-";
+  const name = keyName[provider];
+  const prefix = keyPrefix[provider];
   return modal(
     `${name} key`,
     HOME_MODALS.key,
@@ -67,4 +70,14 @@ export function defaultLimitModal(): ModalView {
   return modal("Default member limit", HOME_MODALS.defaultLimit, [
     amountInput("Monthly limit for members without their own"),
   ]);
+}
+
+/** A message with nothing to enter: Slack still needs a modal to show it from a button click. */
+export function noticeModal(title: string, text: string): ModalView {
+  return {
+    type: "modal",
+    title: plain(title),
+    close: plain("Close"),
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  };
 }

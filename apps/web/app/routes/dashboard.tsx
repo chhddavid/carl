@@ -1,4 +1,10 @@
-import { CREDIT_PACKS, MAXIMUM_TOP_UP, MINIMUM_TOP_UP } from "@carl/config";
+import {
+  CREDIT_PACKS,
+  MAXIMUM_TOP_UP,
+  MINIMUM_TOP_UP,
+  PLAN_INCLUDED_CREDITS,
+  PLAN_PRICE,
+} from "@carl/config";
 import { formatUsd, microUsd } from "@carl/core";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -13,6 +19,8 @@ const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.
 const errors = {
   "not-allowed": "You do not have permission for this action.",
   region: "Carl credits are not available in your region.",
+  "plan-unavailable": "The plan cannot be started yet. Try again soon.",
+  "plan-active": "This organization already has an active plan.",
   "slack-state": "This Slack connection request expired or is invalid. Try again.",
   "slack-denied": "Slack connection cancelled.",
   "slack-oauth": "Could not connect to Slack. Try again.",
@@ -38,6 +46,14 @@ const stopReasons = {
   payment_reversed: "Auto top-up turned off because a payment was refunded or disputed.",
 };
 
+const renewalDate = (milliseconds: number) =>
+  new Date(milliseconds).toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+
 const cardName = (brand: string | null) =>
   brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : "card";
 
@@ -52,11 +68,12 @@ export function action({ request, context }: Route.ActionArgs) {
 function SetupChecklist({
   workspaces,
   canInstall,
-  balance,
+  plan,
+  planAvailable,
   github,
 }: NonNullable<Route.ComponentProps["loaderData"]["active"]>) {
   const hasSlack = workspaces.length > 0;
-  const hasCredits = balance > 0;
+  const hasPlan = plan.state === "active";
   const steps = [
     {
       title: "Add Carl to Slack",
@@ -67,11 +84,11 @@ function SetupChecklist({
       slackConsent: true,
     },
     {
-      title: "Add credits",
-      done: hasCredits,
-      href: hasCredits ? undefined : "#credits",
-      action: "Choose a credit pack",
-      detail: "Pay by card through Stripe. Carl only spends prepaid credit.",
+      title: "Start your plan",
+      done: hasPlan,
+      href: hasSlack && canInstall && planAvailable && !hasPlan ? "#plan" : undefined,
+      action: "Start the plan",
+      detail: `${wholeDollars(PLAN_PRICE)} a month, with ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits included. Carl starts working once it is paid.`,
     },
     {
       title: "Connect GitHub (optional)",
@@ -138,6 +155,67 @@ function SetupChecklist({
 }
 
 type ActiveOrg = NonNullable<Route.ComponentProps["loaderData"]["active"]>;
+
+function Plan({
+  plan,
+  planAvailable,
+  canInstall,
+}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall">) {
+  const { state, status, periodEnd, cancelsAtPeriodEnd } = plan;
+  const date = periodEnd === null ? undefined : renewalDate(periodEnd);
+  let summary = `${wholeDollars(PLAN_PRICE)} a month per workspace. ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits are included each month.`;
+  if (state === "active") {
+    summary = cancelsAtPeriodEnd
+      ? `Cancelled. Carl keeps working until ${date ?? "the end of the month"}.`
+      : `Renews on ${date ?? "the next billing date"}.`;
+  } else if (state === "inactive") {
+    summary =
+      status === "blocked_region"
+        ? "The plan is not available in your billing region."
+        : "The plan has ended, so Carl is paused. Your purchased credits are kept.";
+  }
+  return (
+    <section id="plan" className="card" aria-labelledby="plan-title">
+      <div className="card-head">
+        <h2 id="plan-title" className="eyebrow">
+          Plan
+        </h2>
+        <span className={`plan-status ${state}`}>
+          {state === "active"
+            ? cancelsAtPeriodEnd
+              ? "Ending"
+              : "Active"
+            : state === "inactive"
+              ? "Paused"
+              : "Not started"}
+        </span>
+      </div>
+      <p className="plan-summary">{summary}</p>
+      {status === "past_due" && (
+        <p className="alert danger" role="status">
+          The last payment failed. Stripe is retrying it, and Carl keeps working meanwhile.
+        </p>
+      )}
+      {canInstall && state !== "active" && planAvailable && (
+        <form method="post" action="/billing/plan/checkout">
+          <button className="btn accent" type="submit">
+            {state === "none" ? "Start the plan" : "Start the plan again"}
+          </button>
+        </form>
+      )}
+      {canInstall && state !== "none" && (
+        <form method="post" action="/billing/plan/portal">
+          <button className="btn ghost" type="submit">
+            Manage plan
+          </button>
+        </form>
+      )}
+      {!canInstall && state !== "active" && (
+        <p className="fine">An organization owner or admin can start the plan.</p>
+      )}
+    </section>
+  );
+}
 
 function PackPicker() {
   const [custom, setCustom] = useState(false);
@@ -305,7 +383,7 @@ export function shouldRevalidate({
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
-  const { active, checkout, autotopup, error, installed, github, slackUrl } = loaderData;
+  const { active, checkout, plan, autotopup, error, installed, github, slackUrl } = loaderData;
   // Banners are one-time feedback: drop their query params so a reload doesn't show them again.
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
@@ -334,7 +412,12 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
             : "Auto top-up settings saved."}
         </p>
       )}
-      {checkout === "cancelled" && (
+      {plan === "success" && (
+        <p className="alert ok" role="status">
+          Payment received. Your plan and credits appear once Stripe confirms the payment.
+        </p>
+      )}
+      {(checkout === "cancelled" || plan === "cancelled") && (
         <p className="alert" role="status">
           Checkout cancelled.
         </p>
@@ -362,16 +445,35 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
       {active ? (
         <>
           <SetupChecklist {...active} />
+          <Plan
+            plan={active.plan}
+            planAvailable={active.planAvailable}
+            canInstall={active.canInstall}
+          />
           <section id="credits" className="card" aria-labelledby="balance-title">
             <div className="card-head">
               <h2 id="balance-title" className="eyebrow">
-                Balance
+                Credits
               </h2>
               <a className="linkbtn" href="/app/usage">
                 Usage history
               </a>
             </div>
-            <p className="balance">{formatUsd(active.balance)}</p>
+            <p className="balance">{formatUsd(active.credits.total)}</p>
+            <dl className="buckets">
+              <div>
+                <dt>Included this month</dt>
+                <dd>{formatUsd(active.credits.included)}</dd>
+                <dd className="fine">Used first. Resets with each paid month.</dd>
+              </div>
+              <div>
+                <dt>Purchased</dt>
+                <dd>{formatUsd(active.credits.purchased)}</dd>
+                <dd className="fine">Top-ups never expire.</dd>
+              </div>
+            </dl>
+            <h3 className="subhead">Add credits</h3>
+            <p className="fine">Top-ups start at {wholeDollars(MINIMUM_TOP_UP)}.</p>
             <PackPicker />
             <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
           </section>

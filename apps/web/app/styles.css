@@ -679,3 +679,80 @@ td.id {
 .site-footer a {
   color: var(--mute);
 }
+
+/* Plan and credit buckets */
+.plan-status {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.plan-status.active {
+  background: var(--mint-soft);
+  color: var(--mint-ink);
+}
+
+.plan-status.inactive {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.plan-summary {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.card form + form {
+  margin-top: 4px;
+}
+
+.buckets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 8px 0 0;
+}
+
+.buckets > div {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--field);
+}
+
+.buckets dt {
+  font-size: 14px;
+  color: var(--mute);
+}
+
+.buckets dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.buckets dd.fine {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+.subhead {
+  margin: 20px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  .buckets {
+    grid-template-columns: 1fr;
+  }
+}

@@ -49,6 +49,8 @@ export async function closeReservation(
     held.amount,
     close.kind === "settle" ? close.actual : microUsd(0),
   );
+  // A hold of zero is a charge waived on purpose (the workspace's own key paid): nothing to log.
+  const waived = held.amount === 0;
 
   await ledger.append(account, {
     ...held,
@@ -57,5 +59,5 @@ export async function closeReservation(
     idempotencyKey: `terminal:${id}`,
     createdAt: now,
   });
-  if (close.kind === "settle" && overrun > 0) close.onOverrun?.(overrun);
+  if (close.kind === "settle" && overrun > 0 && !waived) close.onOverrun?.(overrun);
 }

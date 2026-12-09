@@ -1,4 +1,4 @@
-import { orgLedger } from "@carl/billing";
+import { orgLedger, planStatus } from "@carl/billing";
 import { workspaceId } from "@carl/core";
 import { slackAppId } from "@carl/slack";
 import { redirect } from "react-router";
@@ -9,6 +9,7 @@ type Services = ReturnType<WebEnv["Variables"]["services"]>;
 
 const statuses = z.object({
   checkout: z.enum(["success", "cancelled"]).optional(),
+  plan: z.enum(["success", "cancelled"]).optional(),
   autotopup: z.enum(["saved", "card-removed"]).optional(),
   installed: z.literal("1").optional(),
   github: z.literal("linked").optional(),
@@ -16,6 +17,8 @@ const statuses = z.object({
     .enum([
       "not-allowed",
       "region",
+      "plan-unavailable",
+      "plan-active",
       "slack-state",
       "slack-denied",
       "slack-oauth",
@@ -40,7 +43,7 @@ const slackDestination = z.object({ app: slackAppId, team: workspaceId });
 
 export async function appPage(
   request: Request,
-  { auth, ledger, installations, github, autoTopUps }: Services,
+  { auth, ledger, installations, github, autoTopUps, db, config }: Services,
 ) {
   const session = await auth.session(request.headers);
   if (!session) return redirect("/");
@@ -49,8 +52,9 @@ export async function appPage(
   const parsed = statuses.safeParse(query);
   const status = parsed.success ? parsed.data : {};
   if (!active) return { ...status, active: null, slackUrl: undefined };
-  const [balance, workspaces, repositories, autoTopUp] = await Promise.all([
-    ledger.balance(active.id),
+  const [credits, plan, workspaces, repositories, autoTopUp] = await Promise.all([
+    ledger.balances(active.id),
+    planStatus(db, active.id),
     installations().then((store) => store.listForOrg(active.id)),
     github?.installations.listForOrg(active.id),
     autoTopUps.view(active.id, Date.now()),
@@ -66,7 +70,11 @@ export async function appPage(
     ...status,
     slackUrl,
     active: {
-      balance,
+      // Included credits reset each paid month; purchased credits never expire.
+      credits,
+      balance: credits.total,
+      plan,
+      planAvailable: Boolean(config.STRIPE_PLAN_PRICE_ID),
       workspaces,
       github: repositories,
       canInstall: active.canInstall,
