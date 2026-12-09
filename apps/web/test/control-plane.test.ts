@@ -1276,6 +1276,12 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
     http.get("https://api.stripe.com/v1/subscriptions/sub_web", () =>
       HttpResponse.json(stripeSubscription({ id: "sub_web", customerId: "cus_plan_web" })),
     ),
+    http.get("https://api.stripe.com/v1/subscriptions", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
+    http.get("https://api.stripe.com/v1/checkout/sessions", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
     http.post("https://api.stripe.com/v1/billing_portal/sessions", async ({ request }) => {
       const fields = await request.formData();
       expect(fields.get("customer")).toBe("cus_plan_web");
@@ -1353,6 +1359,8 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
 
 it("keeps the plan routes owner-only and off when no price is configured", async () => {
   const { cookie } = await signIn("PlanOff");
+  // No plan yet: the portal sends the visitor back without creating a Stripe customer.
+  expect((await postForm("/billing/plan/portal", cookie)).headers.get("Location")).toBe("/app");
   const anonymous = await postForm("/billing/plan/checkout", "");
   expect(anonymous.headers.get("Location")).toBe("/");
   const off = { ...env, STRIPE_PLAN_PRICE_ID: "" };
