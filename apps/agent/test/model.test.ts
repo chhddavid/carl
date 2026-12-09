@@ -1,8 +1,9 @@
 import { workspaceId } from "@carl/core";
 import { DEFAULT_MODEL_ID } from "@carl/metering";
-import { generateText, streamText } from "ai";
+import { generateText, streamText, tool } from "ai";
 import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
+import { z } from "zod";
 import { openRouterStoppedUsage } from "../src/wiring/openrouter-stopped.js";
 import { wireThread } from "../src/wiring/thread.js";
 
@@ -34,18 +35,21 @@ it.runIf(env.CARL_MODE === "hosted")(
   async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
-        id: "chatcmpl-fixture",
-        object: "chat.completion",
-        created: 0,
+        id: "resp_fixture",
+        object: "response",
+        created_at: 0,
+        status: "completed",
         model: "gpt-6.1-sol",
-        choices: [
+        output: [
           {
-            index: 0,
-            message: { role: "assistant", content: "Hello from GPT" },
-            finish_reason: "stop",
+            type: "message",
+            id: "msg_fixture",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text: "Hello from GPT", annotations: [] }],
           },
         ],
-        usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+        usage: { input_tokens: 4, output_tokens: 3, total_tokens: 7 },
       }),
     );
     const { deps, model } = await wireThread(
@@ -63,10 +67,16 @@ it.runIf(env.CARL_MODE === "hosted")(
     const resolved = await deps.models.resolve(workspace, model);
     expect(resolved.spec).toEqual({ provider: "openai", id: "gpt-6.1-sol" });
     expect(resolved.stoppedUsage).toBeUndefined();
-    const result = await generateText({ model: resolved.model, prompt: "Hello", maxRetries: 0 });
+    // gpt-6.1-sol takes function tools only through the Responses API.
+    const result = await generateText({
+      model: resolved.model,
+      prompt: "Hello",
+      tools: { ping: tool({ inputSchema: z.object({}), execute: () => "pong" }) },
+      maxRetries: 0,
+    });
     expect(result.text).toBe("Hello from GPT");
     const [url, init] = fetcher.mock.calls[0] ?? [];
-    expect(url).toBe("https://fixture.openai.azure.com/openai/v1/chat/completions");
+    expect(url).toBe("https://fixture.openai.azure.com/openai/v1/responses");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-openai-key");
     expect(JSON.parse(typeof init?.body === "string" ? init.body : "{}")).toMatchObject({
       model: "gpt-6.1-sol",
