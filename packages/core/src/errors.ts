@@ -12,6 +12,7 @@ export type ErrorCode =
   | "model_price_unavailable"
   | "reservation"
   | "upstream"
+  | "provider_busy"
   | "signature";
 
 export class CarlError<Code extends ErrorCode = ErrorCode> extends Error {
@@ -117,6 +118,16 @@ export class ReservationError extends CarlError<"reservation"> {
 export class UpstreamError extends CarlError<"upstream"> {
   constructor(message: string, options?: ErrorOptions) {
     super("upstream", message, options);
+  }
+}
+
+/**
+ * The AI provider or the coding servers are at capacity (rate limit, quota, overload) after Carl's
+ * own retries. Nothing was charged for the call that failed.
+ */
+export class ProviderBusyError extends CarlError<"provider_busy"> {
+  constructor(options?: ErrorOptions) {
+    super("provider_busy", "Carl is busy right now, try again in a minute.", options);
   }
 }
 

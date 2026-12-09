@@ -11,6 +11,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { APICallError } from "ai";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { deliverIdeas, generateIdeas } from "../src/ideas.js";
@@ -751,5 +752,51 @@ it("learns on the workspace's own key, billed as an own-key hold, and waits when
     await expect(run()).resolves.toBe(true);
     expect(carls.doGenerateCalls).toHaveLength(1);
     expect(reserve.mock.calls[1]?.[3]).toBe(false);
+  });
+});
+
+it("skips learning while Carl is paused and hands a busy provider back to the tick", async () => {
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse("TBUSYLEARN"));
+  const org = orgId.parse("org-busy");
+  await runInDurableObject(workspace, async (_instance, state) => {
+    const reserve = vi.fn().mockResolvedValue({ kind: "reserved" });
+    const close = vi.fn().mockResolvedValue(undefined);
+    const busy = new APICallError({
+      message: "Too Many Requests",
+      url: "https://provider.test/v1",
+      requestBodyValues: {},
+      statusCode: 429,
+      isRetryable: true,
+    });
+    const fake = new FakeLanguageModel({ doGenerate: () => Promise.reject(busy) });
+    let paused = true;
+    const model = new KnowledgeModel({
+      storage: state.storage,
+      billing: { reserve, close },
+      logger: createLogger(vi.fn()),
+      workspaceId: team,
+      paused: () => paused,
+      spec: { provider: "anthropic", id: "claude-haiku-5-5" },
+      models: { resolve: (_team, spec) => Promise.resolve({ spec, model: fake }) },
+    });
+    const run = () =>
+      model.run({
+        batch: "busy-batch",
+        org,
+        member: author,
+        instructions: "Learn facts",
+        prompt: "Atlas",
+        schema: extraction,
+        apply: () => undefined,
+      });
+    await expect(run()).resolves.toBe(false);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(fake.doGenerateCalls).toHaveLength(0);
+
+    paused = false;
+    // One try only: learning never retries against members' tasks. The hold is released.
+    await expect(run()).rejects.toBe(busy);
+    expect(fake.doGenerateCalls).toHaveLength(1);
+    expect(close).toHaveBeenCalledExactlyOnceWith(expect.any(String), org, undefined);
   });
 });

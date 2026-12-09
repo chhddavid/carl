@@ -38,6 +38,7 @@ import {
   messageJob,
   scheduleJob,
   scheduleThreadName,
+  startsCodingTask,
   threadAgentName,
   threadRef,
 } from "./job.js";
@@ -47,6 +48,7 @@ import { commandHelp, parseMcpCommand, slackToolName } from "./mcp/commands.js";
 import { mcpSetupRequired } from "./mcp/workspace.js";
 import type { Selection } from "./mcp/workspace.js";
 import { memoryCommand } from "./memory-commands.js";
+import { carlPaused, pausedMessage } from "./pause.js";
 import { scheduleCommand } from "./schedule-commands.js";
 import { shortSlackPrompt } from "./slack-text.js";
 import { usageCommand } from "./usage-commands.js";
@@ -62,27 +64,6 @@ const noKeyMessage =
   "This workspace is set to use its own AI key, but none is saved. A workspace admin can save one in Carl's App Home, or switch back to Carl's AI there.";
 const approvedCallFailed =
   "Carl couldn't finish what was approved. Nothing more will run; ask again to retry.";
-// A coding verb, so a bare GitHub link in conversation never starts a sandbox.
-const codingIntent =
-  /\b(fix|fixes|implement|investigate|debug|resolve|refactor|patch|review|(?:open|create|raise|submit|make|send)\s+(?:a\s+|the\s+)?(?:pr|pull request)|work on|look into|take a look at)\b/i;
-
-/**
- * A GitHub link starts a coding task only when Carl is addressed directly (a mention or a DM) and
- * the text asks for coding work. Unmentioned follow-ups and plain links stay normal chat. A
- * scheduled prompt was approved by its creator, so it only needs the coding verb.
- */
-export function startsCodingTask(task: {
-  text: string;
-  prompt?: string;
-  trigger?: InboundMessage;
-}) {
-  const addressed =
-    task.prompt !== undefined ||
-    task.trigger?.trigger === "mention" ||
-    task.trigger?.trigger === "direct";
-  return addressed && codingIntent.test(task.text);
-}
-
 type ThreadWiring = Awaited<ReturnType<typeof wireThread>>;
 
 /** A scheduled run names its connection and schedule; a message names neither. */
@@ -231,6 +212,11 @@ export class ThreadAgent extends Agent<Env> {
       if (!destination) return;
       if (scheduleThreadName(job, destination) !== this.name) {
         throw new ValidationError("Scheduled task destination does not match this agent");
+      }
+      if (carlPaused(this.env)) {
+        // The run stays queued, so the workspace's cleanup sends it again once Carl resumes.
+        agentLogger().info("schedule.paused", { workspaceId, scheduleId, occurrence });
+        return;
       }
       const run = await workspace.startScheduleRun(job);
       if (run.kind === "skip") return;
@@ -630,8 +616,17 @@ export class ThreadAgent extends Agent<Env> {
     return outcome;
   }
 
-  /** A task may start only on a working plan, and on its own key only once a key is saved. */
+  /**
+   * A task may start only while Carl isn't paused, on a working plan, and on its own key only once
+   * a key is saved.
+   */
   private async admitted(wiring: ThreadWiring, ref: ThreadRef, member: MemberId) {
+    // The operator kill-switch: nothing is reserved, so nothing is charged.
+    if (carlPaused(this.env)) {
+      agentLogger().info("task.paused", { workspaceId: ref.workspaceId });
+      await wiring.deps.chat.postMessage(ref, pausedMessage);
+      return false;
+    }
     const admission = await (await wiring.workspace()).admit(ref.workspaceId);
     if (admission.kind === "ok") return true;
     if (admission.kind === "not_installed") throw new NotInstalledError();

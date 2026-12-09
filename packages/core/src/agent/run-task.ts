@@ -2,7 +2,12 @@ import type { ModelMessage } from "ai";
 import { replyPrivately } from "../chat.js";
 import type { ChatFile, ChatPlatform, ReplyStream } from "../chat.js";
 import { commandInstruction } from "../commands.js";
-import { ModelPriceUnavailableError, NotInstalledError, ValidationError } from "../errors.js";
+import {
+  ModelPriceUnavailableError,
+  NotInstalledError,
+  ProviderBusyError,
+  ValidationError,
+} from "../errors.js";
 import type { MemberId, TaskId } from "../ids.js";
 import type { Logger } from "../log.js";
 import { ToolGate, requestApproval, resumedMessages } from "./approval.js";
@@ -205,6 +210,7 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     const reason =
       message ??
       (error instanceof ModelPriceUnavailableError ||
+      error instanceof ProviderBusyError ||
       (error instanceof ValidationError && error.message === stepLimitMessage)
         ? error.message
         : failureMessage);

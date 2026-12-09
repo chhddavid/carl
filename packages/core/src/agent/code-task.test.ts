@@ -5,6 +5,7 @@ import type { BillingGate } from "../billing.js";
 import type { CodeWorkspace } from "../code-workspace.js";
 import type { ModelKeyProvider } from "../model.js";
 import {
+  ProviderBusyError,
   createLogger,
   memberId,
   microUsd,
@@ -262,3 +263,19 @@ it.each([true, false])(
     expect(deps.chat.setStatus).toHaveBeenLastCalledWith(task.ref, "");
   },
 );
+
+it("says Carl is busy and releases the sandbox hold when no coding server is free", async () => {
+  const model = new MockLanguageModelV4({ doStream: () => Promise.reject(new Error("unused")) });
+  const deps = setup(model);
+  const workspace = deps.workspace();
+  workspace.start.mockRejectedValueOnce(new ProviderBusyError());
+  await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
+  expect(deps.billing.release).toHaveBeenCalledExactlyOnceWith(reservationId.parse("sandbox-hold"));
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(deps.chat.updateMessage).toHaveBeenLastCalledWith(
+    task.ref,
+    "1.2",
+    "Carl is busy right now, try again in a minute.",
+  );
+});

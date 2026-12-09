@@ -1,4 +1,4 @@
-import { NotInstalledError, memberId } from "@carl/core";
+import { NotInstalledError, isProviderBusy, memberId, providerRetryAfterMs } from "@carl/core";
 import type { Logger, MemberId, OrgId, WorkspaceId } from "@carl/core";
 import { SlackChannels, retryAfterMs, slackErrorCode } from "@carl/slack";
 import type { ChannelObservation } from "@carl/slack";
@@ -30,6 +30,8 @@ not current truth. Skip duplicates of previous ideas. Use the channel ID only if
 channel and the idea is appropriate for everyone there. Rate usefulness from 0 to 1.`;
 
 const userCacheTtl = 6 * hour;
+/** Learning waits 15 to 30 minutes after the AI provider turns it away for load. */
+const busyBackoffMs = 15 * 60_000;
 const userFailureTtl = 5 * 60_000;
 
 interface RuntimeOptions {
@@ -206,6 +208,17 @@ export class KnowledgeRuntime {
       if (active())
         await deliverIdeas(store, client, active, (user) => this.fullMember(client, user), now);
     } catch (error) {
+      if (isProviderBusy(error)) {
+        // A busy AI provider: defer learning well clear of members' tasks, spread out so many
+        // workspaces don't come back at once.
+        const wait = Math.max(
+          providerRetryAfterMs(error) ?? 0,
+          busyBackoffMs * (1 + Math.random()),
+        );
+        backOff?.(Date.now() + wait);
+        logger.warn("knowledge.tick.busy", { workspaceId: workspace, waitMs: Math.round(wait) });
+        return;
+      }
       const wait = retryAfterMs(error);
       if (wait !== undefined) backOff?.(Date.now() + wait);
       logger.warn("knowledge.tick.failed", { workspaceId: workspace, code: slackErrorCode(error) });
