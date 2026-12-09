@@ -63,6 +63,21 @@ it("reads the visitor country from Cloudflare and blocks only the UAE", () => {
   expect(isBlockedCheckoutCountry(null)).toBe(false);
 });
 
+it("ignores a visitor-set country header when Cloudflare reports an unknown country", () => {
+  for (const unknown of ["T1", "XX"]) {
+    const request = new Request("https://example.test", {
+      cf: { country: unknown },
+      headers: { "cf-ipcountry": "US" },
+    });
+    expect(requestCountry(request)).toBeNull();
+  }
+  const known = new Request("https://example.test", {
+    cf: { country: "AE" },
+    headers: { "cf-ipcountry": "US" },
+  });
+  expect(requestCountry(known)).toBe("AE");
+});
+
 it("creates a tagged credit pack session with a fresh request key and records it", async () => {
   const retrieve = customerWith(null);
   let count = 0;
