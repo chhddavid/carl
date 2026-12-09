@@ -63,6 +63,8 @@ export async function createPlanCheckout(
       line_items: [{ price: priceId, quantity: 1 }],
       client_reference_id: orgId,
       customer: customerId,
+      // Prices are in USD whatever the account setting says: every USD check downstream relies on it.
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       subscription_data: { metadata },

@@ -17,6 +17,7 @@ import type {
   MemberId,
   MicroUsd,
   OrgId,
+  SpendKind,
   TaskId,
 } from "@carl/core";
 import { balances, createDb, ledgerEntries } from "@carl/db";
@@ -74,6 +75,21 @@ const unusedIncluded = `COALESCE((
     ELSE h.included_micro_usd - MIN(h.included_micro_usd, ?4)
   END
   FROM ledger_entries h WHERE h.org_id = ?2 AND h.reservation_id = ?5 AND h.kind = 'reserve'
+), 0)`;
+
+// True while the invoice's grant (?5) is the organization's newest. A restore of its credits is
+// not a new cycle.
+const noNewerGrant = `NOT EXISTS (
+  SELECT 1 FROM ledger_entries n
+  WHERE n.org_id = ?2 AND n.kind = 'grant' AND n.idempotency_key NOT LIKE 'restore:%'
+    AND n.rowid > (SELECT rowid FROM ledger_entries WHERE org_id = ?2 AND idempotency_key = ?5)
+)`;
+
+// What clawbacks of one invoice took so far: the rows keyed `family` or `family:<refunded>`.
+const takenBack = (family: string) => `COALESCE((
+  SELECT SUM(amount_micro_usd) FROM ledger_entries
+  WHERE org_id = ?2 AND kind = 'expire'
+    AND (idempotency_key = ${family} OR substr(idempotency_key, 1, length(${family}) + 1) = ${family} || ':')
 ), 0)`;
 
 function rowValues(kind: LedgerEntry["kind"]): { amount: string; included: string } {
@@ -192,8 +208,8 @@ export class D1LedgerRepository implements Ledger {
     return readRow(ledgerRows, rows);
   }
 
-  /** Coding server jobs reserved since `since`, whoever paid for them. */
-  async sandboxJobsSince(account: OrgId, since: number): Promise<number> {
+  /** Coding server jobs or tool calls reserved since `since`, whoever paid for them. */
+  async spendCountSince(account: OrgId, kind: SpendKind, since: number): Promise<number> {
     const row = await this.db
       .select({ jobs: sql<number>`count(*)` })
       .from(ledgerEntries)
@@ -201,7 +217,7 @@ export class D1LedgerRepository implements Ledger {
         and(
           eq(ledgerEntries.orgId, account),
           eq(ledgerEntries.kind, "reserve"),
-          eq(ledgerEntries.spendKind, "sandbox"),
+          eq(ledgerEntries.spendKind, kind),
           gte(ledgerEntries.createdAt, since),
         ),
       )
@@ -287,24 +303,53 @@ export class D1LedgerRepository implements Ledger {
     ]);
   }
 
+  /** Whether this invoice's cycle already started: its grant is in the ledger. */
+  async renewed(account: OrgId, invoiceId: string): Promise<boolean> {
+    const row = await this.db
+      .select({ id: ledgerEntries.id })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.orgId, account),
+          eq(ledgerEntries.idempotencyKey, `grant:${invoiceId}`),
+        ),
+      )
+      .get();
+    return row !== undefined;
+  }
+
   /**
-   * Takes back what is left of the included credits after a refund or dispute on the payment
-   * that granted them. Never goes below zero: it takes what is left. It only acts when that
+   * Takes back included credits after a refund or dispute on the payment that granted them.
+   * Without `share` it takes what is left; with it, only that share of the grant (`refunded`
+   * out of `total` cents, cumulative, so repeated partial refunds add up) minus what earlier
+   * clawbacks of the invoice already took. Never goes below zero. It only acts when that
    * invoice's grant is the newest one, so an old cycle's refund cannot wipe a newer cycle's
-   * credits. Keyed by the invoice, so a replay does nothing.
+   * credits. A clawback that takes nothing leaves no row, so it cannot expire a hold. Keyed by
+   * the invoice (and the refunded total), so a replay does nothing.
    */
   async clawbackIncluded(
     account: OrgId,
-    clawback: { readonly eventId: string; readonly invoiceId: string; readonly createdAt: number },
+    clawback: {
+      readonly eventId: string;
+      readonly invoiceId: string;
+      readonly createdAt: number;
+      readonly share?: { readonly refunded: number; readonly total: number };
+    },
   ): Promise<void> {
-    const { eventId, invoiceId, createdAt } = clawback;
-    const key = `clawback:${invoiceId}`;
+    const { eventId, invoiceId, createdAt, share } = clawback;
+    const family = `clawback:${invoiceId}`;
+    const key = share ? `${family}:${String(share.refunded)}` : family;
     const entry: LedgerEntry = {
       kind: "expire",
       amount: microUsd(0),
       idempotencyKey: key,
       createdAt,
     };
+    // What the grant's share is worth, less what this invoice's earlier clawbacks took.
+    const owed = share
+      ? `((SELECT amount_micro_usd FROM ledger_entries WHERE org_id = ?2 AND idempotency_key = ?5)
+          * ?6 / ?7) - ${takenBack("?8")}`
+      : includedBalance;
     const take = this.d1
       .prepare(
         `
@@ -315,23 +360,71 @@ export class D1LedgerRepository implements Ledger {
       FROM (
         SELECT CASE
           WHEN EXISTS (SELECT 1 FROM ledger_entries g WHERE g.org_id = ?2 AND g.idempotency_key = ?5)
-           AND NOT EXISTS (
-             SELECT 1 FROM ledger_entries n
-             WHERE n.org_id = ?2 AND n.kind = 'grant'
-               AND n.rowid > (SELECT rowid FROM ledger_entries WHERE org_id = ?2 AND idempotency_key = ?5)
-           )
-          THEN ${includedBalance}
+           AND ${noNewerGrant}
+          THEN MAX(0, MIN(${includedBalance}, ${owed}))
           ELSE 0
         END AS remaining
       ) v
-      WHERE true
+      WHERE v.remaining > 0
       ON CONFLICT (org_id, idempotency_key) DO NOTHING
     `,
       )
-      .bind(crypto.randomUUID(), account, key, createdAt, `grant:${invoiceId}`);
+      .bind(
+        crypto.randomUUID(),
+        account,
+        key,
+        createdAt,
+        `grant:${invoiceId}`,
+        ...(share ? [share.refunded, share.total, family] : []),
+      );
     await this.d1.batch([
       this.recordEvent(eventId, createdAt),
       take,
+      this.updateBalance(account, entry),
+    ]);
+  }
+
+  /**
+   * Gives back the included credits clawbacks took from an invoice's cycle, after a won dispute.
+   * Only while that cycle's grant is still the newest, and once: keyed by the invoice.
+   */
+  async restoreIncluded(
+    account: OrgId,
+    restore: { readonly eventId: string; readonly invoiceId: string; readonly createdAt: number },
+  ): Promise<void> {
+    const { eventId, invoiceId, createdAt } = restore;
+    const key = `restore:${invoiceId}`;
+    const entry: LedgerEntry = {
+      kind: "grant",
+      amount: microUsd(0),
+      idempotencyKey: key,
+      createdAt,
+    };
+    const give = this.d1
+      .prepare(
+        `
+      INSERT INTO ledger_entries (
+        id, org_id, kind, amount_micro_usd, included_micro_usd, idempotency_key, created_at
+      )
+      SELECT ?1, ?2, 'grant', v.taken, v.taken, ?3, ?4
+      FROM (
+        SELECT CASE WHEN ${noNewerGrant} THEN ${takenBack("?6")} ELSE 0 END AS taken
+      ) v
+      WHERE v.taken > 0
+      ON CONFLICT (org_id, idempotency_key) DO NOTHING
+    `,
+      )
+      .bind(
+        crypto.randomUUID(),
+        account,
+        key,
+        createdAt,
+        `grant:${invoiceId}`,
+        `clawback:${invoiceId}`,
+      );
+    await this.d1.batch([
+      this.recordEvent(eventId, createdAt),
+      give,
       this.updateBalance(account, entry),
     ]);
   }

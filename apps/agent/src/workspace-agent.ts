@@ -6,6 +6,7 @@ import {
   ReservationError,
   SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   ValidationError,
   memberId,
   microUsd,
@@ -123,6 +124,7 @@ type ReserveResult =
   | { kind: "insufficient_funds" }
   | { kind: "plan_inactive" }
   | { kind: "sandbox_limit"; limit: number }
+  | { kind: "tool_limit"; limit: number }
   | { kind: "not_installed" };
 
 /** Whether a member's task may start, answered before anything is reserved. */
@@ -232,8 +234,18 @@ export class WorkspaceAgent extends Agent<Env> {
         workspaceId: account,
         models: mode.models(),
         spec: { provider: config.MODEL_PROVIDER, id: config.KNOWLEDGE_MODEL_ID ?? config.MODEL_ID },
+        // On its own key a workspace learns on that key, never on Carl's keys or credits.
+        ownKey: async () => {
+          const chosen = await this.settingsFor(account).home.threadModel();
+          if (!chosen.ownKey) return undefined;
+          if (!chosen.model) return "no_key";
+          return {
+            models: mode.models(undefined, chosen.keys, true),
+            spec: { provider: chosen.model.provider, id: chosen.model.id },
+          };
+        },
         billing: {
-          reserve: (request, org, id) => this.reserve(request, org, id),
+          reserve: (request, org, id, ownKey) => this.reserve(request, org, id, ownKey),
           close: async (id, org, actual) => {
             const { billing } = this.ready();
             const original = await billing.accountForReservation(id, org);
@@ -657,6 +669,7 @@ export class WorkspaceAgent extends Agent<Env> {
       }
       if (error instanceof PlanInactiveError) return { kind: "plan_inactive" };
       if (error instanceof SandboxLimitError) return { kind: "sandbox_limit", limit: error.limit };
+      if (error instanceof ToolLimitError) return { kind: "tool_limit", limit: error.limit };
       if (error instanceof NotInstalledError) return { kind: "not_installed" };
       throw error;
     }

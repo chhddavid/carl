@@ -94,6 +94,8 @@ function stripeKnows(sub: object, country: string | null = null) {
 }
 
 const included = usd(39);
+// A refund of the whole payment, or a dispute.
+const fullCharge = { amountCents: 3_900, refundedCents: 3_900, dispute: false };
 
 it("grants the plan's credits once per paid invoice and keeps the subscription current", async () => {
   expect(PLAN_INCLUDED_CREDITS).toBe(included);
@@ -252,7 +254,7 @@ it("takes back the cycle's included credits when its payment is refunded or disp
   expect(await buckets(org)).toEqual([usd(9), usd(7)]);
 
   const cancel = reversing(customer, "sub_rev", "in_rev");
-  expect(await plan.reverse("pi_rev")).toBe(org);
+  expect(await plan.reverse("pi_rev", fullCharge)).toBe(org);
   // It takes what is left of the cycle (9 of 39), and purchased credits stay.
   expect(await buckets(org)).toEqual([0, usd(7)]);
   expect(await planStatus(db, org)).toMatchObject({ state: "inactive", status: "reversed" });
@@ -262,7 +264,7 @@ it("takes back the cycle's included credits when its payment is refunded or disp
     { idempotencyKey: "carl-plan-reversed-cancel:sub_rev" },
   );
   // A replay changes nothing, and a later Stripe event cannot bring the plan back.
-  expect(await plan.reverse("pi_rev")).toBe(org);
+  expect(await plan.reverse("pi_rev", fullCharge)).toBe(org);
   await deliver(
     stripeSubscriptionEvent(
       "customer.subscription.updated",
@@ -292,6 +294,13 @@ it("leaves a newer cycle's credits alone when an older payment is refunded", asy
     ["evt_ro1", "in_ro1", "subscription_create"],
     ["evt_ro2", "in_ro2", "subscription_cycle"],
   ] as const) {
+    stripeKnows(
+      stripeSubscription({
+        id: "sub_old",
+        customerId: customer,
+        periodEnd: reason === "subscription_create" ? 1_799_000_000 : 1_801_600_000,
+      }),
+    );
     await deliver(
       stripeInvoiceEvent({
         eventId: event,
@@ -303,14 +312,14 @@ it("leaves a newer cycle's credits alone when an older payment is refunded", asy
     );
   }
   reversing(customer, "sub_old", "in_ro1");
-  await plan.reverse("pi_rev");
+  await plan.reverse("pi_rev", fullCharge);
   expect(await buckets(org)).toEqual([included, 0]);
   expect((await planStatus(db, org)).status).toBe("reversed");
 });
 
 it("ignores payments that are not the plan's when asked to reverse one", async () => {
   vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({ data: [] } as never);
-  expect(await plan.reverse("pi_pack")).toBeUndefined();
+  expect(await plan.reverse("pi_pack", fullCharge)).toBeUndefined();
   vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
     data: [{ invoice: "in_x", payment: { type: "payment_intent", payment_intent: "pi_x" } }],
   } as never);
@@ -322,7 +331,7 @@ it("ignores payments that are not the plan's when asked to reverse one", async (
       subscriptionId: null,
     }).data.object as never,
   );
-  expect(await plan.reverse("pi_x")).toBeUndefined();
+  expect(await plan.reverse("pi_x", fullCharge)).toBeUndefined();
   vi.spyOn(stripe.invoices, "retrieve").mockResolvedValue(
     stripeInvoiceEvent({
       eventId: "x",
@@ -339,9 +348,9 @@ it("ignores payments that are not the plan's when asked to reverse one", async (
       priceId: "price_other",
     }) as never,
   );
-  expect(await plan.reverse("pi_x")).toBeUndefined();
+  expect(await plan.reverse("pi_x", fullCharge)).toBeUndefined();
   stripeKnows(stripeSubscription({ id: "sub_other", customerId: "cus_nobody" }));
-  expect(await plan.reverse("pi_x")).toBeUndefined();
+  expect(await plan.reverse("pi_x", fullCharge)).toBeUndefined();
 });
 
 it("grants nothing on a paid invoice of a subscription already refused for the UAE, in either order", async () => {
@@ -482,6 +491,10 @@ it("wipes what is left of the last cycle at renewal and leaves purchased credits
     createdAt: 1,
   });
   expect(await buckets(org)).toEqual([usd(35), usd(5)]);
+  // Stripe moves the period on at every renewal.
+  stripeKnows(
+    stripeSubscription({ id: "sub_renew", customerId: customer, periodEnd: 1_801_600_000 }),
+  );
   await deliver(
     stripeInvoiceEvent({
       eventId: "evt_r2",
@@ -871,6 +884,7 @@ it("opens a subscription Checkout for the configured price and logs the attempt"
       line_items: [{ price: "price_plan", quantity: 1 }],
       client_reference_id: org,
       customer: "cus_plan_checkout",
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       subscription_data: { metadata },

@@ -5,8 +5,20 @@ import { z } from "zod";
 import type { AutoTopUpStopReason } from "./auto-top-up.js";
 import { STRIPE_PRODUCT_TAG } from "./checkout.js";
 import type { D1LedgerRepository } from "./d1-ledger.js";
+import type { PlanCharge } from "./plan.js";
 
-export const REVERSAL_EVENTS = ["charge.refunded", "charge.dispute.created"] as const;
+export const REVERSAL_EVENTS = [
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+] as const;
+/**
+ * Which events an endpoint handles. With the plan on its own Stripe account, each account's
+ * endpoint ignores the other's: `plan` takes subscriptions, invoices and plan payments;
+ * `credits` takes packs, auto top-ups and their payments. `all` (one account) takes both.
+ */
+export type WebhookScope = "all" | "plan" | "credits";
+
 export type ReversalEvent = (typeof REVERSAL_EVENTS)[number];
 
 interface ReversalDeps {
@@ -15,8 +27,16 @@ interface ReversalDeps {
   readonly ledger: Pick<D1LedgerRepository, "append" | "balances">;
   readonly stopAutoTopUp: (orgId: OrgId, reason: AutoTopUpStopReason) => Promise<void>;
   readonly logger: Pick<Logger, "error">;
-  /** The hosted plan: a refund or dispute on its payment ends the plan and takes the credits back. */
-  readonly plan?: { reverse(paymentIntentId: string): Promise<OrgId | undefined> };
+  /**
+   * The hosted plan: a refund or dispute on its payment takes the credits back and, unless the
+   * refund is partial, ends the plan. A won dispute restores both.
+   */
+  readonly plan?: {
+    reverse(paymentIntentId: string, charge: PlanCharge): Promise<OrgId | undefined>;
+    restore(paymentIntentId: string): Promise<void>;
+  };
+  /** The endpoint this runs for, see `WebhookScope`: plan payments or credit payments only. */
+  readonly scope?: WebhookScope;
   readonly now?: () => number;
 }
 
@@ -38,6 +58,7 @@ const dispute = z.object({
   amount: safeCents,
   currency: z.literal("usd"),
   charge: reference,
+  status: z.string().optional(),
 });
 const carlIntent = z.object({
   id: z.string().min(1),
@@ -68,6 +89,7 @@ export class PaymentReversals {
   }
 
   async handle(type: ReversalEvent, object: unknown): Promise<void> {
+    if (type === "charge.dispute.closed") return this.disputeClosed(object);
     const charge = await this.reversedCharge(type, object);
     if (!charge?.paymentIntentId) return;
     const intent = carlIntent.safeParse(
@@ -75,8 +97,16 @@ export class PaymentReversals {
     );
     // A plan payment is tagged by the webhook, but an untagged one is still found through its
     // invoice. Other products share the Stripe account; their charges are not Carl's to reverse.
+    const isPlan = !intent.success || intent.data.metadata.purpose === "plan";
+    if (isPlan && this.deps.scope === "credits") return;
+    if (!isPlan && this.deps.scope === "plan") return;
     if (!intent.success || intent.data.metadata.purpose === "plan") {
-      const planOrg = await this.deps.plan?.reverse(charge.paymentIntentId);
+      // Only a plan that ended stops auto-reload: a partial refund leaves the customer paying.
+      const planOrg = await this.deps.plan?.reverse(charge.paymentIntentId, {
+        amountCents: charge.amountCents,
+        refundedCents: charge.reversedCents,
+        dispute: type === "charge.dispute.created",
+      });
       if (planOrg) await this.deps.stopAutoTopUp(planOrg, "payment_reversed");
       return;
     }
@@ -93,6 +123,23 @@ export class PaymentReversals {
     const owed = target - covered;
     if (owed <= 0n) return;
     await this.debit(orgId, charge.id, target, owed);
+  }
+
+  // A dispute won in the customer's disfavour changes nothing: the money was lost when it opened.
+  // A won one gives a plan back, unless the payment was also refunded.
+  private async disputeClosed(object: unknown): Promise<void> {
+    const parsed = dispute.safeParse(object);
+    if (!parsed.success || parsed.data.status !== "won") return;
+    const charge = refundedCharge.safeParse(
+      await this.deps.stripe.charges.retrieve(id(parsed.data.charge)),
+    );
+    const pi = charge.success ? charge.data.payment_intent : undefined;
+    if (!charge.success || !pi || charge.data.amount_refunded > 0) return;
+    const intent = carlIntent.safeParse(await this.deps.stripe.paymentIntents.retrieve(id(pi)));
+    if (this.deps.scope === "credits") return;
+    if (!intent.success || intent.data.metadata.purpose === "plan") {
+      await this.deps.plan?.restore(id(pi));
+    }
   }
 
   private async reversedCharge(type: ReversalEvent, object: unknown) {

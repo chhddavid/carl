@@ -8,6 +8,7 @@ export type ErrorCode =
   | "spend_limit"
   | "plan_inactive"
   | "sandbox_limit"
+  | "tool_limit"
   | "model_price_unavailable"
   | "reservation"
   | "upstream"
@@ -88,6 +89,13 @@ export class PlanInactiveError extends CarlError<"plan_inactive"> {
 export class SandboxLimitError extends CarlError<"sandbox_limit"> {
   constructor(readonly limit: number) {
     super("sandbox_limit", `Daily limit of ${String(limit)} coding jobs reached`);
+  }
+}
+
+/** A workspace on its own key used up its included paid-tool calls (web search and the like) for the day. */
+export class ToolLimitError extends CarlError<"tool_limit"> {
+  constructor(readonly limit: number) {
+    super("tool_limit", `Daily limit of ${String(limit)} tool calls reached`);
   }
 }
 

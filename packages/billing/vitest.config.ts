@@ -13,6 +13,7 @@ export default defineConfig({
           // Only for the Stripe test-mode end-to-end test, which is skipped without a test key.
           STRIPE_E2E_KEY: process.env.STRIPE_E2E_KEY ?? "",
           STRIPE_E2E_PRICE_ID: process.env.STRIPE_E2E_PRICE_ID ?? "",
+          STRIPE_E2E_CREDITS_KEY: process.env.STRIPE_E2E_CREDITS_KEY ?? "",
         },
       },
     })),

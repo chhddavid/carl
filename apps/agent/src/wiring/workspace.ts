@@ -6,13 +6,14 @@ import {
   orgSpendSinceTopUp,
   planGraceEnds,
 } from "@carl/billing";
-import type { HostedAccess } from "@carl/billing";
+import type { HostedAccess, OwnKeyTerms } from "@carl/billing";
 import {
   InsufficientFundsError,
   NotInstalledError,
   PlanInactiveError,
   SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   orgId,
   reservationId,
 } from "@carl/core";
@@ -129,16 +130,13 @@ interface HostedServices {
 
 export function hostedBilling(
   { database, access, installations, feeBps, planLaunchAt }: HostedServices,
-  sandboxDailyCap: number,
+  caps: { readonly sandboxDaily: number; readonly toolDaily: number },
   { workspaceId, workspaceLedger, memberLimit, storage, logger }: WorkspaceServices,
 ): WorkspaceBilling {
   const ledger = new D1LedgerRepository(database);
   // Shared by every gate for this workspace so member-limit checks stay serialized.
   const workspace = new WorkspaceSpend({ workspaceId, ledger: workspaceLedger, memberLimit });
-  const forOrg = (
-    orgId: OrgId,
-    ownKey?: { readonly sandboxDailyCap: number; readonly serverTimeFree: boolean },
-  ) =>
+  const forOrg = (orgId: OrgId, ownKey?: OwnKeyTerms) =>
     new HostedBillingGate({
       orgId,
       ledger,
@@ -203,7 +201,13 @@ export function hostedBilling(
       // Who pays is the task's own-key snapshot, not the switch as it is now.
       const gate = forOrg(
         linked.orgId,
-        ownKey ? { sandboxDailyCap, serverTimeFree: admission.paid } : undefined,
+        ownKey
+          ? {
+              sandboxDailyCap: caps.sandboxDaily,
+              toolDailyCap: caps.toolDaily,
+              serverTimeFree: admission.paid,
+            }
+          : undefined,
       );
       // Keep in-flight charges tied to the original payer across uninstall and relink.
       const key = storageKey(id);
@@ -214,7 +218,8 @@ export function hostedBilling(
         if (
           error instanceof InsufficientFundsError ||
           error instanceof SpendLimitError ||
-          error instanceof SandboxLimitError
+          error instanceof SandboxLimitError ||
+          error instanceof ToolLimitError
         ) {
           await storage.delete(key);
         }

@@ -2,8 +2,8 @@ import {
   InsufficientFundsError,
   SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   addMicroUsd,
-  isBackgroundTask,
   microUsd,
 } from "@carl/core";
 import type {
@@ -15,6 +15,7 @@ import type {
   OrgId,
   Reservation,
   ReservationId,
+  SpendKind,
   SpendRequest,
 } from "@carl/core";
 import { applyFee } from "@carl/metering";
@@ -24,19 +25,30 @@ import type { WorkspaceSpend } from "./workspace-spend.js";
 
 const dayMs = 24 * 60 * 60 * 1_000;
 
+/**
+ * What a task on the workspace's own AI key gets from the plan. Model calls, coding server time
+ * and paid tools (web search and the like) all cost the workspace $0 on top: the plan is Carl's
+ * whole fee. Server time and tools are free only while the plan is paid (`serverTimeFree`) and
+ * up to a daily cap each.
+ */
+export interface OwnKeyTerms {
+  readonly sandboxDailyCap: number;
+  readonly toolDailyCap: number;
+  readonly serverTimeFree: boolean;
+}
+
 interface HostedOptions {
   readonly orgId: OrgId;
   readonly ledger: Ledger & {
     recordStripeTopUp(account: OrgId, eventId: string, entry: LedgerEntry): Promise<void>;
-    sandboxJobsSince(account: OrgId, since: number): Promise<number>;
+    spendCountSince(account: OrgId, kind: SpendKind, since: number): Promise<number>;
   };
   /**
    * Set when the task runs on the workspace's own AI key, decided when the task started. Its
-   * model calls are held and settled at zero, so Carl charges nothing on top of the plan. Coding
-   * server time is free too, but only while the plan is paid (`serverTimeFree`) and up to a
-   * daily cap; otherwise it is charged from credits like any other spend.
+   * model calls (channel learning included) are held and settled at zero, so Carl charges nothing
+   * on top of the plan. Server time and paid tools are free too, within their daily caps.
    */
-  readonly ownKey?: { readonly sandboxDailyCap: number; readonly serverTimeFree: boolean };
+  readonly ownKey?: OwnKeyTerms;
   readonly workspace?: WorkspaceSpend;
   readonly feeBps: number;
   readonly logger: Pick<Logger, "error">;
@@ -75,20 +87,20 @@ export class HostedBillingGate implements BillingGate {
   }
 
   /**
-   * Whether the workspace's own key or included server time pays for this request. Background
-   * work (channel learning) runs on Carl's keys, so it is never waived. Throws once a day's
-   * coding jobs are used up.
+   * Whether the workspace's own key, or the plan's included server time and tools, pays for this
+   * request. Throws once a day's coding jobs or tool calls are used up.
    */
   private async waived(request: SpendRequest, now: number): Promise<boolean> {
     const { ownKey, ledger, orgId } = this.options;
-    if (!ownKey || request.kind === "tool" || isBackgroundTask(request.taskId)) return false;
-    if (request.kind === "sandbox") {
-      // No free server time without a paid plan: grace and past-due workspaces pay for it.
-      if (!ownKey.serverTimeFree) return false;
-      const dayStart = now - (now % dayMs);
-      if ((await ledger.sandboxJobsSince(orgId, dayStart)) >= ownKey.sandboxDailyCap) {
-        throw new SandboxLimitError(ownKey.sandboxDailyCap);
-      }
+    if (!ownKey) return false;
+    if (request.kind === "model") return true;
+    // No free server time or tools without a paid plan: grace and past-due workspaces pay for them.
+    if (!ownKey.serverTimeFree) return false;
+    const sandbox = request.kind === "sandbox";
+    const cap = sandbox ? ownKey.sandboxDailyCap : ownKey.toolDailyCap;
+    const dayStart = now - (now % dayMs);
+    if ((await ledger.spendCountSince(orgId, request.kind, dayStart)) >= cap) {
+      throw sandbox ? new SandboxLimitError(cap) : new ToolLimitError(cap);
     }
     return true;
   }

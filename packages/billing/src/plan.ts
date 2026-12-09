@@ -3,7 +3,7 @@ import { microUsd, orgId } from "@carl/core";
 import type { Logger, OrgId } from "@carl/core";
 import { orgs, subscriptions } from "@carl/db";
 import type { createDb } from "@carl/db";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, ne, or, sql } from "drizzle-orm";
 import Stripe from "stripe";
 import { z } from "zod";
 import { STRIPE_PRODUCT_TAG, stripeCustomerDetails } from "./checkout.js";
@@ -19,6 +19,14 @@ export const PLAN_WEBHOOK_EVENTS = [
   "customer.subscription.deleted",
 ] as const;
 
+/** The charge a refund or dispute is about, in cents. */
+export interface PlanCharge {
+  readonly amountCents: number;
+  readonly refundedCents: number;
+  /** A dispute takes the whole payment back, whatever it was for. */
+  readonly dispute: boolean;
+}
+
 export interface PlanEvent {
   readonly id: string;
   readonly type: string;
@@ -29,7 +37,10 @@ export interface PlanEvent {
 interface PlanDeps {
   readonly stripe: Stripe;
   readonly db: ReturnType<typeof createDb>;
-  readonly ledger: Pick<D1LedgerRepository, "renewIncluded" | "clawbackIncluded">;
+  readonly ledger: Pick<
+    D1LedgerRepository,
+    "renewIncluded" | "renewed" | "clawbackIncluded" | "restoreIncluded"
+  >;
   readonly logger: Pick<Logger, "error">;
   /** The plan's Stripe Price, when configured. Checked next to the product tag. */
   readonly planPriceId?: string | undefined;
@@ -46,6 +57,7 @@ const subscription = z.object({
   object: z.literal("subscription"),
   customer: stripeId,
   status: z.enum(subscriptions.status.enumValues),
+  created: z.int().nullish(),
   cancel_at_period_end: z.boolean(),
   // Newer API versions only report the period on the subscription items.
   current_period_end: z.int().nullish(),
@@ -166,27 +178,35 @@ export class PlanBilling {
     // A subscription that was refused or reversed never earns credits, whatever order Stripe's
     // events arrive in.
     const row = await this.row(sub.id);
-    if (row?.blockedCountry || row?.reversedAt) return;
-    if (paid.billing_reason === "subscription_create" && (await this.isDuplicate(org, sub.id))) {
+    if (row?.blockedCountry || row?.reversedAt || row?.refusedAt) return;
+    if (paid.billing_reason === "subscription_create" && (await this.keepOldest(org, sub, event))) {
       await this.refuseDuplicate(org, sub, paid.id, event);
       return;
     }
-    // Wipes what is left of the last cycle, then grants the plan's credits. Keyed by invoice.
+    const end = periodEnd(sub);
     // A workspace on its own key gets none: the plan is the whole fee and its AI bill is its own.
     // Switching to credits mid-cycle grants the cycle's credits then (see HostedAccess).
     const grant = (await ownKeyEnabled(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS;
-    await this.deps.ledger.renewIncluded(org, {
-      eventId: event.id,
-      invoiceId: paid.id,
-      amount: grant,
-      createdAt: this.now(),
-    });
-    if (grant > 0) {
+    // A redelivered invoice changes nothing, even after the subscription moved to a later
+    // period. A period's credits are granted once, whichever path gets there first.
+    const done =
+      (await this.deps.ledger.renewed(org, paid.id)) ||
+      (grant > 0 && end !== null && row?.creditedPeriodEnd === end);
+    if (!done) {
+      // Recorded first, so a retry after a crash finds the bookkeeping in place. The invoice is
+      // in for this period even when it grants nothing.
       await this.deps.db
         .update(subscriptions)
-        .set({ creditedPeriodEnd: periodEnd(sub) })
+        .set({ paidPeriodEnd: end, ...(grant > 0 ? { creditedPeriodEnd: end } : {}) })
         .where(eq(subscriptions.stripeSubscriptionId, sub.id))
         .run();
+      // Wipes what is left of the last cycle, then grants the plan's credits. Keyed by invoice.
+      await this.deps.ledger.renewIncluded(org, {
+        eventId: event.id,
+        invoiceId: paid.id,
+        amount: grant,
+        createdAt: this.now(),
+      });
     }
     await this.tagPayment(paid.id, org);
   }
@@ -221,26 +241,65 @@ export class PlanBilling {
       .get();
   }
 
-  // Another working subscription of the organization already holds the plan: the one that was
-  // granted first stays, and by id when neither was granted yet.
-  private async isDuplicate(org: OrgId, subscriptionId: string): Promise<boolean> {
-    const others = await this.deps.db
-      .select()
-      .from(subscriptions)
-      .where(
-        and(eq(subscriptions.orgId, org), ne(subscriptions.stripeSubscriptionId, subscriptionId)),
-      )
-      .all();
-    return others
-      .filter(
-        (other) =>
-          !other.blockedCountry &&
-          !other.reversedAt &&
-          ["active", "trialing", "past_due"].includes(other.status),
-      )
-      .some(
-        (other) => other.creditedPeriodEnd !== null || other.stripeSubscriptionId < subscriptionId,
-      );
+  // Two plans on one workspace: the oldest subscription stays whatever the billing mode, ties by
+  // id. A later one is refused as it arrives; an older one that arrives later refuses the
+  // working ones that got in before it. Returns whether `sub` is the one to refuse.
+  private async keepOldest(
+    org: OrgId,
+    sub: StripeSubscription,
+    event: PlanEvent,
+  ): Promise<boolean> {
+    const others = (
+      await this.deps.db
+        .select()
+        .from(subscriptions)
+        .where(and(eq(subscriptions.orgId, org), ne(subscriptions.stripeSubscriptionId, sub.id)))
+        .all()
+    ).filter(
+      (other) =>
+        !other.blockedCountry &&
+        !other.reversedAt &&
+        !other.refusedAt &&
+        ["active", "trialing", "past_due"].includes(other.status),
+    );
+    const rank = (created: number | null | undefined, id: string) =>
+      `${String(created ?? 0).padStart(15, "0")}:${id}`;
+    const mine = rank(sub.created, sub.id);
+    const older = others.filter(
+      (other) => rank(other.stripeCreated, other.stripeSubscriptionId) < mine,
+    );
+    if (older.length > 0) return true;
+    for (const other of others) await this.refuseExisting(org, other.stripeSubscriptionId, event);
+    return false;
+  }
+
+  // A newer working plan that got in before the older one arrived: cancel it and refund its
+  // first payment. Its included credits go with the next grant, which wipes the cycle's leftover.
+  private async refuseExisting(
+    org: OrgId,
+    subscriptionId: string,
+    event: PlanEvent,
+  ): Promise<void> {
+    const other = await this.retrieve(subscriptionId);
+    await this.cancelAndRefund(other.id, other.latest_invoice ?? undefined, {
+      cancelKey: `carl-plan-duplicate-cancel:${other.id}`,
+      refundKey: "carl-plan-duplicate-refund",
+      reason: "duplicate_plan",
+    });
+    await this.markRefused(other.id);
+    this.deps.logger.error("plan_duplicate_refunded", {
+      subscriptionId: other.id,
+      org,
+      event: event.id,
+    });
+  }
+
+  private async markRefused(subscriptionId: string): Promise<void> {
+    await this.deps.db
+      .update(subscriptions)
+      .set({ status: "canceled", refusedAt: this.now(), updatedAt: this.now() })
+      .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
+      .run();
   }
 
   private async refuseDuplicate(
@@ -254,11 +313,7 @@ export class PlanBilling {
       refundKey: "carl-plan-duplicate-refund",
       reason: "duplicate_plan",
     });
-    await this.deps.db
-      .update(subscriptions)
-      .set({ status: "canceled", updatedAt: this.now() })
-      .where(eq(subscriptions.stripeSubscriptionId, sub.id))
-      .run();
+    await this.markRefused(sub.id);
     this.deps.logger.error("plan_duplicate_refunded", {
       subscriptionId: sub.id,
       org,
@@ -297,21 +352,33 @@ export class PlanBilling {
   }
 
   /**
-   * A refund or dispute on a plan payment. Takes back what is left of that cycle's included
-   * credits (never below zero), ends the plan and cancels the subscription so nothing more is
-   * billed. Returns the organization, or undefined when the payment is not a plan payment.
+   * A refund or dispute on a plan payment. A partial refund takes back only its share of that
+   * cycle's included credits and the plan stays. A full refund or a dispute takes back what is
+   * left of them (never below zero), ends the plan and cancels the subscription so nothing more
+   * is billed. Returns the organization when the plan ended, and undefined when it did not or
+   * when the payment is not a plan payment. Carl's own refunds (a duplicate plan, a blocked
+   * country) are not a customer's reversal and change nothing.
    */
-  async reverse(paymentIntentId: string): Promise<OrgId | undefined> {
-    const invoicePaid = await this.invoiceOf(paymentIntentId);
-    if (!invoicePaid) return undefined;
-    const subscriptionId =
-      invoicePaid.parent?.subscription_details?.subscription ?? invoicePaid.subscription;
-    if (!subscriptionId) return undefined;
-    const sub = await this.retrieve(subscriptionId);
-    if (!this.isOurs(sub)) return undefined;
-    const org = await this.orgFor(sub.customer);
-    if (!org) return undefined;
+  async reverse(paymentIntentId: string, charge: PlanCharge): Promise<OrgId | undefined> {
+    const found = await this.planPayment(paymentIntentId);
+    if (!found) return undefined;
+    const { invoicePaid, sub, org } = found;
+    const row = await this.row(sub.id);
+    if (row?.blockedCountry || row?.refusedAt) return undefined;
     const now = this.now();
+    if (!charge.dispute && charge.refundedCents < charge.amountCents) {
+      await this.deps.ledger.clawbackIncluded(org, {
+        eventId: `reversal:${invoicePaid.id}:${String(charge.refundedCents)}`,
+        invoiceId: invoicePaid.id,
+        createdAt: now,
+        share: { refunded: charge.refundedCents, total: charge.amountCents },
+      });
+      this.deps.logger.error("plan_payment_part_refunded", {
+        subscriptionId: sub.id,
+        invoiceId: invoicePaid.id,
+      });
+      return undefined;
+    }
     await this.deps.db
       .update(subscriptions)
       .set({ reversedAt: now })
@@ -334,6 +401,54 @@ export class PlanBilling {
       invoiceId: invoicePaid.id,
     });
     return org;
+  }
+
+  /**
+   * A dispute on a plan payment was won: the plan works again until the end of the period that
+   * was paid for, and the included credits taken back are given back. The Stripe subscription
+   * was cancelled when the dispute opened, so it does not renew: the workspace subscribes again
+   * after that period.
+   */
+  async restore(paymentIntentId: string): Promise<void> {
+    const found = await this.planPayment(paymentIntentId);
+    if (!found) return;
+    const { invoicePaid, sub, org } = found;
+    const row = await this.row(sub.id);
+    if (!row?.reversedAt) return;
+    const now = this.now();
+    await this.deps.db
+      .update(subscriptions)
+      .set({
+        reversedAt: null,
+        ...(row.currentPeriodEnd !== null && row.currentPeriodEnd > now
+          ? { status: "active" }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(subscriptions.stripeSubscriptionId, sub.id))
+      .run();
+    await this.deps.ledger.restoreIncluded(org, {
+      eventId: `restore:${invoicePaid.id}`,
+      invoiceId: invoicePaid.id,
+      createdAt: now,
+    });
+    this.deps.logger.error("plan_dispute_won", {
+      subscriptionId: sub.id,
+      invoiceId: invoicePaid.id,
+    });
+  }
+
+  // The invoice, subscription and organization behind a payment, when it paid Carl's plan.
+  private async planPayment(paymentIntentId: string) {
+    const invoicePaid = await this.invoiceOf(paymentIntentId);
+    if (!invoicePaid) return undefined;
+    const subscriptionId =
+      invoicePaid.parent?.subscription_details?.subscription ?? invoicePaid.subscription;
+    if (!subscriptionId) return undefined;
+    const sub = await this.retrieve(subscriptionId);
+    if (!this.isOurs(sub)) return undefined;
+    const org = await this.orgFor(sub.customer);
+    return org && { invoicePaid, sub, org };
   }
 
   private async invoiceOf(paymentIntentId: string) {
@@ -430,10 +545,11 @@ export class PlanBilling {
   }
 
   private async orgFor(customer: string): Promise<OrgId | undefined> {
+    // The customer is on the credits account, or on the plan's own account when it is split.
     const row = await this.deps.db
       .select({ id: orgs.id })
       .from(orgs)
-      .where(eq(orgs.stripeCustomerId, customer))
+      .where(or(eq(orgs.stripeCustomerId, customer), eq(orgs.planStripeCustomerId, customer)))
       .get();
     return row && orgId.parse(row.id);
   }
@@ -447,6 +563,7 @@ export class PlanBilling {
       status: sub.status,
       currentPeriodEnd: periodEnd(sub),
       cancelAtPeriodEnd: sub.cancel_at_period_end,
+      stripeCreated: sub.created ?? null,
       eventCreated: created,
       updatedAt: this.now(),
     };
@@ -460,6 +577,7 @@ export class PlanBilling {
           status: values.status,
           currentPeriodEnd: values.currentPeriodEnd,
           cancelAtPeriodEnd: values.cancelAtPeriodEnd,
+          ...(values.stripeCreated === null ? {} : { stripeCreated: values.stripeCreated }),
           eventCreated: values.eventCreated,
           updatedAt: values.updatedAt,
         },

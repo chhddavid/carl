@@ -4,6 +4,7 @@ import {
   PlanInactiveError,
   SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   ValidationError,
   noopTelemetry,
 } from "@carl/core";
@@ -47,6 +48,7 @@ function workspaceBilling(
       if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
       if (result.kind === "plan_inactive") throw new PlanInactiveError();
       if (result.kind === "sandbox_limit") throw new SandboxLimitError(result.limit);
+      if (result.kind === "tool_limit") throw new ToolLimitError(result.limit);
       if (result.kind === "not_installed") throw new NotInstalledError();
       return result.reservation;
     },

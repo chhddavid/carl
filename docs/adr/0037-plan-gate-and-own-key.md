@@ -23,8 +23,8 @@
 ### Own key
 - Admins choose in App Home between "Carl's AI (credits)" and "Your own key". The choice is one row per org in `org_ai_settings` (`own_key`), read by `HostedAccess`.
 - Own-key mode takes an Anthropic, OpenAI or OpenRouter key, sealed with the same `McpCrypto` envelope as self-host keys. Switching to own key with no saved key is refused with a short notice; a task on own key with no key tells the member privately.
-- On own key: model calls reserve and settle $0 (a zero hold), the 20% is not charged, sandbox time is free, and `invoice.paid` still renews the cycle but grants $0 instead of $39, so the plan is the whole fee. Leftover included credits still expire on renewal. Switching mid-cycle keeps the current cycle's included credits until the cycle ends. Background tasks (knowledge, ideas) stay on Carl's AI and credits.
-- Free sandbox time is capped per workspace per UTC day by `BYOK_SANDBOX_DAILY_CAP` (default 50 jobs). Hitting it tells the member privately.
+- On own key: model calls reserve and settle $0 (a zero hold), the 20% is not charged, sandbox time is free, and `invoice.paid` still renews the cycle but grants $0 instead of $39, so the plan is the whole fee. Leftover included credits still expire on renewal. Switching mid-cycle keeps the current cycle's included credits until the cycle ends. Channel learning also runs on the workspace's own key (a zero hold, billed to nobody); with no key saved it waits.
+- Free sandbox time is capped per workspace per UTC day by `BYOK_SANDBOX_DAILY_CAP` (default 50 jobs), and paid tools (web search and the like) by `BYOK_TOOL_DAILY_CAP` (default 100 calls), both counted atomically with the hold. Hitting either tells the member privately. Neither is free unless the plan is paid.
 - App Home explains this in plain words on the same screen: no monthly credits on own key, the plan is the whole fee, Carl adds $0 on top of the AI bill, coding server time is included, bought credits stay in the balance.
 
 ### Who pays is fixed when a task starts
@@ -32,7 +32,7 @@
 - Coding server time is free on own key only while the plan is paid (Stripe status `active` or `trialing`). In grace or while a payment is being retried it is paid from credits like model calls. The daily cap is checked and written in the same serialized step as the hold, so parallel jobs cannot pass it.
 
 ### Credits once per paid cycle
-- A cycle that renewed on own key granted nothing. Switching to credits in that cycle grants its $39 once, keyed by subscription and period end (`grant:cycle:...`, tracked in `subscriptions.credited_period_end`), so flipping back and forth never grants twice.
+- A cycle that renewed on own key granted nothing. Switching to credits in that cycle grants its $39 once, keyed by subscription and period end (`grant:cycle:...`, tracked in `subscriptions.credited_period_end`), so flipping back and forth never grants twice. It grants only when that period's own invoice is already in (`subscriptions.paid_period_end`): Stripe moves the period about an hour before it, and the invoice grants then. A period is granted once across both paths.
 
 ## Consequences
 - Going live needs the plan Price to exist first, because the gate blocks orgs without a plan, and `MCP_TOKEN_ENCRYPTION_KEY` must be set on the hosted agent.

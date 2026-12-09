@@ -175,7 +175,7 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
           feeBps: config.CARL_FEE_BPS,
           ...(config.PLAN_LAUNCH_AT !== undefined && { planLaunchAt: config.PLAN_LAUNCH_AT }),
         },
-        config.BYOK_SANDBOX_DAILY_CAP,
+        { sandboxDaily: config.BYOK_SANDBOX_DAILY_CAP, toolDaily: config.BYOK_TOOL_DAILY_CAP },
         services,
       ),
     autoTopUps: AutoTopUps.forD1(database),

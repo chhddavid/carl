@@ -43,3 +43,9 @@ Hosted Carl was prepaid packs only. The product is now one plan: $39 a month per
 - Granting credits from `checkout.session.completed`: the first cycle only, with no path for renewals.
 - Credits as a Stripe Billing credit grant: a second balance to keep in step with our ledger.
 - Prorated refunds on cancel: against the decision that a cancelled plan works to period end.
+
+## Round 2 (billing bug hunt)
+- One plan per workspace: the oldest Stripe subscription (`created`, then id) stays whatever the billing mode. The other is cancelled and fully refunded without a grant, whether it arrives before or after the older one. Carl's own refund (`subscriptions.refused_at`, or a blocked country) is not a customer's reversal: it stops no auto-reload, takes no credits and ends nothing.
+- A partial refund takes back only its share of that cycle's included credits (cumulative over repeated refunds, never more than is left) and keeps the plan. A full refund or a dispute ends the plan as before. `charge.dispute.closed` with status `won` (and no refund on the payment) restores the plan until the end of the paid period and gives the clawed-back credits back, once. The Stripe subscription was cancelled when the dispute opened, so it does not renew.
+- Checkout Sessions are created with Adaptive Pricing off, so the USD checks hold whatever the account setting says.
+- The plan can run on its own Stripe account (`STRIPE_PLAN_SECRET_KEY`, `STRIPE_PLAN_WEBHOOK_SECRET`, webhook `/webhooks/stripe-plan`) while credits stay on the first account. Each endpoint ignores the other's events. An organization has a customer on each account (`orgs.plan_stripe_customer_id`).

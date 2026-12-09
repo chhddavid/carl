@@ -18,7 +18,7 @@ import { z } from "zod";
 import { githubRoutes } from "./github.js";
 import { logRequestError } from "./log.js";
 import { slackRoutes } from "./slack.js";
-import type { WebEnv, stripeWebhook, webServices } from "./services.js";
+import type { WebEnv, planWebhook, stripeWebhook, webServices } from "./services.js";
 
 type Bindings = Parameters<typeof webServices>[0];
 type Services = ReturnType<typeof webServices>;
@@ -26,6 +26,7 @@ type Services = ReturnType<typeof webServices>;
 interface Dependencies {
   readonly services: (env: Bindings, now: () => number) => Services;
   readonly webhook: typeof stripeWebhook;
+  readonly planWebhook: typeof planWebhook;
   readonly now: () => number;
   readonly fallback: (
     request: Request,
@@ -86,15 +87,18 @@ async function stripeBilling(
   context: Context<WebEnv>,
   session: { readonly email: string; readonly org: { readonly id: OrgId } },
   now: () => number,
+  account: "credits" | "plan" = "credits",
 ) {
-  const { db, stripe, config } = context.var.services();
-  const client = stripe();
+  const { db, stripe, planStripe, config } = context.var.services();
+  const client = account === "plan" ? planStripe() : stripe();
   const orgId = session.org.id;
   const origin = config.BETTER_AUTH_URL;
   const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
   // Blocked and unknown countries are refused (and logged) before any Stripe customer exists.
   const refused = ipCountry === null || isBlockedCheckoutCountry(ipCountry);
-  const customerId = refused ? "" : await ensureStripeCustomer(client, db, orgId, session.email);
+  const customerId = refused
+    ? ""
+    : await ensureStripeCustomer(client, db, orgId, session.email, account);
   return {
     /** The arguments of a Checkout: where Stripe returns the visitor, and where they came from. */
     checkout: <Fields extends object>(param: "checkout" | "plan", fields: Fields) =>
@@ -148,6 +152,8 @@ export function createWebApp(deps: Dependencies) {
     return auth.handle(withTrustedVisitorIp(context.req.raw, config.EDGE_SHARED_SECRET));
   });
   app.post("/webhooks/stripe", (context) => deps.webhook(context.req.raw, context.env));
+  // The plan's own Stripe account, when it has one.
+  app.post("/webhooks/stripe-plan", (context) => deps.planWebhook(context.req.raw, context.env));
 
   app.post("/billing/checkout", async (context) => {
     const form = await billingForm(context, "Invalid checkout form");
@@ -175,7 +181,7 @@ export function createWebApp(deps: Dependencies) {
     const { session } = form;
     const priceId = context.var.services().config.STRIPE_PLAN_PRICE_ID;
     if (!priceId) return context.redirect("/app?error=plan-unavailable", 303);
-    const { checkout } = await stripeBilling(context, session, deps.now);
+    const { checkout } = await stripeBilling(context, session, deps.now, "plan");
     const result = await createPlanCheckout(...checkout("plan", { priceId }));
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
     if (result.kind === "already_active") return context.redirect("/app?error=plan-active", 303);
@@ -186,13 +192,14 @@ export function createWebApp(deps: Dependencies) {
   app.post("/billing/plan/portal", async (context) => {
     const form = await adminForm(context, "Invalid plan form");
     if (form instanceof Response) return form;
-    const { db, stripe, config } = context.var.services();
-    const client = stripe();
+    const { db, planStripe, config } = context.var.services();
+    const client = planStripe();
     const customerId = await ensureStripeCustomer(
       client,
       db,
       form.session.org.id,
       form.session.email,
+      "plan",
     );
     const url = await createPlanPortal(
       client,
@@ -270,10 +277,9 @@ export function createWebApp(deps: Dependencies) {
   app.onError((error, context) => {
     logRequestError(error);
     if (error instanceof ConfigError) {
-      const message =
-        context.req.path === "/webhooks/stripe"
-          ? "Webhook configuration is unavailable"
-          : "Web configuration is unavailable";
+      const message = context.req.path.startsWith("/webhooks/stripe")
+        ? "Webhook configuration is unavailable"
+        : "Web configuration is unavailable";
       return context.text(message, 503);
     }
     return context.text("Internal server error", 500);

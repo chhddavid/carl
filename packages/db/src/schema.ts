@@ -13,7 +13,10 @@ export const orgs = sqliteTable("orgs", {
   // Matches the Better Auth organization ID.
   id: text("id").primaryKey(),
   createdAt: integer("created_at").notNull(),
+  // The customer on the credits Stripe account: credit packs, saved card, auto top-up.
   stripeCustomerId: text("stripe_customer_id").unique(),
+  // The customer on the plan's Stripe account, when the plan is billed on a separate account.
+  planStripeCustomerId: text("plan_stripe_customer_id").unique(),
 });
 
 export const slackInstallations = sqliteTable(
@@ -253,6 +256,15 @@ export const subscriptions = sqliteTable(
     // The period end (epoch milliseconds) whose included credits were granted, so a cycle that
     // began on the workspace's own key can grant them once when it switches back to credits.
     creditedPeriodEnd: integer("credited_period_end"),
+    // The period end (epoch milliseconds) of the newest paid invoice processed, whether or not it
+    // granted credits. A switch to credits grants only for a period whose invoice is in already.
+    paidPeriodEnd: integer("paid_period_end"),
+    // When Stripe created the subscription (epoch seconds): of two plans on one workspace, the
+    // oldest is kept.
+    stripeCreated: integer("stripe_created"),
+    // When Carl refused this subscription as a duplicate plan and refunded it, in epoch
+    // milliseconds. Carl's own refund is not a customer's reversal.
+    refusedAt: integer("refused_at"),
     // Stripe event time in epoch seconds of the newest event applied.
     eventCreated: integer("event_created").notNull(),
     updatedAt: integer("updated_at").notNull(),

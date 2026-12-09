@@ -21,6 +21,7 @@ export function isValidTopUp(amount: bigint | number): boolean {
 }
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
 export const DEFAULT_BYOK_SANDBOX_DAILY_CAP = 50;
+export const DEFAULT_BYOK_TOOL_DAILY_CAP = 100;
 export const SLACK_ACK_BUDGET_MS = 3_000;
 
 // source: https://stripe.com/pricing (US domestic cards).
@@ -208,6 +209,8 @@ const agentEnv = z.intersection(
           envInteger(0, 10_000_000_000_000).optional(),
         ),
         BYOK_SANDBOX_DAILY_CAP: envInteger(1, 10_000).default(DEFAULT_BYOK_SANDBOX_DAILY_CAP),
+        // Paid tool calls (web search and the like) a workspace on its own key may make per UTC day.
+        BYOK_TOOL_DAILY_CAP: envInteger(1, 100_000).default(DEFAULT_BYOK_TOOL_DAILY_CAP),
       }),
     ]),
     z
@@ -265,6 +268,12 @@ const agentEnv = z.intersection(
 const stripeEnv = z.object({
   STRIPE_SECRET_KEY: secret,
   STRIPE_WEBHOOK_SECRET: secret,
+  // The $39 plan can be billed on its own Stripe account. With both set, the plan (subscription
+  // Checkout, invoices, subscription events, plan refunds and disputes, the Customer portal) runs
+  // on that account and its webhook endpoint is /webhooks/stripe-plan; STRIPE_SECRET_KEY and
+  // STRIPE_WEBHOOK_SECRET then serve credits only. With neither, one account serves both.
+  STRIPE_PLAN_SECRET_KEY: optionalSecret,
+  STRIPE_PLAN_WEBHOOK_SECRET: optionalSecret,
   // The monthly plan's Stripe Price. Without it the plan cannot be bought.
   STRIPE_PLAN_PRICE_ID: optionalSecret.pipe(
     z

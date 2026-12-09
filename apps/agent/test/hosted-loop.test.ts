@@ -1326,7 +1326,7 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   expect(modelCalls).toBe(1);
   expect(ownCalls).toBe(1);
   // Switching back also grants the cycle's credits, which the own-key renewal skipped.
-    expect(await ledger.balance(org)).toBe(initialBalance - 64 + usd(39));
+  expect(await ledger.balance(org)).toBe(initialBalance - 64 + usd(39));
 });
 
 hostedIt(

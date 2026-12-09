@@ -39,7 +39,11 @@ const features = {
   "features[invoice_history][enabled]": "true",
   "features[customer_update][enabled]": "false",
 };
-const params = { ...features, [`metadata[${TAG}]`]: "1", "business_profile[headline]": "Carl plan" };
+const params = {
+  ...features,
+  [`metadata[${TAG}]`]: "1",
+  "business_profile[headline]": "Carl plan",
+};
 
 const existing = (await api("GET", "billing_portal/configurations?limit=100")).data.find(
   (configuration) => configuration.metadata?.[TAG] === "1",
@@ -55,4 +59,6 @@ const ok =
   !f.subscription_update.enabled &&
   !f.customer_update.enabled;
 if (!ok) throw new Error("The portal configuration does not match: check it in the dashboard");
-console.log(`${live ? "live" : "test"} portal configuration: ${configuration.id} (${existing ? "updated" : "created"})`);
+console.log(
+  `${live ? "live" : "test"} portal configuration: ${configuration.id} (${existing ? "updated" : "created"})`,
+);

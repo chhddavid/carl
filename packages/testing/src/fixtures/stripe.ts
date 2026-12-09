@@ -54,12 +54,15 @@ export function stripeSubscription(fields: {
   priceId?: string;
   product?: string | null;
   latestInvoice?: string;
+  /** When Stripe created the subscription, in epoch seconds. */
+  created?: number;
 }) {
   return {
     id: fields.id,
     object: "subscription",
     customer: fields.customerId,
     status: fields.status ?? "active",
+    ...(fields.created === undefined ? {} : { created: fields.created }),
     cancel_at_period_end: fields.cancelAtPeriodEnd ?? false,
     latest_invoice: fields.latestInvoice ?? null,
     items: {

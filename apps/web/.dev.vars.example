@@ -14,6 +14,9 @@ STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 # Optional. Shared with the public edge Worker, which vouches for the visitor country and IP.
 EDGE_SHARED_SECRET=
+# Optional. The plan on its own Stripe account: both or neither. Webhook at /webhooks/stripe-plan.
+STRIPE_PLAN_SECRET_KEY=
+STRIPE_PLAN_WEBHOOK_SECRET=
 # Stripe Price ID (price_...) of the $39 monthly plan, from your Stripe test environment.
 STRIPE_PLAN_PRICE_ID=
 # Hosted markup in basis points. Use the same value in both Workers. Hosted production uses 2000 (20%).

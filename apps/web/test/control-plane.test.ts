@@ -264,6 +264,7 @@ it("creates one customer and credits a paid Checkout session once", async () => 
         "line_items[0][price_data][product_data][metadata][product]": "carl",
         client_reference_id: org,
         customer: "cus_fixture",
+        "adaptive_pricing[enabled]": "false",
         billing_address_collection: "required",
         "customer_update[address]": "auto",
         "payment_intent_data[setup_future_usage]": "off_session",

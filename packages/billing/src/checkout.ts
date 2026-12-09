@@ -170,6 +170,8 @@ export async function createCreditCheckout(
       ],
       client_reference_id: orgId,
       customer: customerId,
+      // Prices are in USD whatever the account setting says: every USD check downstream relies on it.
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       payment_intent_data: {
@@ -219,18 +221,26 @@ async function customerExists(stripe: Stripe, id: string): Promise<boolean> {
   }
 }
 
+/** Which Stripe account a customer lives on: credits, or the plan's own account when split. */
+export type CustomerAccount = "credits" | "plan";
+
 export async function ensureStripeCustomer(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
   orgId: OrgId,
   email: string,
+  account: CustomerAccount = "credits",
 ): Promise<string> {
-  const findCustomer = () =>
-    db
-      .select({ stripeCustomerId: orgs.stripeCustomerId })
+  const column = account === "plan" ? orgs.planStripeCustomerId : orgs.stripeCustomerId;
+  const prefix = account === "plan" ? "carl-plan-customer" : "carl-customer";
+  const findCustomer = async () => {
+    const row = await db
+      .select({ stripeCustomerId: column })
       .from(orgs)
       .where(eq(orgs.id, orgId))
       .get();
+    return row;
+  };
 
   const existing = customerRow.safeParse(await findCustomer());
   if (!existing.success) throw new ValidationError("Billing organization was not found");
@@ -242,9 +252,7 @@ export async function ensureStripeCustomer(
     const customer = await stripe.customers.create(
       { email, metadata: { org_id: orgId, product: STRIPE_PRODUCT_TAG } },
       {
-        idempotencyKey: stale
-          ? `carl-customer:${orgId}:replaces:${stale}`
-          : `carl-customer:${orgId}`,
+        idempotencyKey: stale ? `${prefix}:${orgId}:replaces:${stale}` : `${prefix}:${orgId}`,
       },
     );
     created = customer.id;
@@ -262,13 +270,8 @@ export async function ensureStripeCustomer(
 
   await db
     .update(orgs)
-    .set({ stripeCustomerId: id.data })
-    .where(
-      and(
-        eq(orgs.id, orgId),
-        stale ? eq(orgs.stripeCustomerId, stale) : isNull(orgs.stripeCustomerId),
-      ),
-    )
+    .set(account === "plan" ? { planStripeCustomerId: id.data } : { stripeCustomerId: id.data })
+    .where(and(eq(orgs.id, orgId), stale ? eq(column, stale) : isNull(column)))
     .run();
   const saved = customerRow.safeParse(await findCustomer());
   if (!saved.success || !saved.data.stripeCustomerId) {

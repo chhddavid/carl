@@ -5,6 +5,7 @@ import {
   PlanInactiveError,
   SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
 } from "../errors.js";
 
 const memberLimitMessage =
@@ -41,6 +42,9 @@ export function limitMessage(error: unknown, topUpUrl?: string): string | undefi
   if (error instanceof PlanInactiveError) return planMessage(topUpUrl);
   if (error instanceof SandboxLimitError) {
     return `This workspace has used its ${String(error.limit)} coding server jobs for today. They reset at midnight UTC.`;
+  }
+  if (error instanceof ToolLimitError) {
+    return `This workspace has used its ${String(error.limit)} included tool calls (web search and similar) for today. They reset at midnight UTC.`;
   }
   if (error instanceof SpendLimitError) {
     return error.scope === "member"

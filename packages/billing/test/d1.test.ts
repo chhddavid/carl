@@ -489,10 +489,10 @@ it("counts coding server jobs since a time and reads one task's rows or a member
   for (const row of rows) await ledger.append(account, row);
   await ledger.append(other, usageRow(other, "x", "reserve", "sandbox", 60, "task-a", 1_500));
 
-  expect(await ledger.sandboxJobsSince(account, 0)).toBe(1);
-  expect(await ledger.sandboxJobsSince(account, 1_003)).toBe(0);
-  expect(await ledger.sandboxJobsSince(other, 0)).toBe(1);
-  expect(await ledger.sandboxJobsSince(orgId.parse("nobody"), 0)).toBe(0);
+  expect(await ledger.spendCountSince(account, "sandbox", 0)).toBe(1);
+  expect(await ledger.spendCountSince(account, "sandbox", 1_003)).toBe(0);
+  expect(await ledger.spendCountSince(other, "sandbox", 0)).toBe(1);
+  expect(await ledger.spendCountSince(orgId.parse("nobody"), "sandbox", 0)).toBe(0);
 
   const task = await ledger.taskEntries(account, taskId.parse("task-a"));
   expect(task.map(({ idempotencyKey }) => idempotencyKey)).toEqual([
@@ -519,7 +519,7 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
     ledger,
     feeBps: 2_000,
     logger: { error: () => undefined },
-    ownKey: { sandboxDailyCap: 1, serverTimeFree: true },
+    ownKey: { sandboxDailyCap: 1, toolDailyCap: 1, serverTimeFree: true },
   });
   const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
   await gate.settle(model.id, microUsd(4_000));
@@ -538,7 +538,7 @@ it("lets only the capped number of parallel coding jobs through on the workspace
     ledger,
     feeBps: 2_000,
     logger: { error: () => undefined },
-    ownKey: { sandboxDailyCap: 2, serverTimeFree: true },
+    ownKey: { sandboxDailyCap: 2, toolDailyCap: 2, serverTimeFree: true },
   });
   const starts = await Promise.allSettled(
     Array.from({ length: 6 }, () => gate.reserve({ ...request, kind: "sandbox" })),
