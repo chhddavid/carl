@@ -16,6 +16,7 @@ interface PlanCheckout {
   readonly successUrl: string;
   readonly cancelUrl: string;
   readonly ipCountry: string | null;
+  readonly billingCountry?: string;
 }
 
 export type PlanCheckoutResult = CheckoutResult | { readonly kind: "already_active" };
@@ -35,14 +36,21 @@ const checkoutUrl = z.url({ protocol: /^https$/ });
 export async function createPlanCheckout(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
-  { orgId, customerId, priceId, successUrl, cancelUrl, ipCountry }: PlanCheckout,
+  { orgId, customerId, priceId, successUrl, cancelUrl, ipCountry, billingCountry }: PlanCheckout,
   now: () => number = Date.now,
 ): Promise<PlanCheckoutResult> {
   if ((await planStatus(db, orgId)).state === "active") return { kind: "already_active" };
   const screened = await screenCheckout(
     stripe,
     db,
-    { orgId, customerId, ipCountry, kind: "plan", amount: PLAN_PRICE },
+    {
+      orgId,
+      customerId,
+      ipCountry,
+      ...(billingCountry === undefined ? {} : { billingCountry }),
+      kind: "plan",
+      amount: PLAN_PRICE,
+    },
     now,
   );
   if (screened.kind === "blocked") return screened;

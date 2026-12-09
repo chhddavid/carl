@@ -1,3 +1,5 @@
+import { siteIntegrationsContext } from "./context.js";
+import type { Route } from "./+types/root.js";
 import type { ReactNode } from "react";
 import { Links, Meta, Outlet, Scripts } from "react-router";
 
@@ -20,8 +22,26 @@ export function Layout({ children }: { readonly children: ReactNode }) {
   );
 }
 
-export default function App() {
-  return <Outlet />;
+export function loader({ context }: Route.LoaderArgs) {
+  return context.get(siteIntegrationsContext);
+}
+
+export default function App({ loaderData }: Route.ComponentProps) {
+  return (
+    <>
+      <Outlet />
+      {loaderData.feedback && (
+        <script async src="/_fb/w.js" data-project="hirecarl" data-lang="en" />
+      )}
+      {loaderData.rumToken && (
+        <script
+          defer
+          src="https://static.cloudflareinsights.com/beacon.min.js"
+          data-cf-beacon={JSON.stringify({ token: loaderData.rumToken })}
+        />
+      )}
+    </>
+  );
 }
 
 export function ErrorBoundary() {

@@ -78,3 +78,9 @@ pnpm deploy:hosted agent
 ```
 
 Each command writes `wrangler.hosted.jsonc` next to the app's config, applies pending D1 migrations, then uploads and deploys a new version. Add `--dry-run` to check the bindings without deploying. Set secrets with `wrangler secret put` against the hosted Worker name.
+
+## Launch integrations
+
+- **Feedback.** Register `hirecarl` with the shared collector for both public hosts, with automatic deploy and proactive invites off. Set the hosted web Worker's `FB_ORIGIN` to the collector origin. The tag is off without that binding, and the browser only calls Carl's own `/_fb/*` routes. After deployment, run the shared `scripts/live-check.mjs` for both hosts without `--submit`.
+- **Cloudflare Web Analytics.** Use either Cloudflare's auto-injection or a manual `CF_WEB_ANALYTICS_TOKEN` binding, never both. If the front Worker does not inject the snippet, switch to manual mode and use the public RUM site token. Check both hosts and confirm that the browser's CSP allows the beacon response.
+- **Checkout region.** The app requires billing country ahead of both credit pack and plan Checkout. Known AE IP, declared billing country or Stripe customer address is refused before a Checkout Session. A different address entered inside Stripe-hosted Checkout is not visible until after session creation. The existing webhook refusal/refund remains a backstop, not a pre-session guarantee for that later address. Saved-card auto top-up checks billing country again before retrying an unconfirmed charge. Neither path uses the card's issuing country.

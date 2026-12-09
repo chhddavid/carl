@@ -429,7 +429,16 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
       }
       const customerId = await this.customerId(row.orgId);
       if (customerId) {
-        const { email } = await stripeCustomerDetails(this.deps.stripe, customerId);
+        const { country, email } = await stripeCustomerDetails(this.deps.stripe, customerId);
+        if (isBlockedCheckoutCountry(country) || isBlockedCheckoutCountry(card.billingCountry)) {
+          await this.db
+            .update(autoTopUpCharges)
+            .set({ status: "blocked", billingCountry: "AE", updatedAt: now })
+            .where(and(eq(autoTopUpCharges.id, row.id), eq(autoTopUpCharges.status, "pending")))
+            .run();
+          await this.stop(row.orgId, "blocked_region");
+          return;
+        }
         await this.attempt(row, customerId, email);
         return;
       }
