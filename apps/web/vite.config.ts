@@ -9,6 +9,8 @@ export default defineConfig({
   },
   plugins: [
     cloudflare({
+      // scripts/deploy-hosted.mjs builds with the generated hosted config.
+      configPath: process.env.CARL_WRANGLER_CONFIG ?? "wrangler.jsonc",
       viteEnvironment: { name: "ssr" },
       persistState: { path: "../../.wrangler/state" },
     }),
