@@ -8,7 +8,7 @@ import type { Logger } from "../log.js";
 import { ToolGate, requestApproval, resumedMessages } from "./approval.js";
 import { carlTools, carlToolsEstimate } from "./carl-tools.js";
 import { csvInstruction, deliverFiles, fileToolEstimate, fileTools } from "./file-tools.js";
-import { estimateInput, isMemberLimit, limitMessage } from "./task-helpers.js";
+import { estimateInput, isPrivateLimit, limitMessage } from "./task-helpers.js";
 import type { TaskDependencies, TaskInput, TaskOutcome } from "./task.js";
 import { runToolLoop } from "./tool-loop.js";
 
@@ -213,7 +213,7 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     else if (
       message &&
       task.prompt === undefined &&
-      isMemberLimit(error) &&
+      isPrivateLimit(error) &&
       chat.postPrivateMessage
     )
       cleanup.push(replyPrivately(chat, ref, task.memberId, message, privateLimitAck));

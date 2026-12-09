@@ -19,7 +19,7 @@ import type {
 } from "@carl/core";
 import { balances, createDb, ledgerEntries } from "@carl/db";
 import { clampSettlement } from "@carl/metering";
-import { and, asc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 
 const amount = z.int().nonnegative().transform(microUsd);
@@ -188,6 +188,23 @@ export class D1LedgerRepository implements Ledger {
       )
       .orderBy(asc(ledgerEntries.createdAt), asc(ledgerEntries.id));
     return readRow(ledgerRows, rows);
+  }
+
+  /** Coding server jobs reserved since `since`, whoever paid for them. */
+  async sandboxJobsSince(account: OrgId, since: number): Promise<number> {
+    const row = await this.db
+      .select({ jobs: sql<number>`count(*)` })
+      .from(ledgerEntries)
+      .where(
+        and(
+          eq(ledgerEntries.orgId, account),
+          eq(ledgerEntries.kind, "reserve"),
+          eq(ledgerEntries.spendKind, "sandbox"),
+          gte(ledgerEntries.createdAt, since),
+        ),
+      )
+      .get();
+    return row?.jobs ?? 0;
   }
 
   async recordStripeTopUp(account: OrgId, eventId: string, entry: LedgerEntry): Promise<void> {

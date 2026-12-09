@@ -2,7 +2,9 @@ import {
   ConfigError,
   InsufficientFundsError,
   NotInstalledError,
+  PlanInactiveError,
   ReservationError,
+  SandboxLimitError,
   SpendLimitError,
   ValidationError,
   memberId,
@@ -76,6 +78,7 @@ import { WorkspaceAutoTopUp, autoTopUpChange } from "./workspace-auto-top-up.js"
 import { WorkspaceContext } from "./workspace-context.js";
 import {
   WorkspaceHome,
+  aiModeChange,
   homeRequest,
   memoryDeletion,
   modelChange,
@@ -117,7 +120,13 @@ type ReserveResult =
   | { kind: "reserved"; reservation: Reservation }
   | { kind: "spend_limit"; scope: SpendLimitError["scope"] }
   | { kind: "insufficient_funds" }
+  | { kind: "plan_inactive" }
+  | { kind: "sandbox_limit"; limit: number }
   | { kind: "not_installed" };
+
+/** Whether a member's task may start, answered before anything is reserved. */
+export type TaskAdmission =
+  { kind: "ok" } | { kind: "plan_inactive" } | { kind: "no_key" } | { kind: "not_installed" };
 
 export class WorkspaceAgent extends Agent<Env> {
   private services?: {
@@ -285,6 +294,8 @@ export class WorkspaceAgent extends Agent<Env> {
           config.GITHUB_APP_SLUG,
         ),
         currentOrg: async () => (await mode.credentials(account)).orgId,
+        access: mode.access,
+        sandboxDailyCap: config.CARL_MODE === "hosted" ? config.BYOK_SANDBOX_DAILY_CAP : undefined,
         logger,
       }),
     };
@@ -637,9 +648,22 @@ export class WorkspaceAgent extends Agent<Env> {
         this.checkSpendAlerts(true);
         return { kind: "insufficient_funds" };
       }
+      if (error instanceof PlanInactiveError) return { kind: "plan_inactive" };
+      if (error instanceof SandboxLimitError) return { kind: "sandbox_limit", limit: error.limit };
       if (error instanceof NotInstalledError) return { kind: "not_installed" };
       throw error;
     }
+  }
+
+  /**
+   * The check a task passes before it starts: a working plan and, on the workspace's own key, a
+   * saved key. Refusing here keeps the reason private and starts no work.
+   */
+  async admit(workspace: WorkspaceId): Promise<TaskAdmission> {
+    const { home } = this.settingsFor(workspace);
+    const admission = await this.ready().billing.admit();
+    if (admission.kind !== "ok") return admission;
+    return admission.ownKey && !home.hasStoredKey() ? { kind: "no_key" } : { kind: "ok" };
   }
 
   async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
@@ -823,6 +847,12 @@ export class WorkspaceAgent extends Agent<Env> {
   setDefaultModel(change: z.input<typeof modelChange>) {
     const parsed = modelChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.setModel(parsed);
+  }
+
+  /** Hosted only: switches between Carl's credits and the workspace's own key. */
+  setAiMode(change: z.input<typeof aiModeChange>) {
+    const parsed = aiModeChange.parse(change);
+    return this.settingsFor(parsed.workspaceId).home.setAiMode(parsed);
   }
 
   /** Returns only whether the key was saved. */

@@ -20,6 +20,7 @@ export function isValidTopUp(amount: bigint | number): boolean {
   );
 }
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
+export const DEFAULT_BYOK_SANDBOX_DAILY_CAP = 50;
 export const SLACK_ACK_BUDGET_MS = 3_000;
 
 // source: https://stripe.com/pricing (US domestic cards).
@@ -199,6 +200,8 @@ const agentEnv = z.intersection(
         // OpenAI-compatible base URL, for example an Azure OpenAI v1 endpoint.
         OPENAI_BASE_URL: optionalHttpsUrl,
         CARL_WEB_URL: optionalHttpsUrl,
+        // Coding server jobs a workspace on its own AI key may start per UTC day.
+        BYOK_SANDBOX_DAILY_CAP: envInteger(1, 10_000).default(DEFAULT_BYOK_SANDBOX_DAILY_CAP),
       }),
     ]),
     z

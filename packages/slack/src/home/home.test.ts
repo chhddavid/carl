@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { autoTopUpModal } from "./auto-top-up.js";
 import { HOME_ACTIONS } from "./ids.js";
 import { memorySection } from "./memory.js";
-import { defaultLimitModal, memberLimitModal, modelKeyModal } from "./modals.js";
+import { defaultLimitModal, memberLimitModal, modelKeyModal, noticeModal } from "./modals.js";
 import { homeSections } from "./sections.js";
 import type { HomeState } from "./types.js";
 import { HOME_BLOCK_LIMIT, homeView } from "./view.js";
@@ -81,8 +81,10 @@ it("starts with the unchanged intro and lists every settings section for admins"
   const text = json(blocks);
   // Auto top-up is hosted only, so a self-hosted view has none of its actions.
   for (const id of Object.values(HOME_ACTIONS)) {
-    if (id.startsWith("home:auto-top-up:")) expect(text).not.toContain(id);
-    else expect(text).toContain(id);
+    // Auto top-up and the own-key switch are hosted only.
+    if (id.startsWith("home:auto-top-up:") || id.startsWith("home:ai-mode:")) {
+      expect(text).not.toContain(id);
+    } else expect(text).toContain(id);
   }
   expect(text).toContain("Saved in Slack");
   expect(text).toContain("Replace key");
@@ -235,4 +237,85 @@ it("prefills the auto top-up modal with whole dollars and the current switch", (
   expect(shown).toContain(
     '"initial_option":{"text":{"type":"plain_text","text":"Off"},"value":"off"}',
   );
+});
+
+const hostedKeys = {
+  storage: true,
+  providers: [
+    { provider: "anthropic", status: "unset" },
+    { provider: "openai", status: "unset" },
+    { provider: "openrouter", status: "unset" },
+  ],
+} as const;
+const aiMode = { mode: "credits", sandboxDailyCap: 50 } as const;
+const switchOf = (blocks: readonly AnyHomeTabBlock[]) =>
+  blocks.flatMap((block) =>
+    block.type === "actions"
+      ? block.elements.filter((element) => element.type === "radio_buttons")
+      : [],
+  );
+
+it("explains the own-key switch in plain words and lets admins flip it", () => {
+  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode }));
+  expect(headers(blocks).slice(0, 3)).toEqual(["Hey, I’m Carl", "AI and billing", "Model"]);
+  const shown = json(blocks);
+  expect(shown).toContain("Each task costs what the AI costs us, plus a flat 20%.");
+  expect(shown).toContain("Or use your own key and pay us $0 on top.");
+  expect(shown).toContain("no monthly credits land");
+  expect(shown).toContain("The $39 plan is the whole fee");
+  expect(shown).toContain("we add $0 on top of your AI bill");
+  expect(shown).toContain("Coding server time is included, up to 50 coding jobs a day");
+  expect(shown).toContain("Credits you already bought stay in your balance");
+  expect(shown).toContain("this month's credits stay until your next billing date");
+  expect(shown).not.toContain("FSL");
+  expect(shown).not.toMatch(/[\u2013\u2014]/);
+  const [radio] = switchOf(blocks);
+  expect(radio).toMatchObject({
+    action_id: HOME_ACTIONS.selectAiMode,
+    initial_option: { value: "credits" },
+    options: [{ value: "credits" }, { value: "own" }],
+  });
+  // Nobody has saved a key yet, so the admin is told to save one first.
+  expect(shown).toContain("save an Anthropic, OpenAI or OpenRouter key below first");
+  expect(headers(blocks)).toContain("Model keys");
+});
+
+it("shows the own-key mode as selected, and no prompt once a key is saved", () => {
+  const keys = {
+    ...hostedKeys,
+    providers: [{ provider: "anthropic", status: "stored" }, ...hostedKeys.providers.slice(1)],
+  } as const;
+  const { blocks } = view(state({ modelKeys: keys, aiMode: { ...aiMode, mode: "own" } }));
+  expect(switchOf(blocks)[0]).toMatchObject({ initial_option: { value: "own" } });
+  expect(json(blocks)).toContain("*Right now:* your own key.");
+  expect(json(blocks)).not.toContain("key below first");
+});
+
+it("gives members the explanation without the switch or the keys", () => {
+  const { blocks } = view(state({ isAdmin: false, modelKeys: hostedKeys, aiMode }));
+  expect(switchOf(blocks)).toEqual([]);
+  expect(json(blocks)).toContain("*Right now:* Carl's AI (credits).");
+  expect(headers(blocks)).not.toContain("Model keys");
+});
+
+it("puts a section, never a context line, under each hosted heading so spacing stays generous", () => {
+  const { blocks } = view(state({ modelKeys: hostedKeys, aiMode }));
+  for (const [index, block] of blocks.entries()) {
+    // The intro's own header opens the view.
+    if (block.type !== "header" || index === 0) continue;
+    expect(blocks[index - 1]?.type).toBe("divider");
+    expect(blocks[index + 1]?.type).not.toBe("context");
+  }
+});
+
+it("builds a notice modal with nothing to submit", () => {
+  expect(noticeModal("Save a key first", "Do it.")).toMatchObject({
+    type: "modal",
+    title: { text: "Save a key first" },
+    blocks: [{ type: "section", text: { text: "Do it." } }],
+  });
+  expect(modelKeyModal("openai")).toMatchObject({
+    title: { text: "OpenAI key" },
+    private_metadata: "openai",
+  });
 });

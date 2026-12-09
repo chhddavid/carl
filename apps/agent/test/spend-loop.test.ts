@@ -2,6 +2,7 @@ import { D1LedgerRepository } from "@carl/billing";
 import { memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
 import type { InboundMessage, MemberId, OrgId, WorkspaceId } from "@carl/core";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
+import { seedActivePlan } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
 import { applyD1Migrations, runInDurableObject } from "cloudflare:test";
@@ -91,6 +92,7 @@ async function workspace(name: string, balance = 100_000) {
   if (env.DB && ledger && installations) {
     org = orgId.parse(`org-${name}`);
     await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(org, 0).run();
+    await seedActivePlan(env.DB, org);
     const botToken = `xoxb-fixture-${name}`;
     const botUserId = memberId.parse("U_CARL");
     await installations.link(

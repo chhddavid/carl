@@ -5,9 +5,12 @@ import {
   WorkspaceSpend,
   orgSpendSinceTopUp,
 } from "@carl/billing";
+import type { HostedAccess } from "@carl/billing";
 import {
   InsufficientFundsError,
   NotInstalledError,
+  PlanInactiveError,
+  SandboxLimitError,
   SpendLimitError,
   orgId,
   reservationId,
@@ -35,7 +38,15 @@ export interface BillingAccount {
   readonly account: LedgerAccount;
 }
 
+/** Whether this workspace may start a task, before any of it is reserved. */
+type Admission =
+  | { readonly kind: "ok"; readonly ownKey: boolean }
+  | { readonly kind: "plan_inactive" }
+  | { readonly kind: "not_installed" };
+
 export interface WorkspaceBilling {
+  admit(): Promise<Admission>;
+  /** Hosted only: what a task cost, from its ledger rows. */
   reserve(request: SpendRequest, expectedOrg?: OrgId, id?: ReservationId): Promise<Reservation>;
   accountForReservation(
     id: ReservationId,
@@ -68,6 +79,7 @@ export function selfHostBilling(
     ...(cap === undefined ? {} : { cap }),
   });
   return {
+    admit: () => Promise.resolve({ kind: "ok", ownKey: false }),
     reserve: (request, _org, id) => gate.reserve(request, id),
     accountForReservation: () => Promise.resolve({ gate, ledger, account: workspaceId }),
     forget: () => Promise.resolve(),
@@ -81,33 +93,65 @@ export function selfHostBilling(
   };
 }
 
+interface HostedServices {
+  readonly database: D1Database;
+  readonly access: HostedAccess;
+  readonly installations: () => Promise<D1SlackInstallations>;
+  readonly feeBps: number;
+}
+
 export function hostedBilling(
-  database: D1Database,
-  installations: () => Promise<D1SlackInstallations>,
-  feeBps: number,
+  { database, access, installations, feeBps }: HostedServices,
+  sandboxDailyCap: number,
   { workspaceId, workspaceLedger, memberLimit, storage, logger }: WorkspaceServices,
 ): WorkspaceBilling {
   const ledger = new D1LedgerRepository(database);
   // Shared by every gate for this workspace so member-limit checks stay serialized.
   const workspace = new WorkspaceSpend({ workspaceId, ledger: workspaceLedger, memberLimit });
-  const forOrg = (orgId: OrgId) =>
-    new HostedBillingGate({ orgId, ledger, workspace, feeBps, logger });
+  const forOrg = (orgId: OrgId, ownKey?: { readonly sandboxDailyCap: number }) =>
+    new HostedBillingGate({
+      orgId,
+      ledger,
+      workspace,
+      feeBps,
+      logger,
+      ...(ownKey && { ownKey }),
+    });
   const storageKey = (id: ReservationId) => `billing:reservation:${id}`;
+  const linkedOrg = async () => (await (await installations()).find(workspaceId))?.orgId;
+
+  // The plan decides whether a task starts; the own-key switch decides who pays for the AI.
+  async function admit(org: OrgId): Promise<Admission> {
+    if ((await access.plan(org)).state !== "active") return { kind: "plan_inactive" };
+    return { kind: "ok", ownKey: await access.ownKey(org) };
+  }
 
   return {
+    async admit() {
+      const org = await linkedOrg();
+      return org ? admit(org) : { kind: "not_installed" };
+    },
     async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID())) {
       const linked = await (await installations()).find(workspaceId);
       if (!linked || (expectedOrg !== undefined && linked.orgId !== expectedOrg)) {
         throw new NotInstalledError();
       }
-      const gate = forOrg(linked.orgId);
+      // Every charge needs a working plan. Tasks already refused at the start meet this only
+      // when the plan ends mid-task, and the work Carl does on its own (learning, schedules).
+      const admission = await admit(linked.orgId);
+      if (admission.kind !== "ok") throw new PlanInactiveError();
+      const gate = forOrg(linked.orgId, admission.ownKey ? { sandboxDailyCap } : undefined);
       // Keep in-flight charges tied to the original payer across uninstall and relink.
       const key = storageKey(id);
       await storage.put(key, linked.orgId);
       try {
         return await gate.reserve(request, id);
       } catch (error) {
-        if (error instanceof InsufficientFundsError || error instanceof SpendLimitError) {
+        if (
+          error instanceof InsufficientFundsError ||
+          error instanceof SpendLimitError ||
+          error instanceof SandboxLimitError
+        ) {
           await storage.delete(key);
         }
         throw error;
@@ -123,8 +167,8 @@ export function hostedBilling(
       await storage.delete(storageKey(id));
     },
     async budget() {
-      const linked = await (await installations()).find(workspaceId);
-      const spend = linked && (await orgSpendSinceTopUp(database, linked.orgId));
+      const org = await linkedOrg();
+      const spend = org && (await orgSpendSinceTopUp(database, org));
       if (!spend) return;
       const { topUpKey, base, settled, available } = spend;
       return { kind: "balance", period: `topup:${topUpKey}`, base, used: settled, available };

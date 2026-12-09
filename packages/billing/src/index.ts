@@ -13,3 +13,5 @@ export * from "./reversal.js";
 export * from "./plan.js";
 export * from "./plan-status.js";
 export * from "./plan-checkout.js";
+export * from "./own-key.js";
+export * from "./hosted-access.js";

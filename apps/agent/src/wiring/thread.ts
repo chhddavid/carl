@@ -1,6 +1,8 @@
 import {
   InsufficientFundsError,
   NotInstalledError,
+  PlanInactiveError,
+  SandboxLimitError,
   SpendLimitError,
   ValidationError,
   noopTelemetry,
@@ -41,6 +43,8 @@ function workspaceBilling(
       // Durable Object RPC preserves the values of this union, not custom error classes.
       if (result.kind === "spend_limit") throw new SpendLimitError(result.scope);
       if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
+      if (result.kind === "plan_inactive") throw new PlanInactiveError();
+      if (result.kind === "sandbox_limit") throw new SandboxLimitError(result.limit);
       if (result.kind === "not_installed") throw new NotInstalledError();
       return result.reservation;
     },
@@ -71,7 +75,8 @@ export async function wireThread(
   const connect = () => getAgentByName(env.WORKSPACE_AGENT, workspaceId);
   let stub: ReturnType<typeof connect> | undefined;
   const workspace = () => (stub ??= connect());
-  // The admin's App Home choice, else MODEL_PROVIDER/MODEL_ID, plus self-host keys saved there.
+  // The admin's App Home choice, else MODEL_PROVIDER/MODEL_ID, plus the keys saved there: they
+  // run self-host Carl, and a hosted workspace that switched to its own key.
   const chosen = await (await workspace()).threadModel(workspaceId);
   const model: ModelSpec = chosen.model
     ? { provider: chosen.model.provider, id: chosen.model.id }
@@ -103,7 +108,7 @@ export async function wireThread(
   );
   const deps: TaskDependencies = {
     chat,
-    models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys),
+    models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys, chosen.ownKey),
     billing: workspaceBilling(workspace, orgId),
     deferStoppedCharge: async (charge) => (await workspace()).deferStoppedCharge(charge),
     quote: quoteModelCost,

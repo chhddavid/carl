@@ -1,12 +1,15 @@
 import type { MemberId, MicroUsd, ModelSpec } from "@carl/core";
 
-/** Providers whose keys a self-hosted workspace can save from App Home. */
+/** Providers whose keys a workspace can save from App Home. */
 export type KeyProvider = "anthropic" | "openai" | "openrouter";
 
 export interface ModelHome {
   readonly current: ModelSpec;
-  /** `workspace` when an admin chose it in App Home, `environment` for MODEL_PROVIDER/MODEL_ID. */
-  readonly source: "workspace" | "environment";
+  /**
+   * `workspace` when an admin chose it in App Home, `environment` for MODEL_PROVIDER/MODEL_ID,
+   * `default` for the first model the workspace's own keys can run.
+   */
+  readonly source: "workspace" | "environment" | "default";
   /** Models an admin may choose. Empty for members. */
   readonly options: readonly ModelSpec[];
 }
@@ -18,6 +21,13 @@ export interface ModelKeysHome {
     readonly provider: KeyProvider;
     readonly status: "stored" | "environment" | "unset";
   }[];
+}
+
+/** Hosted only: who pays for the AI. On their own key a workspace pays the plan and nothing on top. */
+export interface AiModeHome {
+  readonly mode: "credits" | "own";
+  /** Coding server jobs a day on the workspace's own key. */
+  readonly sandboxDailyCap: number;
 }
 
 export interface ConnectionsHome {
@@ -94,8 +104,10 @@ export interface AutoTopUpHome {
 export interface HomeState {
   readonly isAdmin: boolean;
   readonly model: ModelHome;
-  /** Self-host only: hosted workspaces use Carl's own keys. */
+  /** Self-host keys are always used; hosted keys only once the workspace is on its own key. */
   readonly modelKeys: ModelKeysHome | undefined;
+  /** Hosted only. */
+  readonly aiMode?: AiModeHome;
   readonly connections: ConnectionsHome;
   readonly spend: SpendHome;
   readonly memory: MemoryHome;

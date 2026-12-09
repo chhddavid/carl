@@ -9,6 +9,7 @@ import { z } from "zod";
 import { STRIPE_PRODUCT_TAG, stripeCustomerDetails } from "./checkout.js";
 import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
 import type { D1LedgerRepository } from "./d1-ledger.js";
+import { ownKeyEnabled } from "./own-key.js";
 
 /** Stripe events that carry the plan's state. Checkout sessions are routed by the webhook. */
 export const PLAN_WEBHOOK_EVENTS = [
@@ -158,10 +159,12 @@ export class PlanBilling {
     }
     await this.record(org, sub, event.created);
     // Wipes what is left of the last cycle, then grants the plan's credits. Keyed by invoice.
+    // A workspace on its own key gets none: the plan is the whole fee and its AI bill is its own.
+    // Switching mid-cycle changed nothing until now, so this cycle's credits ran to its end.
     await this.deps.ledger.renewIncluded(org, {
       eventId: event.id,
       invoiceId: paid.id,
-      amount: PLAN_INCLUDED_CREDITS,
+      amount: (await ownKeyEnabled(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS,
       createdAt: this.now(),
     });
   }

@@ -254,3 +254,15 @@ export const subscriptions = sqliteTable(
   },
   (table) => [index("subscriptions_org_id").on(table.orgId)],
 );
+
+// Whether an organization's workspaces run on their own AI key instead of Carl's credits. No
+// row means credits. On their own key no included credits are granted and model calls and
+// coding server time are not charged. Read by the agent and by the plan webhook.
+export const orgAiSettings = sqliteTable("org_ai_settings", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => orgs.id),
+  ownKey: integer("own_key", { mode: "boolean" }).notNull(),
+  setBy: text("set_by").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

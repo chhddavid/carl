@@ -1,5 +1,5 @@
 import { PLAN_INCLUDED_CREDITS, PLAN_PRICE } from "@carl/config";
-import { orgId, usd } from "@carl/core";
+import { memberId, orgId, usd } from "@carl/core";
 import type { OrgId } from "@carl/core";
 import { createDb } from "@carl/db";
 import {
@@ -15,6 +15,7 @@ import Stripe from "stripe";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   D1LedgerRepository,
+  HostedAccess,
   PlanBilling,
   createPlanCheckout,
   createPlanPortal,
@@ -114,6 +115,40 @@ it("grants the plan's credits once per paid invoice and keeps the subscription c
     periodEnd: 1_799_000_000_000,
     cancelsAtPeriodEnd: false,
   });
+});
+
+it("grants no credits on the workspace's own key, keeps the plan active, and still ends the cycle", async () => {
+  const { org, customer } = await seed("plan-own-key", 5);
+  const access = new HostedAccess(env.DB);
+  stripeKnows(stripeSubscription({ id: "sub_own", customerId: customer }));
+  const invoice = (eventId: string, invoiceId: string) =>
+    stripeInvoiceEvent({ eventId, invoiceId, customerId: customer, subscriptionId: "sub_own" });
+  // The first cycle is paid on Carl's credits; switching mid-cycle takes nothing away.
+  await deliver(invoice("evt_o1", "in_o1"));
+  expect(await buckets(org)).toEqual([included, usd(5)]);
+  await access.setOwnKey(org, true, memberId.parse("admin"), NOW);
+  expect(await buckets(org)).toEqual([included, usd(5)]);
+  // The next paid invoice wipes the old cycle and grants nothing. Purchased credits stay.
+  await deliver(invoice("evt_o2", "in_o2"));
+  expect(await buckets(org)).toEqual([0, usd(5)]);
+  expect((await planStatus(db, org)).state).toBe("active");
+  // Switching back lands credits again from the next invoice.
+  await access.setOwnKey(org, false, memberId.parse("admin"), NOW);
+  await deliver(invoice("evt_o3", "in_o3"));
+  expect(await buckets(org)).toEqual([included, usd(5)]);
+});
+
+it("keeps who is on their own key per organization", async () => {
+  const { org } = await seed("own-key-flag");
+  const { org: other } = await seed("own-key-other");
+  const access = new HostedAccess(env.DB);
+  expect(await access.ownKey(org)).toBe(false);
+  await access.setOwnKey(org, true, memberId.parse("admin"), NOW);
+  expect(await access.ownKey(org)).toBe(true);
+  expect(await access.ownKey(other)).toBe(false);
+  expect((await access.plan(org)).state).toBe("none");
+  await access.setOwnKey(org, false, memberId.parse("admin"), NOW + 1);
+  expect(await access.ownKey(org)).toBe(false);
 });
 
 it("wipes what is left of the last cycle at renewal and leaves purchased credits alone", async () => {

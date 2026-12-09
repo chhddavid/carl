@@ -446,3 +446,70 @@ it("reads empty buckets for an org with no balance row", async () => {
   const account = await seed("buckets-empty");
   expect(await buckets(account)).toEqual([0, 0, 0]);
 });
+
+const usageRow = (
+  account: OrgId,
+  suffix: string,
+  kind: "reserve" | "settle",
+  spendKind: "model" | "sandbox" | "tool",
+  amount: number,
+  taskName: string,
+  at: number,
+  who = "member",
+): LedgerEntry => ({
+  kind,
+  reservationId: reservationId.parse(`res-${account}-${suffix}`),
+  memberId: memberId.parse(who),
+  taskId: taskId.parse(taskName),
+  spendKind,
+  priceTableVersion: "test",
+  amount: microUsd(amount),
+  idempotencyKey: `${kind}:${account}:${suffix}`,
+  createdAt: at,
+});
+
+it("counts coding server jobs since a time, per org", async () => {
+  const account = await seed("receipts", 1_000_000);
+  const other = await seed("receipts-other", 1_000_000);
+  const rows = [
+    usageRow(account, "a", "reserve", "model", 120, "task-a", 1_000),
+    usageRow(account, "a", "settle", "model", 100, "task-a", 1_001),
+    usageRow(account, "b", "reserve", "sandbox", 60, "task-a", 1_002),
+    usageRow(account, "b", "settle", "sandbox", 60, "task-a", 1_003),
+    usageRow(account, "c", "reserve", "model", 50, "task-b", 2_000),
+    usageRow(account, "c", "settle", "model", 40, "task-b", 2_001),
+    usageRow(account, "d", "reserve", "model", 50, "task-c", 3_000, "someone"),
+    usageRow(account, "d", "settle", "model", 40, "task-c", 3_001, "someone"),
+    // Channel learning is spend no member asked for.
+    usageRow(account, "e", "reserve", "model", 50, "knowledge:learn", 4_000),
+    usageRow(account, "e", "settle", "model", 40, "knowledge:learn", 4_001),
+    // Reserved but not settled yet.
+    usageRow(account, "f", "reserve", "model", 50, "task-open", 5_000),
+  ];
+  for (const row of rows) await ledger.append(account, row);
+  await ledger.append(other, usageRow(other, "x", "reserve", "sandbox", 60, "task-a", 1_500));
+
+  expect(await ledger.sandboxJobsSince(account, 0)).toBe(1);
+  expect(await ledger.sandboxJobsSince(account, 1_003)).toBe(0);
+  expect(await ledger.sandboxJobsSince(other, 0)).toBe(1);
+  expect(await ledger.sandboxJobsSince(orgId.parse("nobody"), 0)).toBe(0);
+});
+
+it("holds and settles at zero on the workspace's own key, with no balance", async () => {
+  const account = await seed("own-key-zero");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 1 },
+  });
+  const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
+  await gate.settle(model.id, microUsd(4_000));
+  const sandbox = await gate.reserve({ ...request, kind: "sandbox", maxCost: microUsd(900) });
+  await gate.release(sandbox.id);
+  expect(await ledger.balance(account)).toBe(0);
+  // One job was reserved today, and the cap is one.
+  await expect(gate.reserve({ ...request, kind: "sandbox" })).rejects.toThrow("Daily limit");
+  expect(await ledger.entries(account, {})).toHaveLength(4);
+});

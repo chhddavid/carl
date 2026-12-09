@@ -19,6 +19,12 @@ function option(spec: ModelSpec): PlainTextOption {
   };
 }
 
+const modelSource = {
+  workspace: "Chosen by a workspace admin in App Home.",
+  environment: "From this deployment's configuration.",
+  default: "The first model your own key can run. An admin can pick another.",
+} as const;
+
 export function modelSection(model: ModelHome, isAdmin: boolean): HomeSection {
   const { current, source, options } = model;
   const text = `*Default model:* \`${escapeSlack(current.id)}\``;
@@ -41,11 +47,7 @@ export function modelSection(model: ModelHome, isAdmin: boolean): HomeSection {
           }
         : undefined,
     ),
-    context(
-      source === "workspace"
-        ? "Chosen by a workspace admin in App Home."
-        : "From this deployment's configuration.",
-    ),
+    context(modelSource[source]),
   ];
 }
 

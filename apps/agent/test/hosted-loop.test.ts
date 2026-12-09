@@ -1,9 +1,9 @@
-import { D1LedgerRepository } from "@carl/billing";
+import { D1LedgerRepository, HostedAccess } from "@carl/billing";
 import { createLogger, memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
 import type { ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
-import { FakeLanguageModel, signSlackRequest, slackMention } from "@carl/testing";
+import { FakeLanguageModel, seedActivePlan, signSlackRequest, slackMention } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
 import { simulateReadableStream } from "ai";
@@ -138,9 +138,10 @@ afterAll(() => {
   network.disable();
 });
 
-async function seed(teamId: WorkspaceId, org: OrgId, balance = initialBalance) {
+async function seed(teamId: WorkspaceId, org: OrgId, balance = initialBalance, plan = true) {
   const botToken = `xoxb-fixture-${teamId}`;
   await hostedDb().prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(org, 0).run();
+  if (plan) await seedActivePlan(hostedDb(), org);
   await installations.link(
     { teamId, orgId: org, botUserId: memberId.parse("U_CARL"), botToken, installerUserId: member },
     0,
@@ -362,18 +363,28 @@ hostedIt.each(["reported", "expired"])("settles a deferred stop once (%s)", asyn
   }
 });
 
-hostedIt("keeps model keys out of hosted App Home and offers only paid models", async () => {
+hostedIt("offers only paid models and never shows Carl's own keys in hosted App Home", async () => {
   const team = workspaceId.parse("T_app_home_hosted");
   await seed(team, orgId.parse("org-app-home"));
   const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
   const state = await workspace.homeState({ workspaceId: team, memberId: member });
   expect(state.isAdmin).toBe(true);
-  expect(state.modelKeys).toBeUndefined();
+  expect(state.aiMode).toEqual({ mode: "credits", sandboxDailyCap: 50 });
+  // The environment's keys are Carl's, so the workspace's keys read as not set.
+  expect(state.modelKeys?.providers.map(({ status }) => status)).toEqual([
+    "unset",
+    "unset",
+    "unset",
+  ]);
   expect(state.model.options).toContainEqual({ provider: "anthropic", id: "claude-haiku-5-5" });
   expect(state.model.options.some(({ id }) => id.endsWith(":free"))).toBe(false);
+  // A saved key is sealed but unused until the workspace switches to its own key.
   const input = { provider: "anthropic" as const, key: `sk-ant-${"k".repeat(30)}` };
-  expect(await workspace.saveModelKey({ workspaceId: team, setBy: member, input })).toBe(false);
-  expect(await workspace.threadModel(team)).toEqual({ model: undefined, keys: {} });
+  expect(await workspace.saveModelKey({ workspaceId: team, setBy: member, input })).toBe(true);
+  expect(await workspace.threadModel(team)).toEqual({ model: undefined, keys: {}, ownKey: false });
+  const saved = await workspace.homeState({ workspaceId: team, memberId: member });
+  expect(saved.modelKeys?.providers[0]?.status).toBe("stored");
+  expect(JSON.stringify(saved)).not.toContain(input.key);
 });
 
 async function interact(team: WorkspaceId, payload: object) {
@@ -1168,3 +1179,234 @@ it("refuses MCP connection IDs from a different hosted org", async () => {
     stub.callMcpTool({ ...request, actor: { memberId: member, orgId: wrong } }),
   ).resolves.toMatchObject({ code: "not_found" });
 });
+
+const planMessageText =
+  "Carl needs an active plan before it can take new tasks. Start the plan at https://carl.example.test/app";
+
+hostedIt.each([
+  ["has no plan yet", undefined],
+  ["has a cancelled plan", "canceled" as const],
+])(
+  "refuses a task privately when the workspace %s, and keeps its credits",
+  async (_name, status) => {
+    const team = workspaceId.parse(`T_no_plan_${status ?? "none"}`);
+    const org = orgId.parse(`no-plan-${status ?? "none"}`);
+    await seed(team, org, 7_000, false);
+    if (status) await seedActivePlan(hostedDb(), org, status);
+    const before = await ledger.entries(org, {});
+
+    await mention(team, `Ev_no_plan_${status ?? "none"}`);
+    expect(modelCalls).toBe(0);
+    const methods = requests.map(({ method }) => method);
+    expect(methods).not.toContain("chat.startStream");
+    const sent = requests.filter(({ method }) => method.startsWith("chat.post"));
+    // The reason goes to the member (a DM, or an ephemeral note when no DM can open).
+    const reason = sent.find(({ body }) => body.get("text") === planMessageText);
+    expect(reason?.method).toBe("chat.postEphemeral");
+    expect(reason?.body.get("user")).toBe(member);
+    expect(await ledger.entries(org, {})).toEqual(before);
+    expect(await ledger.balance(org)).toBe(7_000);
+  },
+);
+
+hostedIt("refuses a charge mid-task when the plan ended, with the same plain reason", async () => {
+  const team = workspaceId.parse("T_plan_ends");
+  const org = orgId.parse("plan-ends");
+  await seed(team, org);
+  const { deps } = await wireThread(env, team);
+  await hostedDb()
+    .prepare("UPDATE subscriptions SET status = 'canceled' WHERE org_id = ?")
+    .bind(org)
+    .run();
+  const request = {
+    workspaceId: team,
+    memberId: member,
+    taskId: taskId.parse("plan-ends-task"),
+    kind: "model" as const,
+    maxCost: microUsd(10),
+  };
+  await expect(deps.billing.reserve(request)).rejects.toThrow("The workspace has no active plan");
+  expect(await ledger.balance(org)).toBe(initialBalance);
+  // A plan that is only past due keeps working while Stripe retries the card.
+  await hostedDb()
+    .prepare("UPDATE subscriptions SET status = 'past_due' WHERE org_id = ?")
+    .bind(org)
+    .run();
+  await expect(deps.billing.reserve(request)).resolves.toBeDefined();
+});
+
+const ownKey = `sk-ant-${"u".repeat(30)}`;
+let ownCalls = 0;
+
+function useOwnKeyEndpoint() {
+  ownCalls = 0;
+  network.use(
+    http.post("https://api.anthropic.com/v1/messages", ({ request }) => {
+      ownCalls++;
+      expect(request.headers.get("x-api-key")).toBe(ownKey);
+      return modelResponse();
+    }),
+  );
+}
+
+hostedIt("runs on the workspace's own key at zero cost", async () => {
+  const team = workspaceId.parse("T_own_key");
+  const org = orgId.parse("own-key");
+  await seed(team, org);
+  useOwnKeyEndpoint();
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const set = (mode: "credits" | "own") =>
+    workspace.setAiMode({ workspaceId: team, setBy: member, mode });
+
+  // Own-key mode needs a saved key first, or nothing could run.
+  expect(await set("own")).toEqual({ kind: "no_key" });
+  const input = { provider: "anthropic" as const, key: ownKey };
+  expect(await workspace.saveModelKey({ workspaceId: team, setBy: member, input })).toBe(true);
+  expect(await set("own")).toEqual({ kind: "saved" });
+
+  const home = await workspace.homeState({ workspaceId: team, memberId: member });
+  expect(home.aiMode?.mode).toBe("own");
+  expect(home.model.source).toBe("default");
+  expect(home.model.options.every(({ provider }) => provider === "anthropic")).toBe(true);
+  const thread = await workspace.threadModel(team);
+  expect(thread).toMatchObject({ keys: { anthropic: ownKey }, ownKey: true });
+
+  await mention(team, "Ev_own_key");
+  // Carl's gateway and key were never touched.
+  expect(modelCalls).toBe(0);
+  expect(ownCalls).toBe(1);
+  const rows = (await ledger.entries(org, {})).filter(({ kind }) => kind !== "topup");
+  expect(rows).toMatchObject([
+    { kind: "reserve", spendKind: "model", amount: 0 },
+    { kind: "settle", spendKind: "model", amount: 0 },
+  ]);
+  expect(await ledger.balance(org)).toBe(initialBalance);
+  // Switching back puts the next task on Carl's AI and credits again.
+  expect(await set("credits")).toEqual({ kind: "saved" });
+  expect(await workspace.threadModel(team)).toEqual({ model: undefined, keys: {}, ownKey: false });
+  const later = { ...slackMention.event, ts: "1700000099.000100" };
+  const send = await ingest(team, "Ev_own_key_back", later);
+  await deliver(messageJob.parse(send.mock.calls[0]?.[0]), "Ev_own_key_back");
+  expect(modelCalls).toBe(1);
+  expect(ownCalls).toBe(1);
+  expect(await ledger.balance(org)).toBe(initialBalance - 64);
+});
+
+hostedIt(
+  "keeps Carl's keys out of a workspace on its own key, even for a model it has no key for",
+  async () => {
+    const team = workspaceId.parse("T_own_key_only");
+    const org = orgId.parse("own-key-only");
+    await seed(team, org);
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    await workspace.saveModelKey({
+      workspaceId: team,
+      setBy: member,
+      input: { provider: "openai", key: `sk-${"o".repeat(30)}` },
+    });
+    await workspace.setAiMode({ workspaceId: team, setBy: member, mode: "own" });
+    const state = await workspace.homeState({ workspaceId: team, memberId: member });
+    // Only the provider the workspace brought a key for can be chosen.
+    expect(state.model.options.length).toBeGreaterThan(0);
+    expect(state.model.options.every(({ provider }) => provider === "openai")).toBe(true);
+    expect(state.model.current.provider).toBe("openai");
+    expect(
+      await workspace.setDefaultModel({
+        workspaceId: team,
+        setBy: member,
+        value: "anthropic:claude-haiku-5-5",
+      }),
+    ).toBe(false);
+  },
+);
+
+hostedIt(
+  "tells the member privately when the workspace is on its own key but none is saved",
+  async () => {
+    const team = workspaceId.parse("T_own_no_key");
+    const org = orgId.parse("own-no-key");
+    await seed(team, org);
+    await hostedDb()
+      .prepare(
+        "INSERT INTO org_ai_settings (org_id, own_key, set_by, updated_at) VALUES (?, 1, ?, 0)",
+      )
+      .bind(org, member)
+      .run();
+    const before = await ledger.entries(org, {});
+    ownCalls = 0;
+    await mention(team, "Ev_own_no_key");
+    expect(modelCalls).toBe(0);
+    expect(ownCalls).toBe(0);
+    const reason = requests.find(({ body }) => {
+      const text = body.get("text");
+      return (
+        typeof text === "string" && text.startsWith("This workspace is set to use its own AI key")
+      );
+    });
+    expect(reason?.method).toBe("chat.postEphemeral");
+    expect(await ledger.entries(org, {})).toEqual(before);
+  },
+);
+
+hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
+  const team = workspaceId.parse("T_own_cap");
+  const org = orgId.parse("own-cap");
+  await seed(team, org, 0);
+  await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+  const { deps } = await wireThread(env, team);
+  const job = (id: string) => ({
+    workspaceId: team,
+    memberId: member,
+    taskId: taskId.parse(id),
+    kind: "sandbox" as const,
+    maxCost: microUsd(9_000),
+  });
+  // Free server time works with no credits at all, up to the cap.
+  for (let index = 0; index < 50; index++) {
+    const held = await deps.billing.reserve(job(`cap-${String(index)}`));
+    expect(held.request.maxCost).toBe(0);
+    await deps.billing.release(held.id);
+  }
+  await expect(deps.billing.reserve(job("cap-over"))).rejects.toThrow(
+    "Daily limit of 50 coding jobs reached",
+  );
+  expect(await ledger.balance(org)).toBe(0);
+});
+
+hostedIt(
+  "asks for a key in a modal instead of switching without one, and only for admins",
+  async () => {
+    const team = workspaceId.parse("T_ai_mode_ui");
+    const org = orgId.parse("ai-mode-ui");
+    await seed(team, org);
+    const switchTo = (mode: string, user = member) =>
+      interact(team, {
+        type: "block_actions",
+        trigger_id: "1.2.trigger",
+        user: { id: user },
+        actions: [{ action_id: "home:ai-mode:select", selected_option: { value: mode } }],
+        view: { type: "home" },
+      });
+    expect((await switchTo("own")).status).toBe(200);
+    const opened = requests.find(({ method }) => method === "views.open")?.body.get("view");
+    expect(JSON.parse(typeof opened === "string" ? opened : "{}")).toMatchObject({
+      title: { text: "Save a key first" },
+    });
+    const access = new HostedAccess(hostedDb());
+    expect(await access.ownKey(org)).toBe(false);
+
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    await workspace.saveModelKey({
+      workspaceId: team,
+      setBy: member,
+      input: { provider: "anthropic", key: ownKey },
+    });
+    expect((await switchTo("own")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(true);
+    // A member who is not an admin changes nothing.
+    expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(true);
+    expect((await switchTo("credits")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(false);
+  },
+);

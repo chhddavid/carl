@@ -156,6 +156,19 @@ it("parses hosted provider settings and an optional HTTPS gateway", () => {
   ).toMatchObject({ AI_GATEWAY_BASE_URL: undefined, MODEL_PROVIDER: "anthropic" });
 });
 
+it("caps coding jobs a day on a workspace's own key at 50 unless configured", () => {
+  const base = { ...hosted, ANTHROPIC_API_KEY: "fixture" };
+  expect(parseAgentEnv(base)).toMatchObject({ BYOK_SANDBOX_DAILY_CAP: 50 });
+  expect(parseAgentEnv({ ...base, BYOK_SANDBOX_DAILY_CAP: "5" })).toMatchObject({
+    BYOK_SANDBOX_DAILY_CAP: 5,
+  });
+  for (const bad of ["0", "10001", "many"]) {
+    expect(() => parseAgentEnv({ ...base, BYOK_SANDBOX_DAILY_CAP: bad })).toThrow(
+      new ConfigError(["BYOK_SANDBOX_DAILY_CAP"]),
+    );
+  }
+});
+
 it.each([
   ["SLACK_SIGNING_SECRET", undefined],
   ["SLACK_BOT_TOKEN", "fixture-bot"],
