@@ -54,7 +54,7 @@ interface EntryFields {
 
 export type LedgerEntry = EntryFields &
   (
-    | { readonly kind: "topup" | "refund" }
+    | { readonly kind: "topup" | "refund" | "grant" | "expire" }
     | {
         readonly kind: "reserve" | "settle" | "release";
         readonly reservationId: ReservationId;
@@ -64,6 +64,17 @@ export type LedgerEntry = EntryFields &
         readonly priceTableVersion: string;
       }
   );
+
+/**
+ * An org's credits in two buckets. `included` is granted each paid billing cycle and wiped
+ * when the next cycle is granted; `purchased` is bought as top-ups and never expires.
+ * Reservations spend `included` first.
+ */
+export interface CreditBalances {
+  readonly included: MicroUsd;
+  readonly purchased: MicroUsd;
+  readonly total: MicroUsd;
+}
 
 export interface LedgerFilter {
   readonly from?: number;

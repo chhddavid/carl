@@ -2,12 +2,21 @@ import {
   InsufficientFundsError,
   ReservationError,
   ValidationError,
+  addMicroUsd,
   memberId,
   microUsd,
   reservationId,
   taskId,
 } from "@carl/core";
-import type { Ledger, LedgerAccount, LedgerEntry, LedgerFilter, MicroUsd, OrgId } from "@carl/core";
+import type {
+  CreditBalances,
+  Ledger,
+  LedgerAccount,
+  LedgerEntry,
+  LedgerFilter,
+  MicroUsd,
+  OrgId,
+} from "@carl/core";
 import { balances, createDb, ledgerEntries } from "@carl/db";
 import { clampSettlement } from "@carl/metering";
 import { and, asc, eq, gte, lt } from "drizzle-orm";
@@ -21,7 +30,7 @@ const entryFields = z.object({
 });
 const ledgerRows = z
   .discriminatedUnion("kind", [
-    entryFields.extend({ kind: z.enum(["topup", "refund"]) }),
+    entryFields.extend({ kind: z.enum(["topup", "refund", "grant", "expire"]) }),
     entryFields.extend({
       kind: z.enum(["reserve", "settle", "release"]),
       reservationId,
@@ -32,7 +41,7 @@ const ledgerRows = z
     }),
   ])
   .array();
-const balanceRow = z.object({ available: amount });
+const balanceRow = z.object({ included: amount, purchased: amount });
 
 function readRow<Output>(schema: z.ZodType<Output>, row: unknown): Output {
   const result = schema.safeParse(row);
@@ -44,8 +53,84 @@ function isLowBalance(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return (
     error.message.includes("CHECK constraint failed: balances_non_negative") ||
+    error.message.includes("CHECK constraint failed: balances_included_non_negative") ||
     isLowBalance(error.cause)
   );
+}
+
+// SQL for the amount and the included part of a new ledger row. ?2 is the org, ?4 the entry
+// amount and ?5 the reservation. The buckets are read in the same batch that writes them, so
+// concurrent writers cannot split a reservation from a stale balance.
+const includedBalance = "COALESCE((SELECT included_micro_usd FROM balances WHERE org_id = ?2), 0)";
+
+// A hold that outlived its cycle gets none of its unused included credits back: they expired.
+const unusedIncluded = `COALESCE((
+  SELECT CASE
+    WHEN EXISTS (
+      SELECT 1 FROM ledger_entries x WHERE x.org_id = ?2 AND x.kind = 'expire' AND x.rowid > h.rowid
+    ) THEN 0
+    ELSE h.included_micro_usd - MIN(h.included_micro_usd, ?4)
+  END
+  FROM ledger_entries h WHERE h.org_id = ?2 AND h.reservation_id = ?5 AND h.kind = 'reserve'
+), 0)`;
+
+function rowValues(kind: LedgerEntry["kind"]): { amount: string; included: string } {
+  switch (kind) {
+    case "topup":
+    case "refund":
+      return { amount: "?4", included: "0" };
+    case "grant":
+      return { amount: "?4", included: "?4" };
+    case "expire":
+      return { amount: includedBalance, included: includedBalance };
+    case "reserve":
+      return { amount: "?4", included: `MIN(${includedBalance}, ?4)` };
+    case "settle":
+    case "release":
+      return { amount: "?4", included: unusedIncluded };
+  }
+}
+
+// How a ledger row moves the two buckets, read back from the row that was just written.
+function bucketMoves(kind: LedgerEntry["kind"]): {
+  from: string;
+  included: string;
+  purchased: string;
+} {
+  const own = "ledger_entries e";
+  switch (kind) {
+    case "topup":
+      return { from: own, included: "0", purchased: "e.amount_micro_usd" };
+    case "refund":
+      return { from: own, included: "0", purchased: "-e.amount_micro_usd" };
+    case "grant":
+      return { from: own, included: "e.amount_micro_usd", purchased: "0" };
+    case "expire":
+      return { from: own, included: "-e.amount_micro_usd", purchased: "0" };
+    case "reserve":
+      return {
+        from: own,
+        included: "-e.included_micro_usd",
+        purchased: "-(e.amount_micro_usd - e.included_micro_usd)",
+      };
+    case "settle":
+    case "release":
+      return {
+        from: `${own} JOIN ledger_entries h
+          ON h.org_id = e.org_id AND h.reservation_id = e.reservation_id AND h.kind = 'reserve'`,
+        included: "e.included_micro_usd",
+        purchased: `h.amount_micro_usd - e.amount_micro_usd
+          - (h.included_micro_usd - MIN(h.included_micro_usd, e.amount_micro_usd))`,
+      };
+  }
+}
+
+interface Renewal {
+  readonly eventId: string;
+  /** The paid invoice this cycle's credits belong to. Replays of it change nothing. */
+  readonly invoiceId: string;
+  readonly amount: MicroUsd;
+  readonly createdAt: number;
 }
 
 /** All balance changes and ledger inserts share the same D1 transaction. */
@@ -57,22 +142,34 @@ export class D1LedgerRepository implements Ledger {
   }
 
   async append(account: LedgerAccount, entry: LedgerEntry): Promise<void> {
-    const delta = await this.balanceChange(account, entry);
+    if (entry.kind === "expire") {
+      throw new ValidationError("Included credits expire through renewIncluded");
+    }
+    await this.validate(account, entry);
     try {
-      await this.d1.batch([this.insertEntry(account, entry), this.updateBalance(account, delta)]);
+      await this.d1.batch([this.insertEntry(account, entry), this.updateBalance(account, entry)]);
     } catch (error) {
       if (isLowBalance(error)) throw new InsufficientFundsError();
       throw error;
     }
   }
 
+  /** Both buckets together. */
   async balance(account: LedgerAccount): Promise<MicroUsd> {
+    return (await this.balances(account)).total;
+  }
+
+  async balances(account: LedgerAccount): Promise<CreditBalances> {
     const row = await this.db
-      .select({ available: balances.available })
+      .select({ included: balances.included, purchased: balances.purchased })
       .from(balances)
       .where(eq(balances.orgId, account))
       .get();
-    return row === undefined ? microUsd(0) : readRow(balanceRow, row).available;
+    const { included, purchased } =
+      row === undefined
+        ? { included: microUsd(0), purchased: microUsd(0) }
+        : readRow(balanceRow, row);
+    return { included, purchased, total: addMicroUsd(included, purchased) };
   }
 
   async entries(account: LedgerAccount, filter: LedgerFilter): Promise<readonly LedgerEntry[]> {
@@ -95,37 +192,58 @@ export class D1LedgerRepository implements Ledger {
 
   async recordStripeTopUp(account: OrgId, eventId: string, entry: LedgerEntry): Promise<void> {
     if (entry.kind !== "topup") throw new ValidationError("Expected a top-up entry");
-    const recordEvent = this.d1
-      .prepare(
-        "INSERT INTO stripe_events (event_id, processed_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-      )
-      .bind(eventId, entry.createdAt);
     await this.d1.batch([
-      recordEvent,
+      this.recordEvent(eventId, entry.createdAt),
       this.insertEntry(account, entry, true),
-      this.updateBalance(account, entry.amount),
+      this.updateBalance(account, entry),
     ]);
   }
 
-  private async balanceChange(account: LedgerAccount, entry: LedgerEntry): Promise<number> {
-    switch (entry.kind) {
-      case "topup":
-        return entry.amount;
-      case "refund":
-      case "reserve":
-        return -Number(entry.amount);
-      case "settle":
-      case "release": {
-        const entries = await this.entries(account, { reservationId: entry.reservationId });
-        const hold = entries.find((candidate) => candidate.kind === "reserve");
-        if (!hold) throw new ReservationError("Reservation was not found");
-        if (entry.kind === "release" && entry.amount !== 0) {
-          throw new ValidationError("Release amount must be zero");
-        }
-        const { overrun, unused } = clampSettlement(hold.amount, entry.amount);
-        if (overrun > 0) throw new ReservationError("Settlement exceeds reservation");
-        return unused;
-      }
+  /**
+   * Starts a paid billing cycle: wipes what is left of the included credits, then grants the new
+   * amount, in one batch keyed by the invoice. A replay of the invoice, or of its event, does nothing.
+   */
+  async renewIncluded(account: OrgId, renewal: Renewal): Promise<void> {
+    const { eventId, invoiceId, createdAt } = renewal;
+    const expire: LedgerEntry = {
+      kind: "expire",
+      amount: microUsd(0),
+      idempotencyKey: `expire:${invoiceId}`,
+      createdAt,
+    };
+    const grant: LedgerEntry = {
+      kind: "grant",
+      amount: renewal.amount,
+      idempotencyKey: `grant:${invoiceId}`,
+      createdAt,
+    };
+    await this.d1.batch([
+      this.recordEvent(eventId, createdAt),
+      this.insertEntry(account, expire, true),
+      this.updateBalance(account, expire),
+      this.insertEntry(account, grant, true),
+      this.updateBalance(account, grant),
+    ]);
+  }
+
+  private recordEvent(eventId: string, processedAt: number): D1PreparedStatement {
+    return this.d1
+      .prepare(
+        "INSERT INTO stripe_events (event_id, processed_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+      )
+      .bind(eventId, processedAt);
+  }
+
+  private async validate(account: LedgerAccount, entry: LedgerEntry): Promise<void> {
+    if (entry.kind !== "settle" && entry.kind !== "release") return;
+    const entries = await this.entries(account, { reservationId: entry.reservationId });
+    const hold = entries.find((candidate) => candidate.kind === "reserve");
+    if (!hold) throw new ReservationError("Reservation was not found");
+    if (entry.kind === "release" && entry.amount !== 0) {
+      throw new ValidationError("Release amount must be zero");
+    }
+    if (clampSettlement(hold.amount, entry.amount).overrun > 0) {
+      throw new ReservationError("Settlement exceeds reservation");
     }
   }
 
@@ -135,14 +253,16 @@ export class D1LedgerRepository implements Ledger {
     afterEvent = false,
   ): D1PreparedStatement {
     const usage = "reservationId" in entry ? entry : undefined;
+    const values = rowValues(entry.kind);
     return this.d1
       .prepare(
         `
       INSERT INTO ledger_entries (
-        id, org_id, kind, amount_micro_usd, reservation_id, member_id, task_id,
-        spend_kind, idempotency_key, price_table_version, created_at
+        id, org_id, kind, amount_micro_usd, included_micro_usd, reservation_id, member_id,
+        task_id, spend_kind, idempotency_key, price_table_version, created_at
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR changes() = 1
+      SELECT ?1, ?2, ?3, ${values.amount}, ${values.included}, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+      WHERE ?12 = 0 OR changes() = 1
       ON CONFLICT (org_id, idempotency_key) DO NOTHING
     `,
       )
@@ -162,17 +282,23 @@ export class D1LedgerRepository implements Ledger {
       );
   }
 
-  private updateBalance(account: LedgerAccount, delta: number): D1PreparedStatement {
+  private updateBalance(account: LedgerAccount, entry: LedgerEntry): D1PreparedStatement {
     // changes() comes from the preceding ledger insert. A replay has no balance effect.
+    const moves = bucketMoves(entry.kind);
     return this.d1
       .prepare(
         `
-      INSERT INTO balances (org_id, available_micro_usd)
-      SELECT ?, COALESCE((SELECT available_micro_usd FROM balances WHERE org_id = ?), 0) + ?
-      WHERE changes() = 1
-      ON CONFLICT (org_id) DO UPDATE SET available_micro_usd = excluded.available_micro_usd
+      INSERT INTO balances (org_id, included_micro_usd, purchased_micro_usd)
+      SELECT ?1,
+        COALESCE((SELECT included_micro_usd FROM balances WHERE org_id = ?1), 0) + (${moves.included}),
+        COALESCE((SELECT purchased_micro_usd FROM balances WHERE org_id = ?1), 0) + (${moves.purchased})
+      FROM ${moves.from}
+      WHERE e.org_id = ?1 AND e.idempotency_key = ?2 AND changes() = 1
+      ON CONFLICT (org_id) DO UPDATE SET
+        included_micro_usd = excluded.included_micro_usd,
+        purchased_micro_usd = excluded.purchased_micro_usd
     `,
       )
-      .bind(account, account, delta);
+      .bind(account, entry.idempotencyKey);
   }
 }

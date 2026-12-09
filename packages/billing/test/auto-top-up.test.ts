@@ -601,7 +601,7 @@ it("claims atomically: a run that lost the race cannot charge inside the cooldow
   const [row] = await charges(org);
   await deliver(intentEvent("evt_claim", org, row));
   // Credited a moment ago: a second claim is refused by the same statement, cooldown included.
-  await env.DB.prepare("UPDATE balances SET available_micro_usd = 0 WHERE org_id = ?")
+  await env.DB.prepare("UPDATE balances SET purchased_micro_usd = 0 WHERE org_id = ?")
     .bind(org)
     .run();
   expect(await charger.consider(org)).toBe("cooldown");
@@ -708,6 +708,24 @@ it("sweeps every organization below its threshold and isolates failures", async 
     orgId: broken,
     code: "Error",
   });
+});
+
+it("watches the total of the included and purchased buckets", async () => {
+  const grant = (key: string, amount: number) => ({
+    kind: "grant" as const,
+    amount: usd(amount),
+    idempotencyKey: key,
+    createdAt: 0,
+  });
+  const covered = await seed("total-covered", { balance: 1 });
+  await ledger.append(covered, grant("grant:1", 10));
+  const short = await seed("total-short", { balance: 0 });
+  await ledger.append(short, grant("grant:1", 3));
+  vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({ id: "cus", address: null } as never);
+  intentsReturn();
+  await charger.sweep();
+  expect(await charges(covered)).toEqual([]);
+  expect(await charges(short)).toHaveLength(1);
 });
 
 it("never lets a run start that the balance cannot cover, auto top-up or not", async () => {

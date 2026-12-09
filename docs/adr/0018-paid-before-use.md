@@ -39,8 +39,17 @@ Target: three clicks or fewer after Slack sign-in.
 ### Ledger
 - One ledger per org, in **integer micro-USD** (1 USD = 1,000,000). No floats anywhere in money code.
 - Append-only, enforced by database triggers that reject updates and deletes.
-- Entry kinds: `topup`, `reserve`, `settle`, `release`, `refund`.
+- Entry kinds: `topup`, `reserve`, `settle`, `release`, `refund`, `grant`, `expire`.
 - Every row records the member, the task, the price table version and an idempotency key.
+
+### Two credit buckets
+The org balance (`balances`) has two buckets, each with its own `CHECK (... >= 0)`:
+- `included`: granted each paid billing cycle (`grant`), wiped when the next cycle is granted (`expire`). No rollover.
+- `purchased`: top-ups. They never expire. A `refund` (payment reversal) takes from this bucket only.
+
+A reservation spends `included` first, then `purchased`. The `ledger_entries.included_micro_usd` column records how much of a row moved in the included bucket, so a `settle` or `release` gives the unused part back to the bucket it came from. The split is computed inside the same D1 batch that writes it, so concurrent reservations cannot split a hold from a stale balance. If a cycle ends while a hold is open, the hold's unused included credits are not returned (they expired with the cycle); its purchased part is.
+
+`D1LedgerRepository.balance()` returns the total of both buckets, `balances()` returns `{ included, purchased, total }`, and `renewIncluded()` writes the `expire` and `grant` rows of a new cycle in one batch, idempotent by invoice id. Auto top-up (ADR 0034) triggers on the total. Balances that existed before the buckets (migration 0008) moved to `purchased`.
 
 ### Limits and reports
 Spend limits per member and usage reports (ADR 0011) sit on top of the balance. There is still no price on any message.

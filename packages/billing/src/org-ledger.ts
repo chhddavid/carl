@@ -14,7 +14,7 @@ const rows = z.array(
   z.object({
     id: z.string().min(1),
     createdAt: z.int().nonnegative(),
-    kind: z.enum(["topup", "reserve", "settle", "release", "refund"]),
+    kind: z.enum(["topup", "reserve", "settle", "release", "refund", "grant", "expire"]),
     amount: z.int().nonnegative().transform(microUsd),
     memberId: memberId.nullable(),
     taskId: taskId.nullable(),

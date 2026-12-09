@@ -318,3 +318,131 @@ it("measures spend since the latest top-up for one organization only", async () 
     base: 1_089,
   });
 });
+
+const cycleEntry = (kind: "topup" | "grant", amount: number, key: string): LedgerEntry => ({
+  kind,
+  amount: microUsd(amount),
+  idempotencyKey: key,
+  createdAt: 1,
+});
+const reserveEntry = (id: string, amount: number) => ({
+  kind: "reserve" as const,
+  reservationId: reservationId.parse(id),
+  memberId: request.memberId,
+  taskId: request.taskId,
+  spendKind: "model" as const,
+  priceTableVersion: "test",
+  amount: microUsd(amount),
+  idempotencyKey: `reserve:${id}`,
+  createdAt: 2,
+});
+const closeEntry = (kind: "settle" | "release", id: string, amount: number): LedgerEntry => ({
+  ...reserveEntry(id, amount),
+  kind,
+  idempotencyKey: `terminal:${id}`,
+});
+const buckets = async (account: OrgId) => {
+  const { included, purchased, total } = await ledger.balances(account);
+  return [included, purchased, total];
+};
+
+it("spends included credits first and returns unused credits to the bucket they came from", async () => {
+  const account = await seed("buckets-order", 50);
+  await ledger.append(account, cycleEntry("grant", 30, "grant:1"));
+  expect(await buckets(account)).toEqual([30, 50, 80]);
+  expect(await ledger.balance(account)).toBe(80);
+
+  await ledger.append(account, reserveEntry("a", 40));
+  expect(await buckets(account)).toEqual([0, 40, 40]);
+  await ledger.append(account, closeEntry("settle", "a", 25));
+  // 25 charged from the included credits; 5 included and 10 purchased go back.
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+
+  await ledger.append(account, reserveEntry("b", 55));
+  expect(await buckets(account)).toEqual([0, 0, 0]);
+  await ledger.append(account, closeEntry("release", "b", 0));
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+  await expect(ledger.append(account, reserveEntry("c", 56))).rejects.toThrow(
+    InsufficientFundsError,
+  );
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+});
+
+it("takes refunds from purchased credits only and rejects expire through append", async () => {
+  const account = await seed("buckets-refund", 10);
+  await ledger.append(account, cycleEntry("grant", 5, "grant:1"));
+  const refund = (amount: number, key: string): LedgerEntry => ({
+    kind: "refund",
+    amount: microUsd(amount),
+    idempotencyKey: key,
+    createdAt: 3,
+  });
+  await expect(ledger.append(account, refund(11, "r1"))).rejects.toThrow(InsufficientFundsError);
+  await ledger.append(account, refund(10, "r2"));
+  expect(await buckets(account)).toEqual([5, 0, 5]);
+  await expect(ledger.append(account, { ...refund(5, "e1"), kind: "expire" })).rejects.toThrow(
+    ValidationError,
+  );
+});
+
+it("renews included credits once per invoice: wipes what is left, then grants", async () => {
+  const account = await seed("buckets-renew", 20);
+  const renewal = { eventId: "evt_i1", invoiceId: "in_1", amount: microUsd(39), createdAt: 5 };
+  await ledger.renewIncluded(account, renewal);
+  expect(await buckets(account)).toEqual([39, 20, 59]);
+  await ledger.append(account, reserveEntry("r", 10));
+  await ledger.append(account, closeEntry("settle", "r", 4));
+  expect(await buckets(account)).toEqual([35, 20, 55]);
+
+  // The same event, or the same invoice under another event, changes nothing.
+  await ledger.renewIncluded(account, renewal);
+  await ledger.renewIncluded(account, { ...renewal, eventId: "evt_i1_again" });
+  expect(await buckets(account)).toEqual([35, 20, 55]);
+
+  await ledger.renewIncluded(account, {
+    ...renewal,
+    eventId: "evt_i2",
+    invoiceId: "in_2",
+    createdAt: 6,
+  });
+  expect(await buckets(account)).toEqual([39, 20, 59]);
+  const rows = await ledger.entries(account, {});
+  expect(rows.filter(({ kind }) => kind === "expire").map(({ amount }) => amount)).toEqual([0, 35]);
+  expect(rows.filter(({ kind }) => kind === "grant").map(({ amount }) => amount)).toEqual([39, 39]);
+});
+
+it("forfeits the unused included credits of a hold that outlives its cycle", async () => {
+  const account = await seed("buckets-forfeit", 10);
+  await ledger.append(account, cycleEntry("grant", 30, "grant:1"));
+  await ledger.append(account, reserveEntry("slow", 35));
+  expect(await buckets(account)).toEqual([0, 5, 5]);
+  await ledger.renewIncluded(account, {
+    eventId: "evt_f",
+    invoiceId: "in_f",
+    amount: microUsd(39),
+    createdAt: 6,
+  });
+  expect(await buckets(account)).toEqual([39, 5, 44]);
+  // 10 is charged (included first). The 20 unused included credits expired; purchased returns.
+  await ledger.append(account, closeEntry("settle", "slow", 10));
+  expect(await buckets(account)).toEqual([39, 10, 49]);
+});
+
+it("keeps both bucket CHECK constraints in the database", async () => {
+  const account = await seed("buckets-check", 10);
+  await expect(
+    env.DB.prepare("UPDATE balances SET included_micro_usd = -1 WHERE org_id = ?")
+      .bind(account)
+      .run(),
+  ).rejects.toThrow(/balances_included_non_negative/);
+  await expect(
+    env.DB.prepare("UPDATE balances SET purchased_micro_usd = -1 WHERE org_id = ?")
+      .bind(account)
+      .run(),
+  ).rejects.toThrow(/balances_non_negative/);
+});
+
+it("reads empty buckets for an org with no balance row", async () => {
+  const account = await seed("buckets-empty");
+  expect(await buckets(account)).toEqual([0, 0, 0]);
+});

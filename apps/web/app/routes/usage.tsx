@@ -9,6 +9,8 @@ const kinds = {
   settle: "Settlement",
   release: "Release",
   refund: "Refund",
+  grant: "Included credits granted",
+  expire: "Included credits expired",
 };
 
 export function loader({ request, context }: Route.LoaderArgs) {

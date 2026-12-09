@@ -54,11 +54,16 @@ export const balances = sqliteTable(
     orgId: text("org_id")
       .primaryKey()
       .references(() => orgs.id),
-    available: integer("available_micro_usd").notNull(),
+    // Credits granted each paid billing cycle. Wiped when the next cycle is granted.
+    included: integer("included_micro_usd").notNull(),
+    // Credits bought as top-ups. They never expire.
+    purchased: integer("purchased_micro_usd").notNull(),
   },
   (table) => [
-    check("balances_non_negative", sql`${table.available} >= 0`),
-    check("balances_safe_integer", sql`${table.available} <= 9007199254740991`),
+    check("balances_non_negative", sql`${table.purchased} >= 0`),
+    check("balances_included_non_negative", sql`${table.included} >= 0`),
+    check("balances_safe_integer", sql`${table.purchased} <= 9007199254740991`),
+    check("balances_included_safe_integer", sql`${table.included} <= 9007199254740991`),
   ],
 );
 
@@ -69,8 +74,12 @@ export const ledgerEntries = sqliteTable(
     orgId: text("org_id")
       .notNull()
       .references(() => orgs.id),
-    kind: text("kind", { enum: ["topup", "reserve", "settle", "release", "refund"] }).notNull(),
+    kind: text("kind", {
+      enum: ["topup", "reserve", "settle", "release", "refund", "grant", "expire"],
+    }).notNull(),
     amount: integer("amount_micro_usd").notNull(),
+    // The part of the amount that moved in the included bucket (the rest is purchased).
+    included: integer("included_micro_usd").notNull().default(0),
     reservationId: text("reservation_id"),
     memberId: text("member_id"),
     taskId: text("task_id"),

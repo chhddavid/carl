@@ -12,7 +12,7 @@ export type ReversalEvent = (typeof REVERSAL_EVENTS)[number];
 interface ReversalDeps {
   readonly stripe: Stripe;
   readonly d1: D1Database;
-  readonly ledger: Pick<D1LedgerRepository, "append" | "balance">;
+  readonly ledger: Pick<D1LedgerRepository, "append" | "balances">;
   readonly stopAutoTopUp: (orgId: OrgId, reason: AutoTopUpStopReason) => Promise<void>;
   readonly logger: Pick<Logger, "error">;
   readonly now?: () => number;
@@ -157,7 +157,8 @@ export class PaymentReversals {
 
   private async debit(orgId: OrgId, chargeId: string, target: bigint, owed: bigint) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const balance = BigInt(await this.deps.ledger.balance(orgId));
+      // Only bought credits are paid for by a payment, so only they are taken back.
+      const balance = BigInt((await this.deps.ledger.balances(orgId)).purchased);
       const amount = owed < balance ? owed : balance;
       try {
         await this.deps.ledger.append(orgId, {
