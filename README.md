@@ -150,7 +150,7 @@ See the [contribution guide](CONTRIBUTING.md) for pull requests and the [archite
 
 ## Built in the open
 
-Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is open source and stays that way. Hosted version: coming soon at [hirecarl.com](https://hirecarl.com).
+Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is open source and stays that way. Hosted version: live at [hirecarl.com](https://hirecarl.com).
 
 [![Star history chart](https://api.star-history.com/svg?repos=chhddavid/carl&type=Date)](https://star-history.com/#chhddavid/carl&Date)
 
