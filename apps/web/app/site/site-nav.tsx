@@ -13,8 +13,7 @@ export function SiteNav() {
         </a>
         <nav className="nav-links" aria-label="Main">
           <a href="/#costs">what a task costs</a> <a href="/#compare">vs viktor</a>{" "}
-          <a href="/#open">built in the open</a> <a href="/#pricing">pricing</a>{" "}
-          <a href="/#faq">faq</a>
+          <a href="/#pricing">pricing</a>
         </nav>
         <a className="gh-star" href={REPO_URL} aria-label="star carl on github">
           <img src="/assets/logos/github.svg" alt="" width="16" height="16" />

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { servicesContext } from "../context.js";
 import { authForm } from "../../src/auth-form.js";
-import { DEPLOY_URL, REPO_URL, SUPPORT_URL as ISSUES_URL } from "../site.js";
+import { REPO_URL, SUPPORT_URL as ISSUES_URL } from "../site.js";
 import { AddToSlack } from "../site/add-to-slack.js";
 import { pageMeta } from "../site/head.js";
 import { useRepoStats } from "../site/repo-stats.js";
@@ -1351,11 +1351,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             </div>
           </div>
           <div className="open-start">
-            <p className="open-h">self-host in 1 step</p>
-            <a className="btn btn-dark" href={DEPLOY_URL}>
-              deploy to cloudflare
-            </a>
-            <p className="open-h open-h2">or paste this into your ai agent</p>
+            <p className="open-h">paste this into your ai agent to self-host</p>
             <div className="prompt">
               <code id="agent-prompt">{AGENT_PROMPT}</code>
               <button className="copy" type="button" onClick={copyPrompt}>
