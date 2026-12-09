@@ -1,5 +1,5 @@
 // Public contact and project links, shown on the landing page, the legal pages and the app footer.
-export const SUPPORT_EMAIL = "dev@shipper.now";
+export const SUPPORT_EMAIL = "support@hirecarl.com";
 export const REPO_URL = "https://github.com/chhddavid/carl";
 export const SUPPORT_URL = `${REPO_URL}/issues`;
 export const SECURITY_ADVISORY_URL = `${REPO_URL}/security/advisories/new`;

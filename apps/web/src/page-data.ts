@@ -1,4 +1,4 @@
-import { orgLedger, planStatus } from "@carl/billing";
+import { orgActivity, ownKeyEnabled, planStatus } from "@carl/billing";
 import { workspaceId } from "@carl/core";
 import { slackAppId } from "@carl/slack";
 import { redirect } from "react-router";
@@ -52,9 +52,10 @@ export async function appPage(
   const parsed = statuses.safeParse(query);
   const status = parsed.success ? parsed.data : {};
   if (!active) return { ...status, active: null, slackUrl: undefined };
-  const [credits, plan, workspaces, repositories, autoTopUp] = await Promise.all([
+  const [credits, plan, ownKey, workspaces, repositories, autoTopUp] = await Promise.all([
     ledger.balances(active.id),
     planStatus(db, active.id),
+    ownKeyEnabled(db, active.id),
     installations().then((store) => store.listForOrg(active.id)),
     github?.installations.listForOrg(active.id),
     autoTopUps.view(active.id, Date.now()),
@@ -74,6 +75,7 @@ export async function appPage(
       credits,
       balance: credits.total,
       plan,
+      ownKey,
       planAvailable: Boolean(config.STRIPE_PLAN_PRICE_ID),
       workspaces,
       github: repositories,
@@ -83,7 +85,7 @@ export async function appPage(
   };
 }
 
-export async function usagePage(request: Request, { auth, db }: Services) {
+export async function usagePage(request: Request, { auth, db, config }: Services) {
   const session = await auth.session(request.headers);
   if (!session) return redirect("/");
   const active = session.org;
@@ -93,12 +95,13 @@ export async function usagePage(request: Request, { auth, db }: Services) {
   if (!before.success && (query.has("before") || query.has("id"))) {
     return new Response("Invalid usage history cursor", { status: 400 });
   }
-  const page = await orgLedger(db, active.id, {
+  const page = await orgActivity(db, active.id, {
     limit: 25,
+    feeBps: config.CARL_FEE_BPS,
     ...(before.success && { before: { createdAt: before.data.before, id: before.data.id } }),
   });
   return {
-    entries: page.entries,
+    items: page.items,
     older:
       page.older &&
       `?before=${String(page.older.createdAt)}&id=${encodeURIComponent(page.older.id)}`,
