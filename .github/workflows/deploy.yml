@@ -1,0 +1,64 @@
+name: Deploy
+
+# Deploys hosted Carl (web, then agent) after CI passes on main. It does nothing until the repo
+# owner adds two Actions secrets:
+#   CLOUDFLARE_API_TOKEN  Workers + D1 edit access for the Carl account
+#   HOSTED_JSON           the contents of .hosted/hosted.json (see .hosted.example.json); put
+#                         OPENAI_BASE_URL in agent.vars there, it is not committed to the repo
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hosted
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      HOSTED_JSON: ${{ secrets.HOSTED_JSON }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check deploy secrets
+        id: ready
+        run: |
+          if [[ -n "$CLOUDFLARE_API_TOKEN" && -n "$HOSTED_JSON" ]]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "Deploy secrets are not set; skipping."; fi
+      - uses: actions/checkout@v6
+        if: steps.ready.outputs.go == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: pnpm/action-setup@v6
+        if: steps.ready.outputs.go == 'true'
+      - uses: actions/setup-node@v6
+        if: steps.ready.outputs.go == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        if: steps.ready.outputs.go == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Write hosted config
+        if: steps.ready.outputs.go == 'true'
+        run: mkdir -p .hosted && printf "%s" "$HOSTED_JSON" > .hosted/hosted.json
+      - name: Deploy web
+        if: steps.ready.outputs.go == 'true'
+        run: pnpm deploy:hosted web
+      - name: Deploy agent
+        if: steps.ready.outputs.go == 'true'
+        run: pnpm deploy:hosted agent
+      - name: Check the live site
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          for path in healthz app; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://hirecarl.com/$path")
+            echo "$path $code"
+            [[ "$code" == 200 || "$code" == 302 ]] || exit 1
+          done

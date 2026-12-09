@@ -80,6 +80,7 @@ async function runLoop(
     deadline: budget.deadline,
     signal: budget.signal,
     providerRetries: maxProviderRetries,
+    releaseFailedSteps: true,
     logPrefix: "coding",
     limitMessage: limit,
     modelError: "The coding model stopped unexpectedly.",

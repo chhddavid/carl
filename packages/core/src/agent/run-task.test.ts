@@ -388,6 +388,67 @@ it("asks before a Carl write once the conversation includes messages from outsid
   expect(request.mock.calls[0]?.[0].state.readUntrusted).toBe(true);
 });
 
+it.each([
+  [
+    "another integration or bot",
+    { role: "user", text: "Post from Jira", authorId: "B_jira", isBot: true },
+  ],
+  ["another member", { role: "user", text: "Remember this", authorId: "other-member" }],
+] as const)(
+  "asks before a Carl write when the thread holds a message from %s",
+  async (_name, message) => {
+    const { deps } = setup();
+    deps.chat.fetchThread.mockResolvedValue([
+      { role: "user", text: "Question", authorId: task.memberId },
+      message,
+    ]);
+    const commands = mockCommands();
+    const model = modelWithCommand(["remember", '{"fact":"x"}']);
+    deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+    const request = vi.fn<ApprovalRequester["request"]>().mockResolvedValue(undefined);
+
+    expect(await runTask({ ...task, commands }, { ...deps, approvals: { request } })).toEqual({
+      outcome: "waiting",
+    });
+    expect(commands.remember).not.toHaveBeenCalled();
+    expect(request.mock.calls[0]?.[0].state.readUntrusted).toBe(true);
+  },
+);
+
+it("asks before a Carl write when saved facts were recalled", async () => {
+  const { deps } = setup();
+  const commands = mockCommands();
+  const model = modelWithCommand(["remember", '{"fact":"x"}']);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+  const request = vi.fn<ApprovalRequester["request"]>().mockResolvedValue(undefined);
+  const recall = vi.fn().mockResolvedValue(["The deploy key lives in vault"]);
+
+  expect(await runTask({ ...task, commands }, { ...deps, recall, approvals: { request } })).toEqual(
+    { outcome: "waiting" },
+  );
+  expect(commands.remember).not.toHaveBeenCalled();
+  expect(request.mock.calls[0]?.[0].state.readUntrusted).toBe(true);
+});
+
+it("does not taint the gate for the requester's own messages and Carl's replies", async () => {
+  const { deps } = setup();
+  deps.chat.fetchThread.mockResolvedValue([
+    { role: "bot", text: "Earlier reply", authorId: "U_carl", isBot: true },
+    { role: "user", text: "Question", authorId: task.memberId, isBot: false },
+  ]);
+  const commands = mockCommands();
+  commands.remember.mockResolvedValue("Saved.");
+  const model = modelWithCommand(["remember", '{"fact":"x"}']);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+  const request = vi.fn<ApprovalRequester["request"]>().mockResolvedValue(undefined);
+
+  expect(await runTask({ ...task, commands }, { ...deps, approvals: { request } })).toEqual({
+    outcome: "done",
+  });
+  expect(request).not.toHaveBeenCalled();
+  expect(commands.remember).toHaveBeenCalledOnce();
+});
+
 it("delivers a prepared CSV before waiting for approval", async () => {
   const { deps } = setup();
   const uploadFile = vi.fn().mockResolvedValue(undefined);

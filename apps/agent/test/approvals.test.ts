@@ -442,6 +442,38 @@ it("expires an unanswered request from its timer and deletes the waiting state",
   expect(toolCalls.map(({ name }) => name)).toEqual(["get_report"]);
 }, 20_000);
 
+it("tells the thread when an approved call throws after the card flips to Approved", async () => {
+  const team = workspaceId.parse("T_APPROVE_THROWS");
+  const { model, thread, row } = await askForReports(team);
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (bindings, workspace, _overrides, audience) => {
+        const wiring = await wireThread(
+          bindings,
+          workspace,
+          { models: { resolve: (_team, spec) => Promise.resolve({ model, spec }) } },
+          audience,
+        );
+        const { mcp } = wiring;
+        if (!mcp) throw new Error("Expected MCP");
+        return {
+          ...wiring,
+          mcp: { ...mcp, call: () => Promise.reject(new Error("Connection reset")) },
+        };
+      }) satisfies typeof wireThread,
+    });
+  });
+  slack.length = 0;
+
+  await thread.decideApproval(click(team, row, "approve", requester));
+
+  expect(sent("chat.update").at(-1)?.fields.text).toContain("Approved by <@U_MEMBER>");
+  const note = sent("chat.postMessage").at(-1);
+  expect(note?.fields).toMatchObject({ channel, thread_ts: threadTs });
+  expect(note?.fields.text).toContain("couldn't finish what was approved");
+  expect(await onlyApproval(thread)).toMatchObject({ status: "approved", state: null });
+}, 20_000);
+
 it("refuses an approved call when the connection was disabled in the meantime", async () => {
   const team = workspaceId.parse("T_APPROVE_REVOKED");
   const { stub, connectionId, model, thread, row } = await askForReports(team, "It's disabled.");

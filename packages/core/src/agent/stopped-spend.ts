@@ -24,6 +24,11 @@ export class StoppedSpend {
     private readonly resolver?: StoppedUsageResolver,
   ) {}
 
+  /** True once the model has streamed any text, so a failed step may have been billed. */
+  get hasOutput() {
+    return this.outputBytes > 0;
+  }
+
   get include() {
     return { rawChunks: this.resolver !== undefined };
   }

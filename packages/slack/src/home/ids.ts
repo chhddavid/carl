@@ -5,12 +5,16 @@ export const HOME_ACTIONS = Object.freeze({
   openLimit: "home:limit:open",
   openDefaultLimit: "home:default-limit:open",
   deleteMemory: "home:memory:delete",
+  openAutoTopUp: "home:auto-top-up:open",
+  /** A link button. Slack still sends the click, which needs no handling. */
+  addCredits: "home:auto-top-up:credits",
 });
 
 export const HOME_MODALS = Object.freeze({
   key: "home:key:submit",
   limit: "home:limit:submit",
   defaultLimit: "home:default-limit:submit",
+  autoTopUp: "home:auto-top-up:submit",
 });
 
 /** Block and action ids of modal inputs, as they appear in `view.state.values`. */
@@ -18,4 +22,7 @@ export const HOME_INPUTS = Object.freeze({
   key: "key",
   member: "member",
   amount: "amount",
+  enabled: "enabled",
+  threshold: "threshold",
+  monthlyCap: "monthlyCap",
 });

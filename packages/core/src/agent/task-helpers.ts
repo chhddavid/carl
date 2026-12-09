@@ -22,12 +22,21 @@ export function limitMessage(error: unknown, topUpUrl?: string): string | undefi
   }
 }
 
-// Status and error name only: provider response bodies can echo prompt text.
+// Status, host and error name only: provider response bodies can echo prompt text. The host
+// shows which endpoint answered (an Azure resource or the provider's own API) without the path.
 export function upstreamFields(error: unknown): Readonly<Record<string, unknown>> {
   if (APICallError.isInstance(error)) {
-    return { status: error.statusCode, retryable: error.isRetryable };
+    return { status: error.statusCode, retryable: error.isRetryable, host: requestHost(error.url) };
   }
   return { error: error instanceof Error ? error.name : typeof error };
+}
+
+function requestHost(url: string): string | null {
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
 }
 
 const encoder = new TextEncoder();
