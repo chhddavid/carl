@@ -34,7 +34,7 @@ const customerAddress = z.object({
 // Product metadata and the statement descriptor suffix keep Carl's payments apart
 // from other products that share the same Stripe account.
 export const STRIPE_PRODUCT_TAG = "carl";
-export const STATEMENT_DESCRIPTOR_SUFFIX = "CARL";
+export const STATEMENT_DESCRIPTOR_SUFFIX = "HIRECARL.COM";
 
 /** The billing country and receipt email Stripe keeps for a customer. */
 export async function stripeCustomerDetails(
@@ -99,7 +99,7 @@ export async function createCreditCheckout(
             currency: "usd",
             unit_amount: Number(BigInt(pack) / 10_000n),
             product_data: {
-              name: `Carl credits (${formatUsd(pack).replace(/\.00$/, "")})`,
+              name: `HireCarl.com credits (${formatUsd(pack).replace(/\.00$/, "")})`,
               metadata: { product: STRIPE_PRODUCT_TAG },
             },
           },

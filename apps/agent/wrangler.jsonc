@@ -43,6 +43,8 @@
   },
   "env": {
     "hosted": {
+      // The edge Worker forwards Slack and MCP calls to workers.dev. Routes would switch it off.
+      "workers_dev": true,
       "triggers": { "crons": ["*/15 * * * *"] },
       // The web Worker serves the rest of hirecarl.com.
       "routes": [
@@ -52,13 +54,13 @@
       ],
       "vars": {
         "CARL_MODE": "hosted",
-        // Default hosted model. Set OPENAI_BASE_URL for an OpenAI-compatible host such as Azure
-        // OpenAI; admins can pick any priced model with a platform key in App Home. Set
-        // OPENAI_API_KEY as a secret. Claude runs on Bedrock (AWS_ACCESS_KEY_ID +
-        // AWS_SECRET_ACCESS_KEY, or AWS_BEARER_TOKEN_BEDROCK) and Gemini on the Gemini API
-        // (GOOGLE_GENERATIVE_AI_API_KEY), also secrets.
-        "MODEL_PROVIDER": "openai",
-        "MODEL_ID": "gpt-6.1-sol",
+        // Default hosted model: Gemini on the Gemini API (GOOGLE_GENERATIVE_AI_API_KEY as a secret).
+        // Admins can pick any priced model with a platform key in App Home. OpenAI models need
+        // OPENAI_API_KEY as a secret, and OPENAI_BASE_URL for an OpenAI-compatible host such as
+        // Azure OpenAI. Claude runs on Bedrock (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY, or
+        // AWS_BEARER_TOKEN_BEDROCK), also secrets.
+        "MODEL_PROVIDER": "google",
+        "MODEL_ID": "gemini-4-hydrogen",
         "MAX_OUTPUT_TOKENS": 4096,
         // Published hosted fee in basis points (20%). Keep it equal to apps/web.
         "CARL_FEE_BPS": "2000",

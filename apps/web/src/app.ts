@@ -135,7 +135,9 @@ export function createWebApp(deps: Dependencies) {
       deps.now(),
     );
     if (result.kind === "no_card") return context.redirect("/app?error=auto-top-up-card", 303);
-    if (result.kind === "blocked_region") return context.redirect("/app?error=region", 303);
+    if (result.kind === "blocked_region" || result.kind === "needs_web") {
+      return context.redirect("/app?error=region", 303);
+    }
     if (result.kind === "invalid") return context.redirect("/app?error=auto-top-up-invalid", 303);
     if (result.view.enabled) {
       // A balance already below the new threshold is topped up now, not at the next sweep.

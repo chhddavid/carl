@@ -234,16 +234,46 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
       return "failed";
     }
 
+    // One statement checks and claims, so two overlapping runs cannot each pass the checks above
+    // and then both insert: the open-charge, cooldown, monthly cap and enabled tests run against
+    // the same snapshot as the insert.
+    let claimed: number;
     try {
-      await this.db
-        .insert(autoTopUpCharges)
-        .values({ ...row, status: "pending" })
+      const result = await this.deps.d1
+        .prepare(
+          `INSERT INTO auto_top_up_charges
+             (id, org_id, amount_micro_usd, month, status, payment_method_id, billing_country, created_at, updated_at)
+           SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7, ?7
+           WHERE EXISTS (SELECT 1 FROM auto_top_ups WHERE org_id = ?2 AND enabled = 1)
+             AND NOT EXISTS (SELECT 1 FROM auto_top_up_charges WHERE org_id = ?2 AND status = 'pending')
+             AND NOT EXISTS (
+               SELECT 1 FROM auto_top_up_charges
+               WHERE org_id = ?2 AND status = 'credited' AND created_at > ?7 - ?8
+             )
+             AND (
+               SELECT COALESCE(SUM(amount_micro_usd), 0) FROM auto_top_up_charges
+               WHERE org_id = ?2 AND month = ?4 AND status IN ('pending', 'credited')
+             ) + ?3 <= ?9`,
+        )
+        .bind(
+          row.id,
+          orgId,
+          Number(settings.amount),
+          month,
+          card.paymentMethodId,
+          row.billingCountry,
+          now,
+          AUTO_TOP_UP_COOLDOWN_MS,
+          Number(settings.monthlyCap),
+        )
         .run();
+      claimed = result.meta.changes;
     } catch (error) {
       // Another sweep opened a charge first.
       if (isUniqueViolation(error)) return "busy";
       throw error;
     }
+    if (claimed === 0) return "busy";
     return this.attempt({ ...row, paymentIntentId: null }, customerId, details.email);
   }
 
@@ -382,6 +412,20 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
         return;
       }
     } else if (now - row.createdAt < replayWindowMs) {
+      // The charge was claimed while auto top-up was on. If it was turned off or the card was
+      // removed or replaced since, the customer no longer consented to this charge: close it.
+      const [settings, card] = await Promise.all([
+        this.store.settings(row.orgId),
+        this.store.card(row.orgId),
+      ]);
+      if (!settings?.enabled || card?.paymentMethodId !== row.paymentMethodId) {
+        await this.db
+          .update(autoTopUpCharges)
+          .set({ status: "failed", failureCode: "disabled", updatedAt: now })
+          .where(and(eq(autoTopUpCharges.id, row.id), eq(autoTopUpCharges.status, "pending")))
+          .run();
+        return;
+      }
       const customerId = await this.customerId(row.orgId);
       if (customerId) {
         const { email } = await stripeCustomerDetails(this.deps.stripe, customerId);

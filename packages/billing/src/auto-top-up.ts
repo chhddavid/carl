@@ -66,7 +66,9 @@ export type SaveAutoTopUpResult =
   | { readonly kind: "saved"; readonly view: AutoTopUpView }
   | { readonly kind: "invalid"; readonly errors: Partial<Record<AutoTopUpField, string>> }
   | { readonly kind: "no_card" }
-  | { readonly kind: "blocked_region" };
+  | { readonly kind: "blocked_region" }
+  /** No IP country is known (Slack): turn it on once from the web, where one is recorded. */
+  | { readonly kind: "needs_web" };
 
 /** Who changed the settings. Enabling is consent to unattended charges, so it is recorded. */
 export interface AutoTopUpActor {
@@ -263,9 +265,23 @@ export class AutoTopUps {
       ) {
         return { kind: "blocked_region" };
       }
+      // Slack sends no IP country, so the UAE block cannot be checked from there. Resuming or
+      // editing from Slack is fine once the web has recorded consent with a country.
+      if (actor.ipCountry === null) {
+        const prior = await this.db
+          .select({ country: autoTopUps.consentIpCountry })
+          .from(autoTopUps)
+          .where(eq(autoTopUps.orgId, orgId))
+          .get();
+        if (!prior?.country) return { kind: "needs_web" };
+      }
     }
     const consent = parsed.enabled
-      ? { consentedBy: actor.by, consentedAt: now, consentIpCountry: actor.ipCountry }
+      ? {
+          consentedBy: actor.by,
+          consentedAt: now,
+          ...(actor.ipCountry === null ? {} : { consentIpCountry: actor.ipCountry }),
+        }
       : {};
     const values = {
       enabled: parsed.enabled,

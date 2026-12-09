@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "carl-web",
+  // Until hirecarl.com moves into this account, an edge Worker forwards to the workers.dev URL.
+  // With routes set, Wrangler turns workers.dev off by default, which takes the site down.
+  "workers_dev": true,
   "main": "workers/app.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
