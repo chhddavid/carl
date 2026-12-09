@@ -156,7 +156,10 @@ export default function Terms() {
 
       <h2>9. Suspension and termination</h2>
       <ul>
-        <li>You can stop using Carl at any time by uninstalling it from your Slack workspace.</li>
+        <li>
+          You can stop using Carl at any time by uninstalling it from your Slack workspace.
+          Uninstalling doesn’t cancel the plan: you cancel it from the billing page.
+        </li>
         <li>
           We may suspend or end your access if you break these terms, don’t pay, or if we need to in
           order to protect the Service, other customers or the law. Where it is reasonable, we will
@@ -178,9 +181,9 @@ export default function Terms() {
         To the fullest extent the law allows, we are not liable for indirect, incidental, special,
         consequential or punitive damages, or for lost profits, revenue, data or goodwill, arising
         from your use of the Service. Our total liability for any claims about the Service is
-        limited to the amount you paid us for credits in the 12 months before the claim arose.
-        Nothing in these terms limits liability that can’t be limited by law, such as liability for
-        fraud.
+        limited to the amount you paid us for the plan and credits in the 12 months before the claim
+        arose. Nothing in these terms limits liability that can’t be limited by law, such as
+        liability for fraud.
       </p>
 
       <h2>11. Governing law</h2>

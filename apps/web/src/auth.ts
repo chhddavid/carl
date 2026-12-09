@@ -1,4 +1,5 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
+import { isTrustedEdge } from "@carl/billing";
 import type { parseWebEnv } from "@carl/config";
 import { ValidationError, orgId } from "@carl/core";
 import { member, orgs } from "@carl/db";
@@ -8,7 +9,7 @@ import { symmetricEncrypt } from "better-auth/crypto";
 import { organization } from "better-auth/plugins/organization";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { logAuthError } from "./log.js";
+import { logAuthError, logAuthRateLimitSkipped } from "./log.js";
 import { provisionPersonalOrg } from "./provision.js";
 
 const profile = z.object({
@@ -21,23 +22,49 @@ const profile = z.object({
 const membership = z.object({ role: z.string() });
 const signInErrorUrl = "/?error=signin";
 
+// Cloudflare's Worker egress range (2a06:98c0::/29): set by Cloudflare, so a visitor cannot fake it.
+const cloudflareWorkerIp = /^2a06:98c[0-7]:/i;
+
+/**
+ * A request the public edge Worker forwarded but whose secret did not match. Its cf-connecting-ip
+ * is the edge's, shared by every visitor, so limiting it would lock everyone out together.
+ */
+function unverifiedEdge(request: Request, edgeSecret: string | undefined): boolean {
+  return (
+    request.headers.has("x-visitor-ip") &&
+    cloudflareWorkerIp.test(request.headers.get("cf-connecting-ip") ?? "") &&
+    !isTrustedEdge(request, edgeSecret)
+  );
+}
+
 /**
  * Better Auth only turns its limiter on by itself when NODE_ENV is production, which a Worker
  * never sees, and its default store lives in one isolate. Counts are kept in D1 instead, per
  * visitor IP (cf-connecting-ip, set from the edge's X-Visitor-IP when its secret matches).
+ * It fails open for edge requests whose secret did not match, and logs each one.
  */
-const AUTH_RATE_LIMIT = {
-  enabled: true,
-  storage: "database",
-  window: 60,
-  max: 100,
-  customRules: {
-    // Each attempt writes a verification row: a person needs a few clicks, never ten a minute.
-    "/sign-in/*": { window: 60, max: 10 },
-    // Slack returning a real user to finish signing in is never refused.
-    "/callback/*": false,
-  },
-} as const;
+function authRateLimit(edgeSecret: string | undefined) {
+  const unlessUnverified =
+    (rule?: { window: number; max: number }) =>
+    (request: Request, current: { window: number; max: number }) => {
+      if (!unverifiedEdge(request, edgeSecret)) return rule ?? current;
+      logAuthRateLimitSkipped();
+      return false as const;
+    };
+  return {
+    enabled: true,
+    storage: "database" as const,
+    window: 60,
+    max: 100,
+    customRules: {
+      // Slack returning a real user to finish signing in is never refused.
+      "/callback/*": false as const,
+      // Each attempt writes a verification row: a person needs a few clicks, never ten a minute.
+      "/sign-in/*": unlessUnverified({ window: 60, max: 10 }),
+      "/**": unlessUnverified(),
+    },
+  };
+}
 
 export function createWebAuth(
   db: ReturnType<typeof createDb>,
@@ -62,7 +89,7 @@ export function createWebAuth(
     secret: config.BETTER_AUTH_SECRET,
     trustedOrigins: [config.BETTER_AUTH_URL],
     database: drizzleAdapter(db, { provider: "sqlite" }),
-    rateLimit: AUTH_RATE_LIMIT,
+    rateLimit: authRateLimit(config.EDGE_SHARED_SECRET),
     advanced: {
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       useSecureCookies: new URL(config.BETTER_AUTH_URL).hostname !== "localhost",

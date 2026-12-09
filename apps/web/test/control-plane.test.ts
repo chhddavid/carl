@@ -210,6 +210,7 @@ it("keys the sign-in limit on the edge's visitor IP only when its secret matches
     });
     expect(response.status).toBe(303);
   }
+  // A wrong secret from a visitor's own address: the forged X-Visitor-IP is ignored.
   const forged = (visitor: number) =>
     postSignInForm({
       "cf-connecting-ip": "203.0.113.20",
@@ -219,6 +220,24 @@ it("keys the sign-in limit on the edge's visitor IP only when its secret matches
   for (let visitor = 0; visitor < 10; visitor += 1)
     expect((await forged(visitor)).status).toBe(303);
   expect((await forged(10)).status).toBe(429);
+});
+
+it("fails open with a warning when the edge forwards sign-ins with a secret that does not match", async () => {
+  const warn = vi.spyOn(globalThis.console, "error");
+  for (let visitor = 0; visitor < 12; visitor += 1) {
+    const response = await postSignInForm({
+      "cf-connecting-ip": "2a06:98c0:3600::103",
+      "x-edge-secret": "rotated",
+      "x-visitor-ip": `198.51.100.${String(visitor + 200)}`,
+    });
+    expect(response.status).toBe(303);
+  }
+  expect(
+    warn.mock.calls.filter(([line]) =>
+      String(line).includes("auth_rate_limit_skipped_unverified_edge"),
+    ),
+  ).toHaveLength(12);
+  warn.mockRestore();
 });
 
 it("never rate limits Slack returning a visitor to the sign-in callback", async () => {
