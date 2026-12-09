@@ -2,7 +2,7 @@
 
 Status: **Proposed** (2026-12-02). Owner: Maintainers. Review together, then mark Accepted.
 
-Carl is an open-source AI coworker. You tag `@carl` in Slack, he does the work across your tools, and he posts the result in the thread. He runs on Cloudflare and you bring your own model key, or use our hosted version and pay for AI usage at near cost.
+Carl is an open-source AI employee. You tag `@carl` in Slack, he does the work across your tools, and he posts the result in the thread. He runs on Cloudflare and you bring your own model key, or use our hosted version and pay for AI usage at near cost.
 
 This file says **what** Carl does on launch day. The **how** lives in [`docs/adr`](./adr).
 
