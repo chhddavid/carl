@@ -192,6 +192,24 @@ it("stops a running model at the wall-time deadline and settles its reservation"
   }
 });
 
+it("releases the hold of a provider call that failed with no usage, then charges the retry", async () => {
+  let calls = 0;
+  const { deps, reply } = fixture(() => {
+    calls++;
+    return calls === 1
+      ? streamWith([
+          { type: "stream-start", warnings: [] },
+          { type: "error", error: new Error("Provider timed out") },
+        ])
+      : textReply("ok");
+  });
+  await runMcpTask(task, deps);
+  expect(calls).toBe(2);
+  expect(deps.billing.release).toHaveBeenCalledOnce();
+  expect(deps.billing.settle).toHaveBeenCalledOnce();
+  expect(reply.finish).toHaveBeenCalledWith("ok");
+});
+
 it("stops before the model when the workspace runs out of credits", async () => {
   const { deps, reply, model } = fixture(() => callTool(`${linear}/list_issues`));
   deps.billing.reserve.mockRejectedValue(new InsufficientFundsError());

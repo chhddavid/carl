@@ -1,3 +1,4 @@
+import { AutoTopUps } from "@carl/billing";
 import { ConfigError, NotInstalledError } from "@carl/core";
 import type { Logger, MemberId, MicroUsd, ModelKeyProvider, OrgId, WorkspaceId } from "@carl/core";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
@@ -30,6 +31,8 @@ interface ModeServices {
   /** `stored` holds keys saved in App Home; hosted ignores them. */
   models(fetcher?: typeof fetch, stored?: StoredModelKeys): ModelKeyProvider;
   billing(services: WorkspaceServices): WorkspaceBilling;
+  /** Hosted only: auto top-up settings, shared with the web dashboard through D1. */
+  autoTopUps?: AutoTopUps;
   topUpUrl?: string;
 }
 
@@ -155,6 +158,7 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
         config.OPENAI_BASE_URL,
       ),
     billing: (services) => hostedBilling(database, installations, config.CARL_FEE_BPS, services),
+    autoTopUps: AutoTopUps.forD1(database),
     ...(config.CARL_WEB_URL ? { topUpUrl: new URL("/app", config.CARL_WEB_URL).href } : {}),
   };
 }

@@ -17,6 +17,7 @@ export default defineConfig({
           STRIPE_SECRET_KEY: "sk_test_fixture",
           STRIPE_WEBHOOK_SECRET: "whsec_fixture",
           CARL_FEE_BPS: "1000",
+          EDGE_SHARED_SECRET: "edge-secret-fixture",
           GITHUB_APP_ID: "123",
           GITHUB_APP_SLUG: "carl-fixture",
           GITHUB_APP_PRIVATE_KEY:

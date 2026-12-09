@@ -16,6 +16,7 @@ const stateValue = z.object({
   type: z.string(),
   value: z.string().nullish(),
   selected_user: z.string().nullish(),
+  selected_option: z.object({ value: z.string().max(150) }).nullish(),
 });
 
 const blockActions = z.object({
@@ -60,10 +61,10 @@ export function interactionKey(payload: Interaction) {
     : payload.view.callback_id;
 }
 
-/** A plain-text or users-select input whose block and action share one id. */
+/** A plain-text, users-select or static-select input whose block and action share one id. */
 export function inputValue(view: ViewSubmission["view"], id: string) {
   const value = view.state.values[id]?.[id];
-  return value?.value ?? value?.selected_user ?? undefined;
+  return value?.value ?? value?.selected_user ?? value?.selected_option?.value ?? undefined;
 }
 
 /** Parses a field of an interaction; a bad value is an invalid Slack request. */

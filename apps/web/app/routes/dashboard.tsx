@@ -1,12 +1,14 @@
-import { CREDIT_PACKS } from "@carl/config";
-import { formatUsd } from "@carl/core";
-import { useEffect } from "react";
+import { CREDIT_PACKS, MAXIMUM_TOP_UP, MINIMUM_TOP_UP } from "@carl/config";
+import { formatUsd, microUsd } from "@carl/core";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
+
+const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.00$/, "");
 
 const errors = {
   "not-allowed": "You do not have permission for this action.",
@@ -21,7 +23,23 @@ const errors = {
   "github-conflict": "This GitHub installation is already connected to another organization.",
   "github-none": "No matching installation is accessible to your GitHub account.",
   "github-not-admin": "Ask a GitHub organization owner to link this installation.",
+  amount: `Enter a whole dollar amount from ${wholeDollars(MINIMUM_TOP_UP)} to ${wholeDollars(MAXIMUM_TOP_UP)}.`,
+  "auto-top-up-card": "Buy a credit pack once to save a card, then turn on auto top-up.",
+  "auto-top-up-invalid":
+    "Use whole dollars. Each top-up must be at least the threshold, and the monthly limit at least one top-up.",
 };
+
+const stopReasons = {
+  declined: "Auto top-up turned off because your card was declined.",
+  needs_authentication: "Auto top-up turned off because your bank asked to confirm the payment.",
+  card_unavailable: "Auto top-up turned off because your saved card can no longer be charged.",
+  blocked_region: "Auto top-up turned off: Carl credits are not available in your billing region.",
+  unconfirmed: "Auto top-up turned off because Stripe never confirmed the last charge.",
+  payment_reversed: "Auto top-up turned off because a payment was refunded or disputed.",
+};
+
+const cardName = (brand: string | null) =>
+  brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : "card";
 
 export function loader({ request, context }: Route.LoaderArgs) {
   return appPage(request, context.get(servicesContext)());
@@ -119,6 +137,161 @@ function SetupChecklist({
   );
 }
 
+type ActiveOrg = NonNullable<Route.ComponentProps["loaderData"]["active"]>;
+
+function PackPicker() {
+  const [custom, setCustom] = useState(false);
+  return (
+    <>
+      <div className="packs">
+        {CREDIT_PACKS.map((pack) => (
+          <form key={pack} method="post" action="/billing/checkout">
+            <button className="btn ghost" name="pack" value={pack} type="submit">
+              Add {formatUsd(pack).replace(/\.00$/, "")}
+            </button>
+          </form>
+        ))}
+        <button
+          className="btn ghost"
+          type="button"
+          aria-expanded={custom}
+          aria-controls="custom-amount"
+          onClick={() => {
+            setCustom(true);
+          }}
+        >
+          Other amount
+        </button>
+      </div>
+      {custom && (
+        <form method="post" action="/billing/checkout" id="custom-amount" className="custom-amount">
+          <label htmlFor="custom-amount-input">Amount</label>
+          <div className="custom-row">
+            <span className="dollar">
+              $
+              <input
+                autoFocus
+                id="custom-amount-input"
+                type="number"
+                name="amount"
+                inputMode="numeric"
+                min={Number(MINIMUM_TOP_UP) / 1_000_000}
+                max={Number(MAXIMUM_TOP_UP) / 1_000_000}
+                step={1}
+                required
+                placeholder="35"
+              />
+            </span>
+            <button className="btn accent" type="submit">
+              Add credits
+            </button>
+          </div>
+          <p className="fine">
+            Whole dollars, {wholeDollars(MINIMUM_TOP_UP)} to {wholeDollars(MAXIMUM_TOP_UP)}.
+          </p>
+        </form>
+      )}
+    </>
+  );
+}
+
+function AutoTopUp({ autoTopUp, canInstall }: Pick<ActiveOrg, "autoTopUp" | "canInstall">) {
+  const { card, enabled, stoppedReason, chargedThisMonth, monthlyCap } = autoTopUp;
+  const [checked, setChecked] = useState(enabled);
+  const fields = [
+    { name: "threshold", label: "When the balance falls below", value: autoTopUp.threshold },
+    { name: "amount", label: "Add", value: autoTopUp.amount },
+    { name: "monthlyCap", label: "Monthly limit", value: monthlyCap },
+  ];
+  const turningOff = enabled && !checked;
+  return (
+    <div id="auto-top-up" className="auto-top-up-block">
+      {stoppedReason && (
+        <p className="alert danger" role="status">
+          {stopReasons[stoppedReason]} Add credits above, then turn it back on.
+        </p>
+      )}
+      {canInstall ? (
+        <form method="post" action="/billing/auto-top-up" className="auto-top-up">
+          <label className="switch">
+            <input
+              type="checkbox"
+              name="enabled"
+              checked={checked}
+              onChange={() => {
+                setChecked((value) => !value);
+              }}
+            />
+            <span>Top up automatically when credits run low</span>
+          </label>
+          <div className="auto-options" hidden={!checked}>
+            <p className="fine">
+              {card
+                ? `Charges your saved ${cardName(card.brand)} ending ${card.last4 ?? "----"}. ${wholeDollars(chargedThisMonth)} of ${wholeDollars(monthlyCap)} used this month.`
+                : "Buy a credit pack once to save your card. Auto top-up then charges it."}
+            </p>
+            <div className="amounts">
+              {fields.map(({ name, label, value }) => (
+                <label key={name} className="amount">
+                  <span className="fine">{label}</span>
+                  <span className="dollar">
+                    $
+                    <input
+                      type="number"
+                      name={name}
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      required
+                      defaultValue={wholeDollars(value).slice(1)}
+                    />
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="row">
+              <button className="btn ghost" type="submit" disabled={!card}>
+                Save auto top-up
+              </button>
+              {card && (
+                <button
+                  className="btn ghost"
+                  type="submit"
+                  formAction="/billing/card/remove"
+                  formNoValidate
+                >
+                  Remove card
+                </button>
+              )}
+            </div>
+          </div>
+          {turningOff && (
+            <div className="auto-confirm" role="alert">
+              <p className="fine">Turn off auto top-up? Carl stops when the balance runs out.</p>
+              <div className="row">
+                <button className="btn ghost" type="submit" formNoValidate>
+                  Turn off
+                </button>
+                <button
+                  className="btn ghost"
+                  type="button"
+                  onClick={() => {
+                    setChecked(true);
+                  }}
+                >
+                  Keep on
+                </button>
+              </div>
+            </div>
+          )}
+        </form>
+      ) : (
+        <p className="fine">An organization owner or admin can change auto top-up.</p>
+      )}
+    </div>
+  );
+}
+
 /** Keep the banner on screen when only its query params are cleared. */
 export function shouldRevalidate({
   currentUrl,
@@ -132,7 +305,7 @@ export function shouldRevalidate({
 }
 
 export default function Dashboard({ loaderData }: Route.ComponentProps) {
-  const { active, checkout, error, installed, github, slackUrl } = loaderData;
+  const { active, checkout, autotopup, error, installed, github, slackUrl } = loaderData;
   // Banners are one-time feedback: drop their query params so a reload doesn't show them again.
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
@@ -152,6 +325,13 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
       {checkout === "success" && (
         <p className="alert ok" role="status">
           Payment received. Credits will appear once Stripe confirms the payment.
+        </p>
+      )}
+      {autotopup && (
+        <p className="alert ok" role="status">
+          {autotopup === "card-removed"
+            ? "Card removed. Auto top-up is off until you buy a credit pack again."
+            : "Auto top-up settings saved."}
         </p>
       )}
       {checkout === "cancelled" && (
@@ -192,15 +372,8 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
               </a>
             </div>
             <p className="balance">{formatUsd(active.balance)}</p>
-            <div className="packs">
-              {CREDIT_PACKS.map((pack) => (
-                <form key={pack} method="post" action="/billing/checkout">
-                  <button className="btn ghost" name="pack" value={pack} type="submit">
-                    Add {formatUsd(pack).replace(/\.00$/, "")}
-                  </button>
-                </form>
-              ))}
-            </div>
+            <PackPicker />
+            <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
           </section>
           <section className="card" aria-labelledby="workspaces-title">
             <div className="card-head">

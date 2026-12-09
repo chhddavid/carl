@@ -70,6 +70,26 @@ export interface MemoryHome {
   readonly total: number;
 }
 
+/** Hosted admins only: prepaid auto top-up, saved from App Home or the web dashboard. */
+export interface AutoTopUpHome {
+  readonly enabled: boolean;
+  readonly threshold: MicroUsd;
+  readonly amount: MicroUsd;
+  readonly monthlyCap: MicroUsd;
+  readonly chargedThisMonth: MicroUsd;
+  readonly stoppedReason:
+    | "declined"
+    | "needs_authentication"
+    | "card_unavailable"
+    | "blocked_region"
+    | "unconfirmed"
+    | "payment_reversed"
+    | null;
+  readonly card: { readonly brand: string | null; readonly last4: string | null } | undefined;
+  /** Where admins buy credits and save a card. */
+  readonly dashboardUrl: string | undefined;
+}
+
 /** Everything App Home shows one member. Admin-only data is absent for members. */
 export interface HomeState {
   readonly isAdmin: boolean;
@@ -79,4 +99,5 @@ export interface HomeState {
   readonly connections: ConnectionsHome;
   readonly spend: SpendHome;
   readonly memory: MemoryHome;
+  readonly autoTopUp?: AutoTopUpHome;
 }

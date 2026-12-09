@@ -92,6 +92,9 @@ beforeEach(() => {
   network.use(
     http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
       const { method } = params;
+      // Carl's own identity lookup is not part of what these tests count.
+      if (method === "auth.test")
+        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
       requests.push({
         method,
         authorization: request.headers.get("authorization"),
@@ -229,6 +232,7 @@ hostedIt("streams with team A's token and charges its org without changing org B
   await mention(teamA, "Ev_hosted_paid");
   expect(modelCalls).toBe(1);
   expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
     "assistant.threads.setStatus",
     "conversations.history",
     "chat.startStream",
@@ -236,8 +240,8 @@ hostedIt("streams with team A's token and charges its org without changing org B
     "assistant.threads.setStatus",
   ]);
   expect(requests.every(({ authorization }) => authorization === `Bearer ${tokenA}`)).toBe(true);
-  expect(requests[2]?.body.get("recipient_team_id")).toBe(teamA);
-  expect(requests[3]?.body.get("markdown_text")).toBe(answer);
+  expect(requests[3]?.body.get("recipient_team_id")).toBe(teamA);
+  expect(requests[4]?.body.get("markdown_text")).toBe(answer);
 
   const entries = (await ledger.entries(orgA, {})).filter(({ kind }) => kind !== "topup");
   expect(entries).toHaveLength(2);
@@ -371,6 +375,130 @@ hostedIt("keeps model keys out of hosted App Home and offers only paid models", 
   const input = { provider: "anthropic" as const, key: `sk-ant-${"k".repeat(30)}` };
   expect(await workspace.saveModelKey({ workspaceId: team, setBy: member, input })).toBe(false);
   expect(await workspace.threadModel(team)).toEqual({ model: undefined, keys: {} });
+});
+
+async function interact(team: WorkspaceId, payload: object) {
+  const body = `payload=${encodeURIComponent(JSON.stringify({ team: { id: team }, user: { id: member }, ...payload }))}`;
+  const headers = await signSlackRequest(
+    body,
+    env.SLACK_SIGNING_SECRET,
+    Math.floor(Date.now() / 1000),
+  );
+  headers.set("content-type", "application/x-www-form-urlencoded");
+  const context = createExecutionContext();
+  const response = await worker.fetch(
+    new Request("https://carl.example.test/slack/interactivity", { method: "POST", headers, body }),
+    env,
+    context,
+  );
+  await waitOnExecutionContext(context);
+  return response;
+}
+
+function autoTopUpSubmission(fields: Record<string, string>) {
+  const values = Object.fromEntries(
+    Object.entries(fields).map(([id, value]) => [
+      id,
+      {
+        [id]:
+          id === "enabled"
+            ? { type: "static_select", selected_option: { value } }
+            : { type: "plain_text_input", value },
+      },
+    ]),
+  );
+  return {
+    type: "view_submission",
+    view: { callback_id: "home:auto-top-up:submit", private_metadata: "", state: { values } },
+  };
+}
+
+hostedIt("lets admins set auto top-up from App Home with the web's rules", async () => {
+  const team = workspaceId.parse("T_auto_top_up");
+  const org = orgId.parse("org-auto-top-up");
+  await seed(team, org);
+  const on = { enabled: "on", threshold: "5", amount: "25", monthlyCap: "100" };
+
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  const state = await workspace.homeState({ workspaceId: team, memberId: member });
+  expect(state.autoTopUp).toEqual({
+    enabled: false,
+    threshold: 5_000_000,
+    amount: 25_000_000,
+    monthlyCap: 100_000_000,
+    chargedThisMonth: 0,
+    stoppedReason: null,
+    card: undefined,
+    dashboardUrl: "https://carl.example.test/app#auto-top-up",
+  });
+
+  const open = await interact(team, {
+    type: "block_actions",
+    trigger_id: "1.2.trigger",
+    actions: [{ action_id: "home:auto-top-up:open" }],
+    view: { type: "home" },
+  });
+  expect(open.status).toBe(200);
+  const opened = requests.find(({ method }) => method === "views.open")?.body.get("view");
+  expect(JSON.parse(typeof opened === "string" ? opened : "{}")).toMatchObject({
+    callback_id: "home:auto-top-up:submit",
+  });
+
+  const noCard = await interact(team, autoTopUpSubmission(on));
+  expect(await noCard.json()).toEqual({
+    response_action: "errors",
+    errors: { enabled: "Buy a credit pack in the dashboard once to save a card first." },
+  });
+  const invalid = await interact(
+    team,
+    autoTopUpSubmission({ ...on, amount: "3", monthlyCap: "2" }),
+  );
+  expect(await invalid.json()).toEqual({
+    response_action: "errors",
+    errors: {
+      amount: "Each top-up must be whole dollars from $5 to $500.",
+      monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
+    },
+  });
+
+  await hostedDb()
+    .prepare(
+      "INSERT INTO saved_cards (org_id, payment_method_id, brand, last4, billing_country, saved_at) VALUES (?, 'pm_home', 'visa', '4242', 'US', 0)",
+    )
+    .bind(org)
+    .run();
+  const refused = await interact(team, autoTopUpSubmission(on));
+  expect(await refused.text()).toContain("Turn auto top-up on once in the dashboard first");
+  await hostedDb()
+    .prepare(
+      "INSERT INTO auto_top_ups (org_id, enabled, threshold_micro_usd, amount_micro_usd, monthly_cap_micro_usd, consent_ip_country, updated_at) VALUES (?, 0, 5000000, 25000000, 100000000, 'US', 0)",
+    )
+    .bind(org)
+    .run();
+  const saved = await interact(team, autoTopUpSubmission(on));
+  expect(saved.status).toBe(200);
+  expect(await saved.text()).toBe("");
+  expect(
+    await hostedDb()
+      .prepare("SELECT enabled, consented_by FROM auto_top_ups WHERE org_id = ?")
+      .bind(org)
+      .first(),
+  ).toEqual({ enabled: 1, consented_by: `slack:${member}` });
+  expect(
+    (await workspace.homeState({ workspaceId: team, memberId: member })).autoTopUp,
+  ).toMatchObject({
+    enabled: true,
+    card: { brand: "visa", last4: "4242" },
+  });
+
+  await hostedDb()
+    .prepare("UPDATE saved_cards SET billing_country = 'AE' WHERE org_id = ?")
+    .bind(org)
+    .run();
+  const blocked = await interact(team, autoTopUpSubmission(on));
+  expect(await blocked.json()).toMatchObject({
+    errors: { enabled: "Carl credits are not available in your billing region." },
+  });
 });
 
 hostedIt("acknowledges an unknown team without contacting Slack or the model", async () => {

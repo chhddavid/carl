@@ -52,6 +52,30 @@ import { agentLogger, errorCode } from "./wiring/config.js";
 import { wireThread } from "./wiring/thread.js";
 
 const recentMessageLimit = 1_024;
+const notEligible =
+  "Carl only works for full members of this Slack workspace, so it can't take requests from guests or from other workspaces.";
+const approvedCallFailed =
+  "Carl couldn't finish what was approved. Nothing more will run; ask again to retry.";
+// A coding verb, so a bare GitHub link in conversation never starts a sandbox.
+const codingIntent =
+  /\b(fix|fixes|implement|investigate|debug|resolve|refactor|patch|review|(?:open|create|raise|submit|make|send)\s+(?:a\s+|the\s+)?(?:pr|pull request)|work on|look into|take a look at)\b/i;
+
+/**
+ * A GitHub link starts a coding task only when Carl is addressed directly (a mention or a DM) and
+ * the text asks for coding work. Unmentioned follow-ups and plain links stay normal chat. A
+ * scheduled prompt was approved by its creator, so it only needs the coding verb.
+ */
+export function startsCodingTask(task: {
+  text: string;
+  prompt?: string;
+  trigger?: InboundMessage;
+}) {
+  const addressed =
+    task.prompt !== undefined ||
+    task.trigger?.trigger === "mention" ||
+    task.trigger?.trigger === "direct";
+  return addressed && codingIntent.test(task.text);
+}
 
 type ThreadWiring = Awaited<ReturnType<typeof wireThread>>;
 
@@ -100,13 +124,16 @@ export class ThreadAgent extends Agent<Env> {
     return this.executor.run(async () => {
       const { workspaceId, channelId, threadTs, userId, messageTs } = message;
       const ref = { workspaceId, channelId, threadTs };
+      let recorded: (() => Promise<void>) | undefined;
       try {
         if (message.trigger === "follow-up" && !(await this.ctx.storage.get("engaged"))) return;
-        // Slack can deliver one post with different event IDs.
+        // Slack can deliver one post with different event IDs. The post is recorded when the run
+        // ends, so a run the platform cut short (a restart) can be retried by the queue.
         const key = "recent-message-ts";
         const seen = (await this.ctx.storage.get<string[]>(key)) ?? [];
         if (seen.includes(messageTs)) return;
-        await this.ctx.storage.put(key, [...seen.slice(1 - recentMessageLimit), messageTs]);
+        recorded = () =>
+          this.ctx.storage.put(key, [...seen.slice(1 - recentMessageLimit), messageTs]);
 
         const wiring = await this.wireTask(this.env, workspaceId, undefined, message);
         const {
@@ -121,6 +148,11 @@ export class ThreadAgent extends Agent<Env> {
           maxOutputTokens,
           admins,
         } = wiring;
+        // Guests, restricted accounts and other workspaces' members can't spend this workspace's credits.
+        if (await chat.isOutsider(workspaceId, userId)) {
+          await replyPrivately(deps.chat, ref, userId, notEligible);
+          return;
+        }
         const input = {
           id: taskId.parse(eventId),
           ref,
@@ -171,6 +203,8 @@ export class ThreadAgent extends Agent<Env> {
           return;
         }
         agentLogger().error("task.failed", { eventId, workspaceId, code: errorCode(error) });
+      } finally {
+        await recorded?.();
       }
     });
   }
@@ -370,13 +404,32 @@ export class ThreadAgent extends Agent<Env> {
       const { state } = decided;
       if (!state) return;
       const decision = approve
-        ? await runApprovedCall(decided, state, wiring, this.results)
+        ? await this.approvedCall(decided, state, wiring)
         : { result: rejectedResult, untrusted: false };
+      // The call threw and the thread was told; there is nothing to resume with.
+      if (!decision) return;
       const resumed = { ...state, readUntrusted: state.readUntrusted || decision.untrusted };
       await this.resume(decided, resumed, decision.result, wiring);
     } finally {
       this.approvals.finish(row.id, approve ? "approved" : "rejected");
       await this.clearResults(row.task_id);
+    }
+  }
+
+  /** Runs the approved call. If it throws, the thread hears that it didn't finish. */
+  private async approvedCall(row: ApprovalRow, state: SuspendedTask, wiring: ThreadWiring) {
+    try {
+      return await runApprovedCall(row, state, wiring, this.results);
+    } catch (error) {
+      try {
+        await wiring.chat.postMessage(row.thread, approvedCallFailed);
+      } catch (noteError) {
+        agentLogger().warn("approval.failure_note.failed", {
+          approvalId: row.id,
+          code: errorCode(noteError),
+        });
+      }
+      agentLogger().error("approval.call.threw", { approvalId: row.id, code: errorCode(error) });
     }
   }
 
@@ -580,7 +633,8 @@ export class ThreadAgent extends Agent<Env> {
   ): Promise<TaskOutcome> {
     const { mcp, orgId, coding } = wiring;
     const { route, scheduleId } = options;
-    const reference = coding && parseGitHubReference(task.text);
+    const reference =
+      coding && startsCodingTask(task) ? parseGitHubReference(task.text) : undefined;
     const { ref, memberId, id } = task;
     const trigger = task.trigger && (await this.withViewedChannel(task.trigger));
     const routed = trigger ? { ...task, trigger } : task;

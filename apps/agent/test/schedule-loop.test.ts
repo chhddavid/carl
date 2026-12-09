@@ -54,6 +54,9 @@ beforeEach(() => {
   network.use(
     http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
       const { method } = params;
+      // Carl's own identity lookup is not part of what these tests count.
+      if (method === "auth.test")
+        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
       const body = await request.formData();
       slackCalls.push({ method, body });
       if (method === "users.info") {
@@ -374,7 +377,6 @@ it("passes draftless follow-ups and ordinary messages starting with every to the
   for (const [index, text] of ["confirm", "cancel", ordinary].entries()) {
     expect(JSON.stringify(model.doStreamCalls[index]?.prompt)).toContain(text);
   }
-  expect(slackCalls.some(({ method }) => method === "users.info")).toBe(false);
 });
 
 it("limits schedule lists by creator and channel and falls back when Slack profiles fail", async () => {
