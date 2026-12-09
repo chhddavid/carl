@@ -65,7 +65,8 @@ type Charge = z.output<typeof charge>;
 const candidates = z.array(z.object({ orgId: orgIdSchema }));
 const customer = z.object({ stripeCustomerId: z.string().min(1).nullable() });
 const checkoutCard = z.object({
-  setup_future_usage: z.literal("off_session").nullish(),
+  // Set only when an owner or admin paid, so a member's card never becomes the saved one.
+  setup_future_usage: z.literal("off_session"),
   payment_method: z.object({
     id: z.string().min(1),
     type: z.literal("card"),

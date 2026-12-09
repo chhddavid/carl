@@ -1,4 +1,4 @@
-import { CREDIT_PACKS } from "@carl/config";
+import { isValidTopUp } from "@carl/config";
 import { UpstreamError, ValidationError, formatUsd } from "@carl/core";
 import type { MicroUsd, OrgId } from "@carl/core";
 import { checkoutAttempts, orgs } from "@carl/db";
@@ -17,6 +17,8 @@ interface Checkout {
   readonly ipCountry: string | null;
   /** Told when the audit row could not be written after the session was created. */
   readonly onAuditError?: (error: unknown) => void;
+  /** Only an owner or admin may replace the card that auto top-up charges. */
+  readonly saveCard: boolean;
 }
 
 export type CheckoutResult =
@@ -59,10 +61,10 @@ export async function stripeCustomerDetails(
 export async function createCreditCheckout(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
-  { orgId, customerId, pack, successUrl, cancelUrl, ipCountry, onAuditError }: Checkout,
+  { orgId, customerId, pack, successUrl, cancelUrl, ipCountry, onAuditError, saveCard }: Checkout,
   now: () => number = Date.now,
 ): Promise<CheckoutResult> {
-  if (!CREDIT_PACKS.includes(pack)) throw new ValidationError("Invalid credit pack");
+  if (!isValidTopUp(pack)) throw new ValidationError("Invalid credit amount");
   const country = normalizeCountryCode(ipCountry);
   const record = (
     outcome: (typeof checkoutAttempts.$inferInsert)["outcome"],
@@ -120,7 +122,7 @@ export async function createCreditCheckout(
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       payment_intent_data: {
-        setup_future_usage: "off_session",
+        ...(saveCard ? { setup_future_usage: "off_session" as const } : {}),
         statement_descriptor_suffix: STATEMENT_DESCRIPTOR_SUFFIX,
         metadata,
       },

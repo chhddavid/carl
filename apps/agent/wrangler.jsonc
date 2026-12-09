@@ -54,13 +54,13 @@
       ],
       "vars": {
         "CARL_MODE": "hosted",
-        // Default hosted model: Gemini on the Gemini API (GOOGLE_GENERATIVE_AI_API_KEY as a secret).
-        // Admins can pick any priced model with a platform key in App Home. OpenAI models need
-        // OPENAI_API_KEY as a secret, and OPENAI_BASE_URL for an OpenAI-compatible host such as
-        // Azure OpenAI. Claude runs on Bedrock (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY, or
-        // AWS_BEARER_TOKEN_BEDROCK), also secrets.
+        // Default model: Gemini on the Gemini API (set GOOGLE_GENERATIVE_AI_API_KEY as a secret).
+        // Admins can pick any priced model with a platform key in App Home. OpenAI goes through
+        // the Azure OpenAI v1 endpoint below (OPENAI_API_KEY as a secret), and Claude runs on
+        // Bedrock (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY, or AWS_BEARER_TOKEN_BEDROCK).
         "MODEL_PROVIDER": "google",
         "MODEL_ID": "gemini-4-hydrogen",
+        "OPENAI_BASE_URL": "https://daniel-7228-resource.openai.azure.com/openai/v1",
         "MAX_OUTPUT_TOKENS": 4096,
         // Published hosted fee in basis points (20%). Keep it equal to apps/web.
         "CARL_FEE_BPS": "2000",

@@ -238,7 +238,7 @@ it("parses whole-dollar settings and explains every invalid field", () => {
   });
   expect(
     parseAutoTopUpInput({ enabled: false, threshold: 10, amount: "$1,000", monthlyCap: "2000" }),
-  ).toEqual({ amount: "Each top-up must be whole dollars from $10 to $500." });
+  ).toEqual({ amount: "Each top-up must be whole dollars from $5 to $500." });
   expect(
     parseAutoTopUpInput({ enabled: "", threshold: "50", amount: "25", monthlyCap: "20" }),
   ).toEqual({
@@ -249,8 +249,8 @@ it("parses whole-dollar settings and explains every invalid field", () => {
     parseAutoTopUpInput({ enabled: "off", threshold: "0", amount: "2.50", monthlyCap: "x" }),
   ).toEqual({
     threshold: "The balance threshold must be whole dollars from $1 to $500.",
-    amount: "Each top-up must be whole dollars from $10 to $500.",
-    monthlyCap: "The monthly limit must be whole dollars from $10 to $5000.",
+    amount: "Each top-up must be whole dollars from $5 to $500.",
+    monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
   });
   expect(() => parseAutoTopUpInput({ ...defaults, enabled: "maybe" })).toThrow(ValidationError);
 });
@@ -760,6 +760,26 @@ it("saves the card from a paid Checkout for later off-session charges", async ()
   const second = stripeCheckoutEvent({ eventId: "evt_nocard", orgId: other, sessionId: "cs_n" });
   await deliver({ ...second, data: { object: { ...second.data.object, payment_intent: "pi_o" } } });
   expect(await store.card(other)).toBeUndefined();
+
+  // A member's pack was not set up for off-session use, so it never replaces the saved card.
+  retrieve.mockResolvedValue({
+    id: "pi_member",
+    setup_future_usage: null,
+    payment_method: {
+      id: "pm_member",
+      type: "card",
+      card: { brand: "visa", last4: "1111", exp_month: 1, exp_year: 2033 },
+      billing_details: { address: { country: null } },
+    },
+  } as never);
+  const member = await seed("checkout-member", { card: null, settings: null });
+  const third = stripeCheckoutEvent({ eventId: "evt_member", orgId: member, sessionId: "cs_m" });
+  await deliver({
+    ...third,
+    data: { object: { ...third.data.object, payment_intent: "pi_member" } },
+  });
+  expect(await store.card(member)).toBeUndefined();
+  expect(await balanceOf(member)).toBe(microUsd(10_000_000));
 });
 
 it("takes back a refunded pack's credits once per refunded amount and stops auto top-up", async () => {

@@ -21,6 +21,7 @@ const checkout = {
   successUrl: "https://example.test/app?checkout=success",
   cancelUrl: "https://example.test/app?checkout=cancelled",
   ipCountry: "us",
+  saveCard: true,
 };
 const db = () => createDb(env.DB);
 
@@ -176,6 +177,24 @@ it("refuses a UAE IP or billing address before creating a session", async () => 
   }
 });
 
+it("does not save a member's card for auto top-up", async () => {
+  customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+    id: "cs_member",
+    url: "https://checkout.stripe.com/c/pay/member",
+  } as Stripe.Response<Stripe.Checkout.Session>);
+  try {
+    await createCreditCheckout(stripe, db(), { ...checkout, saveCard: false });
+    expect(create.mock.calls[0]?.[0]?.payment_intent_data).toEqual({
+      statement_descriptor_suffix: "HIRECARL.COM",
+      metadata: { org_id: org, product: "carl", ip_country: "US" },
+    });
+  } finally {
+    vi.restoreAllMocks();
+    await env.DB.prepare("DELETE FROM checkout_attempts").run();
+  }
+});
+
 it("rejects an unsupported pack and a missing Stripe URL", async () => {
   const retrieve = customerWith(null);
   const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
@@ -183,9 +202,9 @@ it("rejects an unsupported pack and a missing Stripe URL", async () => {
     url: null,
   } as Stripe.Response<Stripe.Checkout.Session>);
   try {
-    await expect(
-      createCreditCheckout(stripe, db(), { ...checkout, pack: usd(15) }),
-    ).rejects.toThrow(ValidationError);
+    await expect(createCreditCheckout(stripe, db(), { ...checkout, pack: usd(4) })).rejects.toThrow(
+      ValidationError,
+    );
     expect(create).not.toHaveBeenCalled();
     await expect(createCreditCheckout(stripe, db(), checkout)).rejects.toThrow(UpstreamError);
     expect(await attempts()).toEqual([]);
