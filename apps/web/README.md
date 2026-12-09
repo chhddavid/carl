@@ -19,10 +19,12 @@ Use Node 22.22 or newer. Install the workspace dependencies from the repository 
 2. Set `STRIPE_SECRET_KEY` to your test secret key. With the Stripe CLI signed into the same test environment, start the listener and copy the printed signing secret to `STRIPE_WEBHOOK_SECRET`.
 
    ```sh
-   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,charge.dispute.created --forward-to http://localhost:5173/webhooks/stripe
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,charge.dispute.created,invoice.paid,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted --forward-to http://localhost:5173/webhooks/stripe
    ```
 
-   A deployed endpoint (`https://hirecarl.com/webhooks/stripe`) must subscribe to the same six events. Without `payment_intent.succeeded` and `payment_intent.payment_failed`, auto top-up credits wait for the 10-minute reconcile and failed cards are noticed late. Without `charge.refunded` and `charge.dispute.created`, refunds and disputes never take credits back.
+   A deployed endpoint (`https://hirecarl.com/webhooks/stripe`) must subscribe to the same ten events. Without `invoice.paid` and the three `customer.subscription.*` events, the plan never grants its monthly credits and its status goes stale. Without `payment_intent.succeeded` and `payment_intent.payment_failed`, auto top-up credits wait for the 10-minute reconcile and failed cards are noticed late. Without `charge.refunded` and `charge.dispute.created`, refunds and disputes never take credits back.
+
+   To sell the plan, create a $39 monthly Price in the same test environment and set `STRIPE_PLAN_PRICE_ID` to its ID (`price_...`). The code never creates Stripe objects.
 
    Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (hosted production uses `2000`, a 20% fee) in both Workers.
 

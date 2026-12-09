@@ -238,7 +238,7 @@ it("parses whole-dollar settings and explains every invalid field", () => {
   });
   expect(
     parseAutoTopUpInput({ enabled: false, threshold: 10, amount: "$1,000", monthlyCap: "2000" }),
-  ).toEqual({ amount: "Each top-up must be whole dollars from $5 to $500." });
+  ).toEqual({ amount: "Each top-up must be whole dollars from $10 to $500." });
   expect(
     parseAutoTopUpInput({ enabled: "", threshold: "50", amount: "25", monthlyCap: "20" }),
   ).toEqual({
@@ -249,8 +249,8 @@ it("parses whole-dollar settings and explains every invalid field", () => {
     parseAutoTopUpInput({ enabled: "off", threshold: "0", amount: "2.50", monthlyCap: "x" }),
   ).toEqual({
     threshold: "The balance threshold must be whole dollars from $1 to $500.",
-    amount: "Each top-up must be whole dollars from $5 to $500.",
-    monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
+    amount: "Each top-up must be whole dollars from $10 to $500.",
+    monthlyCap: "The monthly limit must be whole dollars from $10 to $5000.",
   });
   expect(() => parseAutoTopUpInput({ ...defaults, enabled: "maybe" })).toThrow(ValidationError);
 });

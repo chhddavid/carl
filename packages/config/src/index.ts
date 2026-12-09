@@ -5,7 +5,10 @@ import { z } from "zod";
 const mode = z.enum(["selfhost", "hosted"]).default("selfhost");
 export type CarlMode = z.output<typeof mode>;
 
-export const MINIMUM_TOP_UP = usd(5);
+/** The hosted plan: one price per workspace per month, all of it granted as included credits. */
+export const PLAN_PRICE = usd(39);
+export const PLAN_INCLUDED_CREDITS = usd(39);
+export const MINIMUM_TOP_UP = usd(10);
 export const MAXIMUM_TOP_UP = usd(500);
 export const CREDIT_PACKS = Object.freeze([usd(10), usd(25), usd(50)]);
 
@@ -253,6 +256,13 @@ const agentEnv = z.intersection(
 const stripeEnv = z.object({
   STRIPE_SECRET_KEY: secret,
   STRIPE_WEBHOOK_SECRET: secret,
+  // The monthly plan's Stripe Price. Without it the plan cannot be bought.
+  STRIPE_PLAN_PRICE_ID: optionalSecret.pipe(
+    z
+      .string()
+      .regex(/^price_\w+$/)
+      .optional(),
+  ),
   CARL_FEE_BPS: feeBps,
 });
 

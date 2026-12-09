@@ -131,6 +131,10 @@ export const checkoutAttempts = sqliteTable(
       .notNull()
       .references(() => orgs.id),
     pack: integer("pack_micro_usd").notNull(),
+    // A credit top-up or the monthly plan; `pack` is the amount charged either way.
+    kind: text("kind", { enum: ["credits", "plan"] })
+      .notNull()
+      .default("credits"),
     ipCountry: text("ip_country"),
     billingCountry: text("billing_country"),
     outcome: text("outcome", {
@@ -216,4 +220,37 @@ export const autoTopUpCharges = sqliteTable(
       .where(sql`${table.status} = 'pending'`),
     index("auto_top_up_charges_org_month").on(table.orgId, table.month),
   ],
+);
+
+// One row per Stripe subscription of the hosted plan. Webhooks keep it current; the newest
+// Stripe event wins. A subscription refused for a blocked billing country keeps that country.
+export const subscriptions = sqliteTable(
+  "subscriptions",
+  {
+    stripeSubscriptionId: text("stripe_subscription_id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    stripeCustomerId: text("stripe_customer_id").notNull(),
+    status: text("status", {
+      enum: [
+        "incomplete",
+        "incomplete_expired",
+        "trialing",
+        "active",
+        "past_due",
+        "canceled",
+        "unpaid",
+        "paused",
+      ],
+    }).notNull(),
+    // End of the paid period in epoch milliseconds; Carl works until then even after a cancel.
+    currentPeriodEnd: integer("current_period_end"),
+    cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull(),
+    blockedCountry: text("blocked_country"),
+    // Stripe event time in epoch seconds of the newest event applied.
+    eventCreated: integer("event_created").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("subscriptions_org_id").on(table.orgId)],
 );

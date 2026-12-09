@@ -4,6 +4,8 @@ import Stripe from "stripe";
 import { z } from "zod";
 import { STRIPE_PRODUCT_TAG } from "./checkout.js";
 import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
+import { PLAN_WEBHOOK_EVENTS } from "./plan.js";
+import type { PlanBilling } from "./plan.js";
 import { REVERSAL_EVENTS } from "./reversal.js";
 import type { ReversalEvent } from "./reversal.js";
 
@@ -42,6 +44,8 @@ interface WebhookDependencies {
   readonly webhookSecret: string;
   readonly credit: (orgId: OrgId, payment: StripeTopUp) => Promise<void>;
   readonly autoTopUp?: AutoTopUpEvents;
+  /** The hosted plan: subscription state and each paid cycle's included credits. */
+  readonly plan?: Pick<PlanBilling, "handle">;
   /** Refunds and disputes on Carl payments take their credits back. */
   readonly reversals?: { handle(type: ReversalEvent, object: unknown): Promise<void> };
   readonly logger?: Pick<Logger, "error">;
@@ -57,9 +61,12 @@ export function intentTopUp(eventId: string, intent: AutoTopUpIntent): StripeTop
 }
 
 const reversalEvent = z.enum(REVERSAL_EVENTS);
+const planEvent = z.enum(PLAN_WEBHOOK_EVENTS);
+const subscriptionMode = z.object({ mode: z.literal("subscription") });
 const eventEnvelope = z.object({
   id: z.string().min(1),
   type: z.string(),
+  created: z.int().nonnegative().optional(),
   data: z.object({ object: z.unknown() }),
 });
 // The Stripe account is shared with other products, whose sessions reach this
@@ -196,7 +203,12 @@ export async function handleStripeWebhook(
   const parsed = eventEnvelope.safeParse(event);
   if (!parsed.success) return new Response("Invalid event", { status: 400 });
   const { id, type, data } = parsed.data;
+  const planEventData = { id, type, created: parsed.data.created ?? Math.floor(Date.now() / 1000) };
 
+  if (planEvent.safeParse(type).success) {
+    await deps.plan?.handle(planEventData, data.object);
+    return new Response("OK");
+  }
   if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
     return handleAutoTopUpIntent(id, type, data.object, deps);
   }
@@ -210,6 +222,11 @@ export async function handleStripeWebhook(
     type === "checkout.session.async_payment_succeeded"
   ) {
     if (!carlSession.safeParse(data.object).success) return new Response("OK");
+    if (subscriptionMode.safeParse(data.object).success) {
+      // A plan Checkout is never a credit pack: only its billing country is checked here.
+      await deps.plan?.handle(planEventData, data.object);
+      return new Response("OK");
+    }
     const status = paymentStatus.safeParse(data.object);
     if (!status.success) return new Response("Invalid checkout session", { status: 400 });
     if (status.data.payment_status === "paid") {

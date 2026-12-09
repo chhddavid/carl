@@ -2,7 +2,13 @@ import { D1LedgerRepository } from "@carl/billing";
 import { parseWebEnv } from "@carl/config";
 import { microUsd, orgId } from "@carl/core";
 import { createDb } from "@carl/db";
-import { signStripeWebhook } from "@carl/testing";
+import {
+  signStripeWebhook,
+  stripeInvoiceEvent,
+  stripePlanCheckoutEvent,
+  stripeSubscription,
+  stripeSubscriptionEvent,
+} from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -397,7 +403,7 @@ it("accepts any whole-dollar custom amount in range and keeps the UAE block", as
     }),
   );
 
-  for (const bad of ["4", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
+  for (const bad of ["4", "9", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
     expect((await startCustomCheckout(cookie, bad)).headers.get("Location")).toBe(
       "/app?error=amount",
     );
@@ -410,13 +416,13 @@ it("accepts any whole-dollar custom amount in range and keeps the UAE block", as
   expect(both.headers.get("Location")).toBe("/app?error=amount");
   expect(amounts).toEqual([]);
 
-  for (const ok of ["5", "37", "500"]) {
+  for (const ok of ["10", "37", "500"]) {
     const response = await startCustomCheckout(cookie, ok);
     expect(response.headers.get("Location")).toMatch(
       /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_custom_/,
     );
   }
-  expect(amounts).toEqual(["500", "3700", "50000"]);
+  expect(amounts).toEqual(["1000", "3700", "50000"]);
 
   expect((await startCustomCheckout(cookie, "37", "AE")).headers.get("Location")).toBe(
     "/app?error=region",
@@ -1225,4 +1231,142 @@ it("keeps the saved card when Stripe cannot detach it, so removal can be retried
   failing = false;
   expect((await remove()).headers.get("Location")).toBe("/app?autotopup=card-removed");
   expect(await cards()).toEqual({ n: 0 });
+});
+
+function postForm(path: string, cookie: string, country = "US", requestOrigin = origin) {
+  return send(path, {
+    method: "POST",
+    headers: {
+      Origin: requestOrigin,
+      Cookie: cookie,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "cf-ipcountry": country,
+    },
+    body: "",
+  });
+}
+
+async function deliverEvent(payload: object) {
+  const delivery = await signStripeWebhook(`${origin}${webhookPath}`, payload, "whsec_fixture");
+  expect((await app.fetch(delivery, env)).status).toBe(200);
+}
+
+it("sells the plan through subscription Checkout, grants on the paid invoice and shows it", async () => {
+  const { cookie, org } = await signIn("Plan");
+  let address: { country: string } | null = null;
+  const prices: (string | null)[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () =>
+      HttpResponse.json({ id: "cus_plan_web" }),
+    ),
+    http.get("https://api.stripe.com/v1/customers/cus_plan_web", () =>
+      HttpResponse.json({ id: "cus_plan_web", object: "customer", address }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("mode")).toBe("subscription");
+      expect(fields.get("subscription_data[metadata][product]")).toBe("carl");
+      expect(fields.get("success_url")).toBe(`${origin}/app?plan=success`);
+      prices.push(fields.get("line_items[0][price]") as string | null);
+      return HttpResponse.json({
+        id: "cs_plan_web",
+        url: "https://checkout.stripe.com/c/pay/cs_plan_web",
+      });
+    }),
+    http.get("https://api.stripe.com/v1/subscriptions/sub_web", () =>
+      HttpResponse.json(stripeSubscription({ id: "sub_web", customerId: "cus_plan_web" })),
+    ),
+    http.post("https://api.stripe.com/v1/billing_portal/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("customer")).toBe("cus_plan_web");
+      expect(fields.get("return_url")).toBe(`${origin}/app`);
+      return HttpResponse.json({ url: "https://billing.stripe.com/p/session/web" });
+    }),
+  );
+
+  expect((await postForm("/billing/plan/checkout", cookie, "US", "https://evil.test")).status).toBe(
+    403,
+  );
+  expect((await postForm("/billing/plan/checkout", cookie, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  address = { country: "AE" };
+  expect((await postForm("/billing/plan/checkout", cookie, "GB")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  address = null;
+  const started = await postForm("/billing/plan/checkout", cookie);
+  expect(started.status).toBe(303);
+  expect(started.headers.get("Location")).toBe("https://checkout.stripe.com/c/pay/cs_plan_web");
+  expect(prices).toEqual(["price_fixture_plan"]);
+
+  const services = webServices(env, Date.now);
+  const before = await appPage(
+    new Request(`${origin}/app`, { headers: { Cookie: cookie } }),
+    services,
+  );
+  if (before instanceof Response) throw new Error("Expected dashboard data");
+  expect(before.active?.plan.state).toBe("none");
+  expect(before.active?.planAvailable).toBe(true);
+
+  const invoice = stripeInvoiceEvent({
+    eventId: "evt_plan_inv",
+    invoiceId: "in_web",
+    customerId: "cus_plan_web",
+    subscriptionId: "sub_web",
+  });
+  await deliverEvent(invoice);
+  await deliverEvent(invoice);
+  await deliverEvent(
+    stripeSubscriptionEvent(
+      "customer.subscription.updated",
+      stripeSubscription({ id: "sub_web", customerId: "cus_plan_web", cancelAtPeriodEnd: true }),
+      { eventId: "evt_plan_sub" },
+    ),
+  );
+  await deliverEvent(
+    stripePlanCheckoutEvent({
+      eventId: "evt_plan_cs",
+      sessionId: "cs_plan_web",
+      customerId: "cus_plan_web",
+      subscriptionId: "sub_web",
+      invoiceId: "in_web",
+      country: "NL",
+    }),
+  );
+
+  const page = await appPage(
+    new Request(`${origin}/app`, { headers: { Cookie: cookie } }),
+    services,
+  );
+  if (page instanceof Response) throw new Error("Expected dashboard data");
+  expect(page.active?.credits).toEqual({ included: 39_000_000, purchased: 0, total: 39_000_000 });
+  expect(page.active?.plan).toMatchObject({ state: "active", cancelsAtPeriodEnd: true });
+  expect(await new D1LedgerRepository(env.DB).balance(org)).toBe(39_000_000);
+
+  expect((await postForm("/billing/plan/checkout", cookie)).headers.get("Location")).toBe(
+    "/app?error=plan-active",
+  );
+  const portal = await postForm("/billing/plan/portal", cookie);
+  expect(portal.headers.get("Location")).toBe("https://billing.stripe.com/p/session/web");
+});
+
+it("keeps the plan routes owner-only and off when no price is configured", async () => {
+  const { cookie } = await signIn("PlanOff");
+  const anonymous = await postForm("/billing/plan/checkout", "");
+  expect(anonymous.headers.get("Location")).toBe("/");
+  const off = { ...env, STRIPE_PLAN_PRICE_ID: "" };
+  const response = await app.fetch(
+    new Request(`${origin}/billing/plan/checkout`, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Cookie: cookie,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "",
+    }),
+    off,
+  );
+  expect(response.headers.get("Location")).toBe("/app?error=plan-unavailable");
 });

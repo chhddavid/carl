@@ -1,5 +1,7 @@
 import {
   createCreditCheckout,
+  createPlanCheckout,
+  createPlanPortal,
   detachCard,
   ensureStripeCustomer,
   isBlockedCheckoutCountry,
@@ -8,6 +10,7 @@ import {
 } from "@carl/billing";
 import { CREDIT_PACKS, isValidTopUp } from "@carl/config";
 import { ConfigError, microUsd } from "@carl/core";
+import type { OrgId } from "@carl/core";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { secureHeaders } from "hono/secure-headers";
@@ -70,6 +73,47 @@ async function billingForm(context: Context<WebEnv>, invalid: string) {
   return { session: { ...session, org }, fields: await context.req.raw.formData() };
 }
 
+/** Like `billingForm`, for changes only organization owners and admins may make. */
+async function adminForm(context: Context<WebEnv>, invalid: string) {
+  const form = await billingForm(context, invalid);
+  if (form instanceof Response) return form;
+  if (!form.session.org.canInstall) return context.redirect("/app?error=not-allowed", 303);
+  return form;
+}
+
+/** The arguments of a Checkout for the organization, with the visitor's verified country. */
+async function stripeBilling(
+  context: Context<WebEnv>,
+  session: { readonly email: string; readonly org: { readonly id: OrgId } },
+  now: () => number,
+) {
+  const { db, stripe, config } = context.var.services();
+  const client = stripe();
+  const orgId = session.org.id;
+  const origin = config.BETTER_AUTH_URL;
+  const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
+  // Blocked and unknown countries are refused (and logged) before any Stripe customer exists.
+  const refused = ipCountry === null || isBlockedCheckoutCountry(ipCountry);
+  const customerId = refused ? "" : await ensureStripeCustomer(client, db, orgId, session.email);
+  return {
+    /** The arguments of a Checkout: where Stripe returns the visitor, and where they came from. */
+    checkout: <Fields extends object>(param: "checkout" | "plan", fields: Fields) =>
+      [
+        client,
+        db,
+        {
+          orgId,
+          customerId,
+          successUrl: `${origin}/app?${param}=success`,
+          cancelUrl: `${origin}/app?${param}=cancelled`,
+          ipCountry,
+          ...fields,
+        },
+        now,
+      ] as const,
+  };
+}
+
 export function createWebApp(deps: Dependencies) {
   const app = new Hono<WebEnv>();
 
@@ -112,47 +156,46 @@ export function createWebApp(deps: Dependencies) {
     const pack = requestedAmount(fields);
     if (pack === undefined) return context.redirect("/app?error=amount", 303);
 
-    const { db, stripe, config } = context.var.services();
-    const origin = config.BETTER_AUTH_URL;
-    const client = stripe();
-    const orgId = session.org.id;
-    const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
-    // Refuse blocked and unknown countries before any Stripe customer exists for them.
-    if (ipCountry === null || isBlockedCheckoutCountry(ipCountry)) {
-      await createCreditCheckout(
-        client,
-        db,
-        {
-          orgId,
-          customerId: "",
-          pack,
-          saveCard: false,
-          successUrl: origin,
-          cancelUrl: origin,
-          ipCountry,
-        },
-        deps.now,
-      );
-      return context.redirect("/app?error=region", 303);
-    }
-    const customerId = await ensureStripeCustomer(client, db, orgId, session.email);
+    const { checkout } = await stripeBilling(context, session, deps.now);
     const result = await createCreditCheckout(
-      client,
-      db,
-      {
-        orgId,
-        customerId,
+      ...checkout("checkout", {
         pack,
         saveCard: session.org.canInstall,
-        successUrl: `${origin}/app?checkout=success`,
-        cancelUrl: `${origin}/app?checkout=cancelled`,
-        ipCountry,
         onAuditError: logRequestError,
-      },
-      deps.now,
+      }),
     );
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
     return context.redirect(result.url, 303);
+  });
+
+  // The $39 plan: a subscription Checkout. Only owners and admins commit the workspace to it.
+  app.post("/billing/plan/checkout", async (context) => {
+    const form = await adminForm(context, "Invalid plan form");
+    if (form instanceof Response) return form;
+    const { session } = form;
+    const priceId = context.var.services().config.STRIPE_PLAN_PRICE_ID;
+    if (!priceId) return context.redirect("/app?error=plan-unavailable", 303);
+    const { checkout } = await stripeBilling(context, session, deps.now);
+    const result = await createPlanCheckout(...checkout("plan", { priceId }));
+    if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
+    if (result.kind === "already_active") return context.redirect("/app?error=plan-active", 303);
+    return context.redirect(result.url, 303);
+  });
+
+  // Stripe's hosted page to update the card or cancel. A cancelled plan works to period end.
+  app.post("/billing/plan/portal", async (context) => {
+    const form = await adminForm(context, "Invalid plan form");
+    if (form instanceof Response) return form;
+    const { db, stripe, config } = context.var.services();
+    const client = stripe();
+    const customerId = await ensureStripeCustomer(
+      client,
+      db,
+      form.session.org.id,
+      form.session.email,
+    );
+    const url = await createPlanPortal(client, customerId, `${config.BETTER_AUTH_URL}/app`);
+    return context.redirect(url, 303);
   });
 
   // Enabling is consent to unattended charges, so only organization owners and admins may.

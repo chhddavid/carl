@@ -1,0 +1,83 @@
+import { PLAN_PRICE } from "@carl/config";
+import { UpstreamError } from "@carl/core";
+import type { OrgId } from "@carl/core";
+import type { createDb } from "@carl/db";
+import type Stripe from "stripe";
+import { z } from "zod";
+import { STRIPE_PRODUCT_TAG, recordSession, screenCheckout } from "./checkout.js";
+import { planStatus } from "./plan-status.js";
+
+interface PlanCheckout {
+  readonly orgId: OrgId;
+  readonly customerId: string;
+  /** The monthly plan's Stripe Price, from config. */
+  readonly priceId: string;
+  readonly successUrl: string;
+  readonly cancelUrl: string;
+  readonly ipCountry: string | null;
+}
+
+export type PlanCheckoutResult =
+  | { readonly kind: "created"; readonly url: string }
+  | { readonly kind: "blocked"; readonly reason: "ip_country" | "billing_country" }
+  | { readonly kind: "already_active" };
+
+const checkoutUrl = z.url({ protocol: /^https$/ });
+
+/**
+ * Subscription Checkout for the hosted plan. Guarded like the credit Checkout: a blocked IP or
+ * billing country is refused before any session exists and every attempt is logged. A billing
+ * address only seen inside Checkout is caught by the webhook, which cancels and refunds.
+ */
+export async function createPlanCheckout(
+  stripe: Stripe,
+  db: ReturnType<typeof createDb>,
+  { orgId, customerId, priceId, successUrl, cancelUrl, ipCountry }: PlanCheckout,
+  now: () => number = Date.now,
+): Promise<PlanCheckoutResult> {
+  if ((await planStatus(db, orgId)).state === "active") return { kind: "already_active" };
+  const screened = await screenCheckout(
+    stripe,
+    db,
+    { orgId, customerId, ipCountry, kind: "plan", amount: PLAN_PRICE },
+    now,
+  );
+  if (screened.kind === "blocked") return screened;
+
+  const metadata = {
+    org_id: orgId,
+    product: STRIPE_PRODUCT_TAG,
+    ip_country: screened.country,
+  };
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      line_items: [{ price: priceId, quantity: 1 }],
+      client_reference_id: orgId,
+      customer: customerId,
+      billing_address_collection: "required",
+      customer_update: { address: "auto" },
+      subscription_data: { metadata },
+      metadata,
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+    },
+    { idempotencyKey: crypto.randomUUID() },
+  );
+  return recordSession(session, screened);
+}
+
+/** Stripe's hosted page where a customer updates the card or cancels (works to period end). */
+export async function createPlanPortal(
+  stripe: Stripe,
+  customerId: string,
+  returnUrl: string,
+): Promise<string> {
+  const session = await stripe.billingPortal.sessions.create({
+    customer: customerId,
+    return_url: returnUrl,
+  });
+  const url = checkoutUrl.safeParse(session.url);
+  if (!url.success) throw new UpstreamError("Stripe did not return a portal URL");
+  return url.data;
+}

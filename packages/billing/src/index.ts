@@ -10,3 +10,6 @@ export * from "./country.js";
 export * from "./auto-top-up.js";
 export * from "./auto-top-up-charge.js";
 export * from "./reversal.js";
+export * from "./plan.js";
+export * from "./plan-status.js";
+export * from "./plan-checkout.js";
