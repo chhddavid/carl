@@ -208,7 +208,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             />
           </svg>
         </a>
-        <h1>an ai coworker in your slack.</h1>
+        <h1>an ai employee in your slack.</h1>
         <p className="lede">
           {"tag "}
           <b className="at-l">@carl</b>
