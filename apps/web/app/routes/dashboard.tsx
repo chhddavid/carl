@@ -160,7 +160,11 @@ function Plan({
   plan,
   planAvailable,
   canInstall,
-}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall">) {
+  paying,
+}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall"> & {
+  /** Back from a paid Checkout whose webhook has not arrived: no second Start button. */
+  readonly paying: boolean;
+}) {
   const { state, status, periodEnd, cancelsAtPeriodEnd } = plan;
   const date = periodEnd === null ? undefined : renewalDate(periodEnd);
   let summary = `${wholeDollars(PLAN_PRICE)} a month per workspace. ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits are included each month.`;
@@ -196,7 +200,7 @@ function Plan({
           The last payment failed. Stripe is retrying it, and Carl keeps working meanwhile.
         </p>
       )}
-      {canInstall && state !== "active" && planAvailable && (
+      {canInstall && state !== "active" && planAvailable && !paying && (
         <form method="post" action="/billing/plan/checkout">
           <button className="btn accent" type="submit">
             {state === "none" ? "Start the plan" : "Start the plan again"}
@@ -449,6 +453,7 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
             plan={active.plan}
             planAvailable={active.planAvailable}
             canInstall={active.canInstall}
+            paying={plan === "success"}
           />
           <section id="credits" className="card" aria-labelledby="balance-title">
             <div className="card-head">

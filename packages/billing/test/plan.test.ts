@@ -89,6 +89,15 @@ function stripeKnows(sub: object, country: string | null = null) {
 
 const included = usd(39);
 
+/** What Stripe lists for the customer: its subscriptions and its open Checkout sessions. */
+function stripeLists(subscriptions: object[] = [], sessions: object[] = []) {
+  const listed = vi
+    .spyOn(stripe.subscriptions, "list")
+    .mockResolvedValue({ data: subscriptions } as never);
+  vi.spyOn(stripe.checkout.sessions, "list").mockResolvedValue({ data: sessions } as never);
+  return listed;
+}
+
 it("grants the plan's credits once per paid invoice and keeps the subscription current", async () => {
   expect(PLAN_INCLUDED_CREDITS).toBe(included);
   const { org, customer } = await seed("plan-grant", 10);
@@ -544,6 +553,7 @@ async function attempts(org: OrgId) {
 
 it("opens a subscription Checkout for the configured price and logs the attempt", async () => {
   const { org } = await seed("plan-checkout");
+  stripeLists();
   vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({
     id: "cus",
     address: { country: "DE" },
@@ -618,6 +628,59 @@ it("refuses a UAE IP or billing country before any session, and a second plan", 
   expect(await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).toEqual({
     kind: "already_active",
   });
+});
+
+it("asks Stripe before a second plan: a live subscription refuses, an open Checkout resumes", async () => {
+  const { org, customer } = await seed("plan-checkout-pending");
+  vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({
+    id: "cus",
+    address: { country: "DE" },
+  } as never);
+  const create = vi.spyOn(stripe.checkout.sessions, "create");
+
+  // Paid, but the webhook has not arrived: the database still shows no plan.
+  const listed = stripeLists([stripeSubscription({ id: "sub_paid", customerId: customer })]);
+  expect(await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).toEqual({
+    kind: "already_active",
+  });
+  expect(listed).toHaveBeenCalledWith({
+    customer: checkout.customerId,
+    status: "all",
+    limit: 100,
+  });
+
+  // Matched by price when the metadata is missing.
+  stripeLists([stripeSubscription({ id: "sub_price", customerId: customer, product: null })]);
+  expect((await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).kind).toBe(
+    "already_active",
+  );
+
+  const open = "https://checkout.stripe.com/c/pay/cs_open";
+  stripeLists(
+    [
+      stripeSubscription({ id: "sub_old", customerId: customer, status: "canceled" }),
+      stripeSubscription({
+        id: "sub_other",
+        customerId: customer,
+        product: "other",
+        priceId: "price_x",
+      }),
+    ],
+    [
+      {
+        id: "cs_pack",
+        mode: "payment",
+        url: "https://checkout.stripe.com/c/pay/cs_pack",
+        metadata: { product: "carl" },
+      },
+      { id: "cs_open", mode: "subscription", url: open, metadata: { product: "carl" } },
+    ],
+  );
+  expect(await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).toEqual({
+    kind: "created",
+    url: open,
+  });
+  expect(create).not.toHaveBeenCalled();
 });
 
 it("opens Stripe's billing portal", async () => {
