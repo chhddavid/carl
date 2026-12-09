@@ -78,3 +78,7 @@ pnpm deploy:hosted agent
 ```
 
 Each command writes `wrangler.hosted.jsonc` next to the app's config, applies pending D1 migrations, then uploads and deploys a new version. Add `--dry-run` to check the bindings without deploying. Set secrets with `wrangler secret put` against the hosted Worker name.
+
+The agent's coding jobs use their own queue. Create it once before the first deploy that includes it: `npx wrangler queues create carl-hosted-coding-jobs && npx wrangler queues create carl-hosted-coding-jobs-dlq`.
+
+**Pause hosted Carl** (new tasks get a "paused, nothing was charged" note, running tasks finish, learning stops): `echo 1 | npx wrangler secret put CARL_PAUSED --name <agent Worker name>`; resume with `npx wrangler secret delete CARL_PAUSED --name <agent Worker name>`.

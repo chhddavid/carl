@@ -90,8 +90,14 @@
           { "name": "CODE_SANDBOX", "class_name": "CodeSandbox" },
         ],
       },
+      // Coding jobs hold a consumer for up to 12 minutes, so they get their own queue and
+      // consumers and can't starve chat replies. Create both queues before the first deploy:
+      // wrangler queues create carl-hosted-coding-jobs (and carl-hosted-coding-jobs-dlq).
       "queues": {
-        "producers": [{ "binding": "CARL_JOBS", "queue": "carl-hosted-jobs" }],
+        "producers": [
+          { "binding": "CARL_JOBS", "queue": "carl-hosted-jobs" },
+          { "binding": "CARL_CODING_JOBS", "queue": "carl-hosted-coding-jobs" },
+        ],
         "consumers": [
           {
             "queue": "carl-hosted-jobs",
@@ -99,6 +105,14 @@
             "max_batch_timeout": 1,
             "max_retries": 2,
             "dead_letter_queue": "carl-hosted-jobs-dlq",
+          },
+          {
+            "queue": "carl-hosted-coding-jobs",
+            // One job per invocation, so a long job never holds up another.
+            "max_batch_size": 1,
+            "max_batch_timeout": 1,
+            "max_retries": 2,
+            "dead_letter_queue": "carl-hosted-coding-jobs-dlq",
           },
         ],
       },

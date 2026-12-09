@@ -73,6 +73,7 @@ import { workspaceAdmins } from "./wiring/admins.js";
 import { agentConfig, agentLogger } from "./wiring/config.js";
 import { selfHostGeneration } from "./wiring/knowledge-install.js";
 import { modeServices } from "./wiring/mode.js";
+import { carlPaused } from "./pause.js";
 import { bedrockCredentials } from "./wiring/model.js";
 import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
 import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
@@ -232,6 +233,7 @@ export class WorkspaceAgent extends Agent<Env> {
         storage,
         logger,
         workspaceId: account,
+        paused: () => carlPaused(this.env),
         models: mode.models(),
         spec: { provider: config.MODEL_PROVIDER, id: config.KNOWLEDGE_MODEL_ID ?? config.MODEL_ID },
         // On its own key a workspace learns on that key, never on Carl's keys or credits.

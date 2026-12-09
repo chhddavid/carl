@@ -34,6 +34,8 @@ export interface TaskDependencies extends StoppedBilling {
   readonly models: ModelKeyProvider;
   readonly telemetry: Telemetry;
   readonly clock: () => number;
+  /** Waits between retries when the provider is busy. Defaults to a timer; tests pass their own. */
+  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly topUpUrl?: string;
   readonly recall?: (ref: ThreadRef, request: string) => Promise<readonly string[]>;
 }
