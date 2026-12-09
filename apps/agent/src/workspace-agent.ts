@@ -85,6 +85,7 @@ import {
   memoryDeletion,
   modelChange,
   modelKeyChange,
+  modelKeyRemoval,
 } from "./workspace-home.js";
 import { WorkspaceLedger } from "./workspace-ledger.js";
 import {
@@ -313,6 +314,7 @@ export class WorkspaceAgent extends Agent<Env> {
         currentOrg: async () => (await mode.credentials(account)).orgId,
         access: mode.access,
         sandboxDailyCap: config.CARL_MODE === "hosted" ? config.BYOK_SANDBOX_DAILY_CAP : undefined,
+        feeBps: config.CARL_MODE === "hosted" ? config.CARL_FEE_BPS : undefined,
         logger,
       }),
     };
@@ -900,6 +902,12 @@ export class WorkspaceAgent extends Agent<Env> {
   saveModelKey(change: z.input<typeof modelKeyChange>) {
     const parsed = modelKeyChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.saveKey(parsed);
+  }
+
+  /** Returns only whether a saved key was removed. */
+  removeModelKey(removal: z.input<typeof modelKeyRemoval>) {
+    const parsed = modelKeyRemoval.parse(removal);
+    return this.settingsFor(parsed.workspaceId).home.removeKey(parsed);
   }
 
   deleteMemoryFact(deletion: z.input<typeof memoryDeletion>) {

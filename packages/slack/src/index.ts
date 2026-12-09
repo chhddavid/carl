@@ -9,11 +9,17 @@ export { escapeSlack } from "./escape.js";
 export { parseSlackEvent } from "./events.js";
 export { autoTopUpModal } from "./home/auto-top-up.js";
 export { HOME_ACTIONS, HOME_INPUTS, HOME_MODALS } from "./home/ids.js";
-export { defaultLimitModal, memberLimitModal, modelKeyModal, noticeModal } from "./home/modals.js";
+export {
+  defaultLimitModal,
+  memberLimitModal,
+  modelKeyModal,
+  noticeModal,
+  readKeyModalMetadata,
+} from "./home/modals.js";
 export { MAX_HOME_FACTS } from "./home/memory.js";
 export { MAX_HOME_RECEIPTS } from "./home/receipts.js";
 export { modelOptionValue } from "./home/model.js";
-export type { AutoTopUpHome, HomeState, KeyProvider } from "./home/types.js";
+export type { AutoTopUpHome, HomeState, KeyProvider, ModelOption } from "./home/types.js";
 export { D1SlackInstallations } from "./installations.js";
 export { BOT_SCOPES, exchangeInstallCode, slackAppId, slackInstallUrl } from "./oauth.js";
 export { SlackChatPlatform } from "./platform.js";

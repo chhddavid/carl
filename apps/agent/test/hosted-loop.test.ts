@@ -402,9 +402,19 @@ hostedIt("offers only paid models and never shows Carl's own keys in hosted App 
     "unset",
     "unset",
     "unset",
+    "unset",
   ]);
+  // On Carl's AI each model shows its price per million tokens with Carl's fee on top.
+  expect(state.model.feeBps).toBe(1_000);
+  expect(
+    state.model.options.find(
+      ({ provider, id }) => provider === "anthropic" && id === "claude-haiku-5-5",
+    )?.price,
+  ).toEqual({ input: microUsd(110_000), output: microUsd(550_000) });
   expect(state.receipts).toEqual([]);
-  expect(state.model.options).toContainEqual({ provider: "anthropic", id: "claude-haiku-5-5" });
+  expect(state.model.options).toContainEqual(
+    expect.objectContaining({ provider: "anthropic", id: "claude-haiku-5-5" }),
+  );
   expect(state.model.options.some(({ id }) => id.endsWith(":free"))).toBe(false);
   // A saved key is sealed but unused until the workspace switches to its own key.
   const input = { provider: "anthropic" as const, key: `sk-ant-${"k".repeat(30)}` };
@@ -1402,12 +1412,53 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
   expect(await ledger.balance(org)).toBe(0);
 });
 
+const geminiKey = `AIza${"g".repeat(35)}`;
+
+/** Key checks list models, a free call; these answer them without the network. */
+function useKeyChecks() {
+  const checked: string[] = [];
+  network.use(
+    http.get("https://generativelanguage.googleapis.com/v1beta/models", ({ request }) => {
+      checked.push("google");
+      return request.headers.get("x-goog-api-key") === geminiKey
+        ? HttpResponse.json({ models: [] })
+        : HttpResponse.json({ error: { status: "INVALID_ARGUMENT" } }, { status: 400 });
+    }),
+    http.get("https://api.anthropic.com/v1/models", ({ request }) => {
+      checked.push("anthropic");
+      return request.headers.get("x-api-key") === ownKey
+        ? HttpResponse.json({ data: [] })
+        : HttpResponse.json({ type: "error" }, { status: 401 });
+    }),
+  );
+  return checked;
+}
+
+function keySubmission(metadata: string, key: string, provider?: string) {
+  return {
+    type: "view_submission",
+    view: {
+      callback_id: "home:key:submit",
+      private_metadata: metadata,
+      state: {
+        values: {
+          key: { key: { type: "plain_text_input", value: key } },
+          ...(provider && {
+            provider: { provider: { type: "static_select", selected_option: { value: provider } } },
+          }),
+        },
+      },
+    },
+  };
+}
+
 hostedIt(
-  "asks for a key in a modal instead of switching without one, and only for admins",
+  "opens the add-key step when an admin picks their own key with none saved, then switches",
   async () => {
     const team = workspaceId.parse("T_ai_mode_ui");
     const org = orgId.parse("ai-mode-ui");
     await seed(team, org);
+    const checked = useKeyChecks();
     const switchTo = (mode: string, user = member) =>
       interact(team, {
         type: "block_actions",
@@ -1419,24 +1470,130 @@ hostedIt(
     expect((await switchTo("own")).status).toBe(200);
     const opened = requests.find(({ method }) => method === "views.open")?.body.get("view");
     expect(JSON.parse(typeof opened === "string" ? opened : "{}")).toMatchObject({
-      title: { text: "Save a key first" },
+      title: { text: "Add a key" },
+      private_metadata: "|own",
     });
     const access = new HostedAccess(hostedDb());
     expect(await access.ownKey(org)).toBe(false);
 
-    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
-    await workspace.saveModelKey({
-      workspaceId: team,
-      setBy: member,
-      input: { provider: "anthropic", key: ownKey },
+    // A typo is caught by the provider before anything is saved or switched.
+    const typo = await interact(
+      team,
+      keySubmission("|own", `sk-ant-${"x".repeat(30)}`, "anthropic"),
+    );
+    expect(await typo.json()).toEqual({
+      response_action: "errors",
+      errors: {
+        key: "That key didn't work. Check it in the Anthropic console and paste it again.",
+      },
     });
-    expect((await switchTo("own")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(false);
+
+    // A working key saves and switches in one step.
+    const saved = await interact(team, keySubmission("|own", ownKey, "anthropic"));
+    expect(await saved.text()).toBe("");
+    expect(checked).toEqual(["anthropic", "anthropic"]);
     expect(await access.ownKey(org)).toBe(true);
+
     // A member who is not an admin changes nothing.
     expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
     expect(await access.ownKey(org)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
     expect(await access.ownKey(org)).toBe(false);
+    // With a key saved, the switch just works.
+    expect((await switchTo("own")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(true);
+  },
+);
+
+function useGeminiEndpoint() {
+  let calls = 0;
+  network.use(
+    http.post(
+      /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-4-carbon:/,
+      ({ request }) => {
+        calls++;
+        expect(request.headers.get("x-goog-api-key")).toBe(geminiKey);
+        const chunk = {
+          candidates: [
+            { content: { role: "model", parts: [{ text: "Done." }] }, finishReason: "STOP" },
+          ],
+          usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 2, totalTokenCount: 11 },
+        };
+        if (request.url.includes("streamGenerateContent")) {
+          return new HttpResponse(`data: ${JSON.stringify(chunk)}\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        return HttpResponse.json(chunk);
+      },
+    ),
+  );
+  return () => calls;
+}
+
+hostedIt(
+  "runs a Gemini key end to end: checked, saved, offered, used and receipted at $0",
+  async () => {
+    const team = workspaceId.parse("T_gemini_key");
+    const org = orgId.parse("gemini-key");
+    await seed(team, org);
+    const checked = useKeyChecks();
+    const geminiCalls = useGeminiEndpoint();
+
+    const wrong = await interact(team, keySubmission("google", `AIza${"x".repeat(35)}`));
+    expect(await wrong.json()).toEqual({
+      response_action: "errors",
+      errors: { key: "That key didn't work. Check it in the Google AI Studio and paste it again." },
+    });
+    expect((await interact(team, keySubmission("google|own", geminiKey))).status).toBe(200);
+    expect(checked).toEqual(["google", "google"]);
+
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    const home = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(home.aiMode?.mode).toBe("own");
+    expect(home.modelKeys?.providers).toContainEqual({ provider: "google", status: "stored" });
+    expect(home.model.options.length).toBeGreaterThan(0);
+    expect(home.model.options.every(({ provider }) => provider === "google")).toBe(true);
+    expect(home.model.options.some(({ price }) => price !== undefined)).toBe(false);
+    expect(
+      await workspace.setDefaultModel({
+        workspaceId: team,
+        setBy: member,
+        value: "google:gemini-4-carbon",
+      }),
+    ).toBe(true);
+    expect(await workspace.threadModel(team)).toMatchObject({
+      model: { provider: "google", id: "gemini-4-carbon" },
+      keys: { google: geminiKey },
+      ownKey: true,
+    });
+
+    await mention(team, "Ev_gemini_key");
+    expect(modelCalls).toBe(0);
+    expect(geminiCalls()).toBeGreaterThan(0);
+    expect(requests.at(-1)?.body.get("text")).toBe(
+      ["*Receipt for this task.* Only you can see this.", "Model: your key", "*Total: $0.00*"].join(
+        "\n",
+      ),
+    );
+
+    // Removing the last key puts the workspace back on Carl's AI instead of leaving it stuck.
+    const removed = await interact(team, {
+      type: "block_actions",
+      trigger_id: "1.2.trigger",
+      actions: [{ action_id: "home:key:remove", value: "google" }],
+      view: { type: "home" },
+    });
+    expect(removed.status).toBe(200);
+    const after = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(after.aiMode?.mode).toBe("credits");
+    expect(after.modelKeys?.providers.every(({ status }) => status === "unset")).toBe(true);
+    expect(await workspace.threadModel(team)).toEqual({
+      model: undefined,
+      keys: {},
+      ownKey: false,
+    });
   },
 );
 

@@ -3,8 +3,9 @@ import { autoTopUpSection } from "./auto-top-up.js";
 import { connectionsSection } from "./connections.js";
 import { introSection } from "./intro.js";
 import type { HomeLearning } from "./intro.js";
+import { modelKeySection } from "./keys.js";
 import { memorySection } from "./memory.js";
-import { modelKeySection, modelSection } from "./model.js";
+import { modelSection } from "./model.js";
 import { receiptsSection } from "./receipts.js";
 import { spendSection } from "./spend.js";
 import type { HomeState } from "./types.js";
@@ -18,13 +19,14 @@ export function homeSections(
   learning?: HomeLearning,
 ): HomeSection[] {
   const { isAdmin, aiMode, modelKeys } = state;
-  const hasKey = modelKeys?.providers.some(({ status }) => status === "stored") ?? false;
+  // Self-host models always run on the deployment's own keys.
+  const ownKeys = aiMode === undefined || aiMode.mode === "own";
   const sections = [
     introSection(mascotUrl, learning),
-    ...(aiMode ? [aiModeSection(aiMode, isAdmin, hasKey)] : []),
-    modelSection(state.model, isAdmin),
-    // On hosted, keys only matter to the admins who can switch to their own.
-    ...(modelKeys && (!aiMode || isAdmin) ? [modelKeySection(modelKeys, isAdmin)] : []),
+    // On hosted, the keys sit under the own-key switch, for the admins who can flip it.
+    ...(aiMode ? [aiModeSection(aiMode, isAdmin, modelKeys)] : []),
+    modelSection(state.model, isAdmin, ownKeys),
+    ...(modelKeys && !aiMode ? [modelKeySection(modelKeys, isAdmin)] : []),
     connectionsSection(state.connections),
     spendSection(state.spend, isAdmin),
     ...(isAdmin && state.autoTopUp ? [autoTopUpSection(state.autoTopUp)] : []),
