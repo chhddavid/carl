@@ -36,3 +36,7 @@ GITHUB_APP_PRIVATE_KEY=
 # Optional for hosted Carl. Do not copy production values into source control.
 FB_ORIGIN=
 CF_WEB_ANALYTICS_TOKEN=
+# Optional, hosted only. Google Analytics 4 page tag and server-verified conversions. Leave empty
+# for development and self-hosting. The API secret is a Measurement Protocol secret from GA4.
+GA4_MEASUREMENT_ID=
+GA4_API_SECRET=

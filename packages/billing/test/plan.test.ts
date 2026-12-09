@@ -1080,3 +1080,32 @@ it("does not treat another product's payment as the plan's", async () => {
   await reversals.handle("charge.refunded", charge);
   expect(stopAutoTopUp).not.toHaveBeenCalled();
 });
+
+it("reports each fulfilled paid invoice to analytics with its amount", async () => {
+  const onPaid = vi.fn(() => Promise.resolve());
+  const reported = new PlanBilling({
+    stripe,
+    db,
+    ledger,
+    logger,
+    planPriceId: "price_plan",
+    now: () => NOW,
+    onPaid,
+  });
+  const { org, customer } = await seed("plan-reported");
+  stripeKnows(stripeSubscription({ id: "sub_reported", customerId: customer }));
+  const event = stripeInvoiceEvent({
+    eventId: "evt_reported",
+    invoiceId: "in_reported",
+    customerId: customer,
+    subscriptionId: "sub_reported",
+  });
+  await reported.handle(
+    { id: event.id, type: event.type, created: event.created },
+    event.data.object,
+  );
+  expect(onPaid).toHaveBeenCalledExactlyOnceWith(org, {
+    invoiceId: "in_reported",
+    amountCents: 3_900,
+  });
+});

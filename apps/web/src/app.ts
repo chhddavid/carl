@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
+import { analyticsSources } from "./analytics.js";
 import { parseBillingCountry } from "./billing-country.js";
 import { proxyFeedback } from "./feedback.js";
 import { githubRoutes } from "./github.js";
@@ -123,6 +124,12 @@ async function stripeBilling(
   };
 }
 
+/** Sends the visitor to Stripe, remembering their analytics client for the webhook's purchase. */
+async function toCheckout(context: Context<WebEnv>, orgId: OrgId, url: string) {
+  await context.var.services().analytics.rememberClient(orgId, context.req.raw.headers);
+  return context.redirect(url, 303);
+}
+
 export function createWebApp(deps: Dependencies) {
   const app = new Hono<WebEnv>();
 
@@ -141,6 +148,8 @@ export function createWebApp(deps: Dependencies) {
       host === "app.hirecarl.com" ||
       isTrustedEdge(context.req.raw, context.env.EDGE_SHARED_SECRET) ||
       Boolean(context.env.CF_WEB_ANALYTICS_TOKEN);
+    // Google Analytics, only when hosted config sets a measurement ID.
+    const ga = analyticsSources(context.env);
     const protect = secureHeaders({
       referrerPolicy: "same-origin",
       contentSecurityPolicy: {
@@ -149,6 +158,7 @@ export function createWebApp(deps: Dependencies) {
           "'self'",
           `'nonce-${nonce}'`,
           ...(rum ? ["https://static.cloudflareinsights.com"] : []),
+          ...ga.script,
         ],
         // The public site's fonts (Fontshare and Google Fonts) and its live GitHub numbers.
         styleSrc: ["'self'", "https://api.fontshare.com", "https://fonts.googleapis.com"],
@@ -157,9 +167,10 @@ export function createWebApp(deps: Dependencies) {
           "'self'",
           "https://api.github.com",
           ...(rum ? ["https://cloudflareinsights.com"] : []),
+          ...ga.connect,
         ],
         // The public site's stylesheet draws its checkmarks with data: SVG images.
-        imgSrc: ["'self'", "data:"],
+        imgSrc: ["'self'", "data:", ...ga.img],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
         baseUri: ["'none'"],
@@ -197,7 +208,7 @@ export function createWebApp(deps: Dependencies) {
       }),
     );
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
-    return context.redirect(result.url, 303);
+    return toCheckout(context, session.org.id, result.url);
   });
 
   // The $39 plan: a subscription Checkout. Only owners and admins commit the workspace to it.
@@ -213,7 +224,7 @@ export function createWebApp(deps: Dependencies) {
     const result = await createPlanCheckout(...checkout("plan", { priceId }));
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
     if (result.kind === "already_active") return context.redirect("/app?error=plan-active", 303);
-    return context.redirect(result.url, 303);
+    return toCheckout(context, session.org.id, result.url);
   });
 
   // Stripe's hosted page to update the card or cancel. A cancelled plan works to period end.

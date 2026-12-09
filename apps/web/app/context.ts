@@ -7,4 +7,5 @@ export const nonceContext = createContext<string>();
 export const siteIntegrationsContext = createContext<{
   readonly feedback: boolean;
   readonly rumToken: string | undefined;
-}>({ feedback: false, rumToken: undefined });
+  readonly gaMeasurementId: string | undefined;
+}>({ feedback: false, rumToken: undefined, gaMeasurementId: undefined });

@@ -45,6 +45,11 @@ interface PlanDeps {
   /** The plan's Stripe Price, when configured. Checked next to the product tag. */
   readonly planPriceId?: string | undefined;
   readonly now?: () => number;
+  /** A verified, fulfilled paid invoice of the plan (the first and every renewal). Never throws. */
+  readonly onPaid?: (
+    orgId: OrgId,
+    paid: { readonly invoiceId: string; readonly amountCents: number },
+  ) => Promise<void>;
 }
 
 const stripeId = z
@@ -84,6 +89,8 @@ const invoice = z.object({
   object: z.literal("invoice"),
   customer: stripeId,
   billing_reason: z.string(),
+  amount_paid: z.int().nonnegative().nullish(),
+  currency: z.string().nullish(),
   customer_address: z.object({ country: z.string().nullish() }).nullish(),
   // Newer API versions put the subscription under `parent`, older ones at the top.
   parent: z
@@ -207,6 +214,9 @@ export class PlanBilling {
         amount: grant,
         createdAt: this.now(),
       });
+    }
+    if (paid.amount_paid && (paid.currency ?? "usd") === "usd") {
+      await this.deps.onPaid?.(org, { invoiceId: paid.id, amountCents: paid.amount_paid });
     }
     await this.tagPayment(paid.id, org);
   }

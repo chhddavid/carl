@@ -33,6 +33,15 @@ export default function App({ loaderData }: Route.ComponentProps) {
       {loaderData.feedback && (
         <script async src="/_fb/w.js" data-project="hirecarl" data-lang="en" />
       )}
+      {loaderData.gaMeasurementId && (
+        <>
+          <script
+            async
+            src={`https://www.googletagmanager.com/gtag/js?id=${loaderData.gaMeasurementId}`}
+          />
+          <script async src="/assets/ga-v1.js" data-id={loaderData.gaMeasurementId} />
+        </>
+      )}
       {loaderData.rumToken && (
         <script
           defer

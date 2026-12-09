@@ -83,6 +83,10 @@ export default function Privacy() {
           <strong>Operational logs.</strong> Our logs never contain message text, prompts, keys or
           tokens.
         </li>
+        <li>
+          We use Google Analytics to understand how people find and use Carl. It uses cookies and
+          sends usage data, such as pages visited and device type, to Google.
+        </li>
       </ul>
 
       <h2>How we use data</h2>
