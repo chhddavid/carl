@@ -51,3 +51,14 @@ openssl pkcs8 -topk8 -nocrypt -in github-app.pem -out github-app-pkcs8.pem
 Sign in as an org owner or admin and choose **Install GitHub App** from the dashboard. After GitHub sends you back to Carl, authorize access so Carl can verify the installation.
 
 Mention Carl in Slack with a GitHub repository or issue URL. Carl opens the pull request and posts the link and test result in the thread.
+
+## Deploy hosted Carl
+
+The committed Wrangler configs hold placeholders. Hosted deploys read the account, Worker name, D1 database and extra vars from `.hosted/hosted.json`, which is gitignored. Copy [`.hosted.example.json`](../../.hosted.example.json) to start one. From the repository root:
+
+```sh
+pnpm deploy:hosted web
+pnpm deploy:hosted agent
+```
+
+Each command writes `wrangler.hosted.jsonc` next to the app's config, applies pending D1 migrations, then uploads and deploys a new version. Add `--dry-run` to check the bindings without deploying. Set secrets with `wrangler secret put` against the hosted Worker name.

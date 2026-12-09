@@ -11,7 +11,7 @@
   // Auto top-up: charges organizations whose balance fell below their threshold.
   "triggers": { "crons": ["* * * * *"] },
   // Hosted control plane. Slack events, interactivity and MCP paths route to the agent.
-  "routes": [{ "pattern": "app.hirecarl.com/*", "zone_name": "hirecarl.com" }],
+  "routes": [{ "pattern": "hirecarl.com/*", "zone_name": "hirecarl.com" }],
   "d1_databases": [
     {
       "binding": "DB",

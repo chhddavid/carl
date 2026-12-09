@@ -60,6 +60,12 @@ export function createWebApp(deps: Dependencies) {
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", `'nonce-${nonce}'`],
+        // The public site's fonts (Fontshare and Google Fonts) and its live GitHub numbers.
+        styleSrc: ["'self'", "https://api.fontshare.com", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://cdn.fontshare.com", "https://fonts.gstatic.com"],
+        connectSrc: ["'self'", "https://api.github.com"],
+        // The public site's stylesheet draws its checkmarks with data: SVG images.
+        imgSrc: ["'self'", "data:"],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
         baseUri: ["'none'"],

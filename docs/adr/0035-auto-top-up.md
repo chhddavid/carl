@@ -1,4 +1,4 @@
-# 0033: Optional auto top-up for hosted credits
+# 0035: Optional auto top-up for hosted credits
 
 - Status: Proposed
 - Date: 2026-12-08

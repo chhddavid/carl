@@ -44,11 +44,11 @@
   "env": {
     "hosted": {
       "triggers": { "crons": ["*/15 * * * *"] },
-      // The web Worker serves the rest of app.hirecarl.com.
+      // The web Worker serves the rest of hirecarl.com.
       "routes": [
-        { "pattern": "app.hirecarl.com/slack/events", "zone_name": "hirecarl.com" },
-        { "pattern": "app.hirecarl.com/slack/interactivity", "zone_name": "hirecarl.com" },
-        { "pattern": "app.hirecarl.com/mcp/*", "zone_name": "hirecarl.com" },
+        { "pattern": "hirecarl.com/slack/events", "zone_name": "hirecarl.com" },
+        { "pattern": "hirecarl.com/slack/interactivity", "zone_name": "hirecarl.com" },
+        { "pattern": "hirecarl.com/mcp/*", "zone_name": "hirecarl.com" },
       ],
       "vars": {
         "CARL_MODE": "hosted",
