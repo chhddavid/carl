@@ -55,7 +55,7 @@ export async function createPlanCheckout(
   const metadata = {
     org_id: orgId,
     product: STRIPE_PRODUCT_TAG,
-    ip_country: screened.country,
+    ...(screened.country === null ? {} : { ip_country: screened.country }),
   };
   const session = await stripe.checkout.sessions.create(
     {

@@ -1126,7 +1126,7 @@ function checkoutWith(cookie: string, headers: Record<string, string>) {
   });
 }
 
-it("reads the visitor country from the edge only when it proves itself, and refuses unknown", async () => {
+it("reads the visitor country from the edge only when it proves itself, and allows unknown", async () => {
   const { cookie, org } = await signIn("EdgeCountry");
   const sessionsCreated: string[] = [];
   network.use(
@@ -1136,7 +1136,10 @@ it("reads the visitor country from the edge only when it proves itself, and refu
     ),
     http.post("https://api.stripe.com/v1/checkout/sessions", () => {
       sessionsCreated.push("created");
-      return HttpResponse.json({ id: "cs_edge", url: "https://checkout.stripe.com/c/pay/cs_edge" });
+      return HttpResponse.json({
+        id: `cs_edge_${crypto.randomUUID()}`,
+        url: "https://checkout.stripe.com/c/pay/cs_edge",
+      });
     }),
   );
   const secret = "edge-secret-fixture";
@@ -1161,24 +1164,23 @@ it("reads the visitor country from the edge only when it proves itself, and refu
       "cf-ipcountry": "GB",
     }),
   ).toBe("https://checkout.stripe.com/c/pay/cs_edge");
-  // Unknown (missing, XX, Tor) is refused and recorded, and no session is created.
+  // Unknown (missing, XX, Tor) is not refused: a session is created and the country recorded as null.
   sessionsCreated.length = 0;
+  const stripeUrl = "https://checkout.stripe.com/c/pay/cs_edge";
   for (const unknown of [{}, { "cf-ipcountry": "XX" }, { "cf-ipcountry": "T1" }]) {
-    expect(await location(unknown)).toBe("/app?error=region");
+    expect(await location(unknown)).toBe(stripeUrl);
   }
-  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(
-    "/app?error=region",
-  );
-  expect(sessionsCreated).toEqual([]);
+  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(stripeUrl);
+  expect(sessionsCreated).toHaveLength(4);
   const rows = await env.DB.prepare(
-    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? GROUP BY outcome",
+    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? AND ip_country IS NULL GROUP BY outcome",
   )
     .bind(org)
     .all();
-  expect(rows.results).toContainEqual({ outcome: "blocked_unknown_country", n: 4 });
+  expect(rows.results).toEqual([{ outcome: "created", n: 4 }]);
 });
 
-it("does not create a Stripe customer for a blocked or unknown country", async () => {
+it("does not create a Stripe customer for a blocked country", async () => {
   const { cookie } = await signIn("NoCustomer");
   const customers: string[] = [];
   network.use(
@@ -1190,18 +1192,17 @@ it("does not create a Stripe customer for a blocked or unknown country", async (
   expect((await startCheckout(cookie, "10000000", origin, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
   );
-  expect((await checkoutWith(cookie, {})).headers.get("Location")).toBe("/app?error=region");
   expect(customers).toEqual([]);
 });
 
-it("refuses turning on auto top-up from an unknown or UAE country", async () => {
+it("refuses turning on auto top-up from a UAE country but not an unknown one", async () => {
   const { cookie, org } = await signIn("AutoUnknown");
   await saveCard(org);
-  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
-    "/app?error=region",
-  );
   expect((await saveAutoTopUp(cookie, autoTopUpOn, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
+  );
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
+    "/app?autotopup=saved",
   );
 });
 

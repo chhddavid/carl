@@ -63,6 +63,21 @@ it("reads the visitor country from Cloudflare and blocks only the UAE", () => {
   expect(isBlockedCheckoutCountry(null)).toBe(false);
 });
 
+it("ignores a visitor-set country header when Cloudflare reports an unknown country", () => {
+  for (const unknown of ["T1", "XX"]) {
+    const request = new Request("https://example.test", {
+      cf: { country: unknown },
+      headers: { "cf-ipcountry": "US" },
+    });
+    expect(requestCountry(request)).toBeNull();
+  }
+  const known = new Request("https://example.test", {
+    cf: { country: "AE" },
+    headers: { "cf-ipcountry": "US" },
+  });
+  expect(requestCountry(known)).toBe("AE");
+});
+
 it("creates a tagged credit pack session with a fresh request key and records it", async () => {
   const retrieve = customerWith(null);
   let count = 0;
@@ -304,24 +319,25 @@ it("takes the visitor IP from the edge only with the shared secret", () => {
   expect(forged.headers.get("cf-connecting-ip")).toBe("198.51.100.1");
 });
 
-it("refuses an unknown country before any session and records it", async () => {
-  const create = vi.spyOn(stripe.checkout.sessions, "create");
+it("lets an unknown country check out and records it as null", async () => {
   const retrieve = customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(() =>
+    Promise.resolve({
+      id: "cs_unknown",
+      url: "https://checkout.stripe.com/c/pay/unknown",
+    } as Stripe.Response<Stripe.Checkout.Session>),
+  );
   try {
     expect(
       await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: null }, () => 1),
-    ).toEqual({
-      kind: "blocked",
-      reason: "unknown_country",
-    });
-    expect(create).not.toHaveBeenCalled();
-    expect(retrieve).not.toHaveBeenCalled();
+    ).toEqual({ kind: "created", url: "https://checkout.stripe.com/c/pay/unknown" });
+    expect(create).toHaveBeenCalledTimes(1);
     expect(await attempts()).toEqual([
       {
-        outcome: "blocked_unknown_country",
+        outcome: "created",
         ip_country: null,
         billing_country: null,
-        stripe_session_id: null,
+        stripe_session_id: "cs_unknown",
       },
     ]);
   } finally {

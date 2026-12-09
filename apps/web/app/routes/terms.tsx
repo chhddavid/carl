@@ -40,8 +40,8 @@ export default function Terms() {
 
       <h2>2. The open-source software</h2>
       <p>
-        Carl’s code is published at <a href={REPO_URL}>github.com/chhddavid/carl</a> under the{" "}
-        <a href={`${REPO_URL}/blob/main/LICENSE`}>Apache License 2.0</a>. If you run Carl yourself,
+        Carl’s code is published at <a href={REPO_URL}>github.com/chhddavid/carl</a> under an{" "}
+        <a href={`${REPO_URL}/blob/main/LICENSE`}>open source licence</a>. If you run Carl yourself,
         your use of the code is governed by that licence, not by these terms, and you are
         responsible for your own deployment, keys and data. These terms apply only to the hosted
         Service we run.
