@@ -270,6 +270,8 @@ const webEnv = stripeEnv
     SLACK_CLIENT_ID: secret,
     SLACK_CLIENT_SECRET: secret,
     SLACK_TOKEN_ENCRYPTION_KEY: slackTokenEncryptionKey,
+    // Shared with the public edge Worker, which vouches for the visitor country and IP.
+    EDGE_SHARED_SECRET: optionalSecret,
   })
   .superRefine((env, context) => {
     requireGitHubFields(env, context, [

@@ -125,7 +125,7 @@ export const checkoutAttempts = sqliteTable(
     ipCountry: text("ip_country"),
     billingCountry: text("billing_country"),
     outcome: text("outcome", {
-      enum: ["created", "blocked_ip_country", "blocked_billing_country"],
+      enum: ["created", "blocked_ip_country", "blocked_billing_country", "blocked_unknown_country"],
     }).notNull(),
     stripeSessionId: text("stripe_session_id").unique(),
     createdAt: integer("created_at").notNull(),

@@ -2,7 +2,9 @@ import {
   createCreditCheckout,
   detachCard,
   ensureStripeCustomer,
+  isBlockedCheckoutCountry,
   requestCountry,
+  withTrustedVisitorIp,
 } from "@carl/billing";
 import { CREDIT_PACKS } from "@carl/config";
 import { ConfigError, microUsd } from "@carl/core";
@@ -77,7 +79,10 @@ export function createWebApp(deps: Dependencies) {
   });
 
   app.get("/healthz", (context) => context.text("OK"));
-  app.all("/api/auth/*", (context) => context.var.services().auth.handle(context.req.raw));
+  app.all("/api/auth/*", (context) => {
+    const { auth, config } = context.var.services();
+    return auth.handle(withTrustedVisitorIp(context.req.raw, config.EDGE_SHARED_SECRET));
+  });
   app.post("/webhooks/stripe", (context) => deps.webhook(context.req.raw, context.env));
 
   app.post("/billing/checkout", async (context) => {
@@ -93,6 +98,24 @@ export function createWebApp(deps: Dependencies) {
     const origin = config.BETTER_AUTH_URL;
     const client = stripe();
     const orgId = session.org.id;
+    const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
+    // Refuse blocked and unknown countries before any Stripe customer exists for them.
+    if (ipCountry === null || isBlockedCheckoutCountry(ipCountry)) {
+      await createCreditCheckout(
+        client,
+        db,
+        {
+          orgId,
+          customerId: "",
+          pack: pack.data,
+          successUrl: origin,
+          cancelUrl: origin,
+          ipCountry,
+        },
+        deps.now,
+      );
+      return context.redirect("/app?error=region", 303);
+    }
     const customerId = await ensureStripeCustomer(client, db, orgId, session.email);
     const result = await createCreditCheckout(
       client,
@@ -103,7 +126,8 @@ export function createWebApp(deps: Dependencies) {
         pack: pack.data,
         successUrl: `${origin}/app?checkout=success`,
         cancelUrl: `${origin}/app?checkout=cancelled`,
-        ipCountry: requestCountry(context.req.raw),
+        ipCountry,
+        onAuditError: logRequestError,
       },
       deps.now,
     );
@@ -121,8 +145,13 @@ export function createWebApp(deps: Dependencies) {
       const value = fields.get(name);
       return typeof value === "string" ? value : undefined;
     };
-    const { autoTopUps, charger } = context.var.services();
+    const { autoTopUps, charger, config } = context.var.services();
     const orgId = session.org.id;
+    const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
+    // Consent to unattended charges needs a known country: unknown (Tor, XX) is refused.
+    if (ipCountry === null && ["on", "true"].includes(text("enabled") ?? "")) {
+      return context.redirect("/app?error=region", 303);
+    }
     const result = await autoTopUps.save(
       orgId,
       {
@@ -131,7 +160,7 @@ export function createWebApp(deps: Dependencies) {
         amount: text("amount"),
         monthlyCap: text("monthlyCap"),
       },
-      { by: session.userId, ipCountry: requestCountry(context.req.raw) },
+      { by: session.userId, ipCountry },
       deps.now(),
     );
     if (result.kind === "no_card") return context.redirect("/app?error=auto-top-up-card", 303);
@@ -158,8 +187,10 @@ export function createWebApp(deps: Dependencies) {
     const { session } = form;
     if (!session.org.canInstall) return context.redirect("/app?error=not-allowed", 303);
     const { autoTopUps, stripe } = context.var.services();
-    const paymentMethod = await autoTopUps.removeCard(session.org.id, deps.now());
-    if (paymentMethod) await detachCard(stripe(), paymentMethod);
+    // Detach in Stripe first: if that fails the saved card stays and the user can retry.
+    const saved = await autoTopUps.card(session.org.id);
+    if (saved) await detachCard(stripe(), saved.paymentMethodId);
+    await autoTopUps.removeCard(session.org.id, deps.now());
     return context.redirect("/app?autotopup=card-removed", 303);
   });
 

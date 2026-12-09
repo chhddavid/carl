@@ -1042,3 +1042,119 @@ it("tells the installer in Slack when the cron's auto top-up is declined", async
     `Carl added $25 to your credits. <${origin}/app#auto-top-up|See auto top-up>.`,
   );
 });
+
+function checkoutWith(cookie: string, headers: Record<string, string>) {
+  return send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, ...headers },
+    body: new URLSearchParams({ pack: "10000000" }),
+  });
+}
+
+it("reads the visitor country from the edge only when it proves itself, and refuses unknown", async () => {
+  const { cookie, org } = await signIn("EdgeCountry");
+  const sessionsCreated: string[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => HttpResponse.json({ id: "cus_edge" })),
+    http.get("https://api.stripe.com/v1/customers/cus_edge", () =>
+      HttpResponse.json({ id: "cus_edge", object: "customer", address: null }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", () => {
+      sessionsCreated.push("created");
+      return HttpResponse.json({ id: "cs_edge", url: "https://checkout.stripe.com/c/pay/cs_edge" });
+    }),
+  );
+  const secret = "edge-secret-fixture";
+  const location = async (headers: Record<string, string>) =>
+    (await checkoutWith(cookie, headers)).headers.get("Location");
+
+  // The edge says AE while Cloudflare's own header says GB: the edge wins and the UAE is refused.
+  expect(
+    await location({ "x-visitor-country": "AE", "x-edge-secret": secret, "cf-ipcountry": "GB" }),
+  ).toBe("/app?error=region");
+  expect(await location({ "x-visitor-country": "GB", "x-edge-secret": secret })).toBe(
+    "https://checkout.stripe.com/c/pay/cs_edge",
+  );
+  // A forged header without the secret is ignored in both directions.
+  expect(await location({ "x-visitor-country": "GB", "cf-ipcountry": "AE" })).toBe(
+    "/app?error=region",
+  );
+  expect(
+    await location({
+      "x-visitor-country": "AE",
+      "x-edge-secret": "wrong",
+      "cf-ipcountry": "GB",
+    }),
+  ).toBe("https://checkout.stripe.com/c/pay/cs_edge");
+  // Unknown (missing, XX, Tor) is refused and recorded, and no session is created.
+  sessionsCreated.length = 0;
+  for (const unknown of [{}, { "cf-ipcountry": "XX" }, { "cf-ipcountry": "T1" }]) {
+    expect(await location(unknown)).toBe("/app?error=region");
+  }
+  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(
+    "/app?error=region",
+  );
+  expect(sessionsCreated).toEqual([]);
+  const rows = await env.DB.prepare(
+    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? GROUP BY outcome",
+  )
+    .bind(org)
+    .all();
+  expect(rows.results).toContainEqual({ outcome: "blocked_unknown_country", n: 4 });
+});
+
+it("does not create a Stripe customer for a blocked or unknown country", async () => {
+  const { cookie } = await signIn("NoCustomer");
+  const customers: string[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => {
+      customers.push("created");
+      return HttpResponse.json({ id: "cus_none" });
+    }),
+  );
+  expect((await startCheckout(cookie, "10000000", origin, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect((await checkoutWith(cookie, {})).headers.get("Location")).toBe("/app?error=region");
+  expect(customers).toEqual([]);
+});
+
+it("refuses turning on auto top-up from an unknown or UAE country", async () => {
+  const { cookie, org } = await signIn("AutoUnknown");
+  await saveCard(org);
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+});
+
+it("keeps the saved card when Stripe cannot detach it, so removal can be retried", async () => {
+  const { cookie, org } = await signIn("DetachFirst");
+  await saveCard(org);
+  let failing = true;
+  network.use(
+    http.post("https://api.stripe.com/v1/payment_methods/:id/detach", ({ params }) =>
+      failing
+        ? HttpResponse.json(
+            { error: { type: "authentication_error", message: "Invalid API Key" } },
+            { status: 401 },
+          )
+        : HttpResponse.json({ id: params.id, object: "payment_method" }),
+    ),
+  );
+  const remove = () =>
+    send("/billing/card/remove", {
+      method: "POST",
+      headers: { Origin: origin, Cookie: cookie },
+      body: new URLSearchParams(),
+    });
+  const cards = () =>
+    env.DB.prepare("SELECT COUNT(*) AS n FROM saved_cards WHERE org_id = ?").bind(org).first();
+  expect((await remove()).status).toBe(500);
+  expect(await cards()).toEqual({ n: 1 });
+  failing = false;
+  expect((await remove()).headers.get("Location")).toBe("/app?autotopup=card-removed");
+  expect(await cards()).toEqual({ n: 0 });
+});
