@@ -6,7 +6,14 @@ import { autoTopUpModal } from "./auto-top-up.js";
 import { HOME_ACTIONS } from "./ids.js";
 import { memorySection } from "./memory.js";
 import { receiptText } from "../receipt-lines.js";
-import { defaultLimitModal, memberLimitModal, modelKeyModal, noticeModal } from "./modals.js";
+import {
+  defaultLimitModal,
+  memberLimitModal,
+  modelKeyModal,
+  noticeModal,
+  readKeyModalMetadata,
+} from "./modals.js";
+import { modelName } from "./model.js";
 import { homeSections } from "./sections.js";
 import type { HomeState } from "./types.js";
 import { HOME_BLOCK_LIMIT, homeView } from "./view.js";
@@ -79,7 +86,7 @@ it("starts with the unchanged intro and lists every settings section for admins"
     "Spend",
     "Channel memory",
   ]);
-  expect(controls(blocks)).toEqual(["static_select", "button", "button", "actions", "button"]);
+  expect(controls(blocks)).toEqual(["static_select", "actions", "button", "actions", "button"]);
   const text = json(blocks);
   // Auto top-up is hosted only, so a self-hosted view has none of its actions.
   for (const id of Object.values(HOME_ACTIONS)) {
@@ -88,8 +95,12 @@ it("starts with the unchanged intro and lists every settings section for admins"
       expect(text).not.toContain(id);
     } else expect(text).toContain(id);
   }
-  expect(text).toContain("Saved in Slack");
+  expect(text).toContain("*Anthropic:* saved");
   expect(text).toContain("Replace key");
+  expect(text).toContain("Remove key");
+  expect(text).toContain(
+    "*OpenRouter:* not saved. Get a key: <https://openrouter.ai/settings/keys|OpenRouter>.",
+  );
   expect(text).toContain("<@U_ALICE> $12.50");
   expect(text).toContain("Monthly cap: $9.00 of $100.00 (9%).");
   expect(text).toContain('"value":"C123:7"');
@@ -173,8 +184,15 @@ it("builds modals with the provider in private metadata and named inputs", () =>
     type: "modal",
     callback_id: "home:key:submit",
     private_metadata: "openrouter",
-    blocks: [{ block_id: "key", element: { action_id: "key", max_length: 512 } }],
+    blocks: [
+      { block_id: "key", element: { action_id: "key", max_length: 512 } },
+      {
+        type: "section",
+        text: { text: "Get a key: <https://openrouter.ai/settings/keys|OpenRouter>." },
+      },
+    ],
   });
+  expect(JSON.stringify(modelKeyModal("google"))).toContain("Starts with AIza.");
   expect(memberLimitModal()).toMatchObject({
     callback_id: "home:limit:submit",
     blocks: [{ block_id: "member" }, { block_id: "amount" }],
@@ -246,6 +264,7 @@ const hostedKeys = {
   providers: [
     { provider: "anthropic", status: "unset" },
     { provider: "openai", status: "unset" },
+    { provider: "google", status: "unset" },
     { provider: "openrouter", status: "unset" },
   ],
 } as const;
@@ -277,9 +296,27 @@ it("explains the own-key switch in plain words and lets admins flip it", () => {
     initial_option: { value: "credits" },
     options: [{ value: "credits" }, { value: "own" }],
   });
-  // Nobody has saved a key yet, so the admin is told to save one first.
-  expect(shown).toContain("save an Anthropic, OpenAI or OpenRouter key below first");
-  expect(headers(blocks)).toContain("Model keys");
+  // The keys sit right under the switch, before the model, with where to get each one.
+  expect(headers(blocks)).not.toContain("Model keys");
+  const switchAt = blocks.findIndex((block) => block.type === "actions");
+  const keysAt = blocks.findIndex((block) => JSON.stringify(block).includes(HOME_ACTIONS.openKey));
+  const modelAt = headers(blocks).indexOf("Model");
+  expect(switchAt).toBeGreaterThan(0);
+  expect(keysAt).toBeGreaterThan(switchAt);
+  expect(
+    blocks.findIndex((block) => block.type === "header" && block.text.text === "Model"),
+  ).toBeGreaterThan(keysAt);
+  expect(modelAt).toBe(2);
+  expect(shown).toContain("*Your keys*");
+  for (const link of [
+    "https://console.anthropic.com/settings/keys",
+    "https://platform.openai.com/api-keys",
+    "https://aistudio.google.com/apikey",
+    "https://openrouter.ai/settings/keys",
+  ]) {
+    expect(shown).toContain(link);
+  }
+  expect(shown).not.toContain(HOME_ACTIONS.removeKey);
 });
 
 it("shows the own-key mode as selected, and no prompt once a key is saved", () => {
@@ -290,7 +327,10 @@ it("shows the own-key mode as selected, and no prompt once a key is saved", () =
   const { blocks } = view(state({ modelKeys: keys, aiMode: { ...aiMode, mode: "own" } }));
   expect(switchOf(blocks)[0]).toMatchObject({ initial_option: { value: "own" } });
   expect(json(blocks)).toContain("*Right now:* your own key.");
-  expect(json(blocks)).not.toContain("key below first");
+  expect(json(blocks)).toContain("*Anthropic:* saved");
+  // On its own key the last key cannot be removed until the admin switches to Carl's AI.
+  expect(json(blocks)).toContain("Switch to Carl's AI first to remove your last key.");
+  expect(json(blocks)).not.toContain(HOME_ACTIONS.removeKey);
 });
 
 it("gives members the explanation without the switch or the keys", () => {
@@ -298,6 +338,7 @@ it("gives members the explanation without the switch or the keys", () => {
   expect(switchOf(blocks)).toEqual([]);
   expect(json(blocks)).toContain("*Right now:* Carl's AI (credits).");
   expect(headers(blocks)).not.toContain("Model keys");
+  expect(json(blocks)).not.toContain("*Your keys*");
 });
 
 it("puts a section, never a context line, under each hosted heading so spacing stays generous", () => {
@@ -431,4 +472,104 @@ it("builds a notice modal with nothing to submit", () => {
     title: { text: "OpenAI key" },
     private_metadata: "openai",
   });
+});
+
+it("names models the way people say them", () => {
+  const names = [
+    [{ provider: "anthropic", id: "claude-sonnet-5-5" }, "Claude Sonnet 5.5"],
+    [{ provider: "openrouter", id: "anthropic/claude-opus-5.5" }, "Claude Opus 5.5"],
+    [{ provider: "bedrock", id: "global.anthropic.claude-haiku-5-5" }, "Claude Haiku 5.5"],
+    [{ provider: "openai", id: "gpt-6.1-sol" }, "GPT-6.1 Sol"],
+    [{ provider: "google", id: "gemini-4-carbon" }, "Gemini 4 Carbon"],
+    [{ provider: "openrouter", id: "google/gemma-4-31b-it:free" }, "Gemma 4 31B IT (free)"],
+  ] as const;
+  for (const [spec, name] of names) expect(modelName(spec)).toBe(name);
+});
+
+const gemini = { provider: "google", id: "gemini-4-carbon" } as const;
+
+it("groups models by the key that runs them on the workspace's own key", () => {
+  const keys = {
+    ...hostedKeys,
+    providers: [
+      { provider: "anthropic", status: "stored" },
+      { provider: "openai", status: "unset" },
+      { provider: "google", status: "stored" },
+      { provider: "openrouter", status: "unset" },
+    ],
+  } as const;
+  const { blocks } = view(
+    state({
+      modelKeys: keys,
+      aiMode: { ...aiMode, mode: "own" },
+      model: { current: gemini, source: "workspace", options: [sonnet, haiku, gemini] },
+    }),
+  );
+  const shown = json(blocks);
+  expect(shown).toContain("*Default model:* Gemini 4 Carbon · Google");
+  expect(shown).toContain("Runs on your Google Gemini key.");
+  const select = blocks.flatMap((block) =>
+    block.type === "section" && block.accessory?.type === "static_select" ? [block.accessory] : [],
+  )[0];
+  expect(select?.option_groups?.map(({ label }) => label.text)).toEqual([
+    "Your Anthropic key",
+    "Your Google key",
+  ]);
+  expect(select?.option_groups?.[1]?.options[0]).toEqual({
+    text: { type: "plain_text", text: "Gemini 4 Carbon · Google" },
+    value: "google:gemini-4-carbon",
+    description: { type: "plain_text", text: "Uses your Google Gemini key" },
+  });
+  expect(select?.initial_option?.value).toBe("google:gemini-4-carbon");
+  // Two keys are saved, so removing one keeps the workspace on its own key.
+  expect(shown).not.toContain("remove your last key");
+  expect(shown.split(HOME_ACTIONS.removeKey)).toHaveLength(3);
+});
+
+it("prices each model on Carl's AI per million tokens, the 20% included", () => {
+  const price = (input: number, output: number) => ({
+    input: microUsd(input),
+    output: microUsd(output),
+  });
+  const { blocks } = view(
+    state({
+      modelKeys: hostedKeys,
+      aiMode,
+      model: {
+        current: sonnet,
+        source: "environment",
+        options: [
+          { ...sonnet, price: price(2_400_000, 12_000_000) },
+          { ...haiku, price: price(120_000, 600_000) },
+        ],
+        feeBps: 2_000,
+      },
+    }),
+  );
+  const shown = json(blocks);
+  expect(shown).toContain(
+    "On Carl's AI it costs $2.40 per million input tokens and $12 per million output tokens, our 20% included.",
+  );
+  expect(shown).toContain('"text":"$0.12 in, $0.60 out per million tokens"');
+  expect(shown).toContain('"label":{"type":"plain_text","text":"Anthropic"}');
+  expect(shown).not.toContain("Uses your");
+});
+
+it("opens the add-key step with a provider choice when someone picks their own key first", () => {
+  const modal = modelKeyModal(undefined, true);
+  expect(modal).toMatchObject({
+    title: { text: "Add a key" },
+    callback_id: "home:key:submit",
+    private_metadata: "|own",
+  });
+  const shown = JSON.stringify(modal.blocks);
+  expect(shown).toContain("Save a key and Carl switches to your own key right away.");
+  expect(shown).toContain('"block_id":"provider"');
+  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "OpenRouter"]) {
+    expect(shown).toContain(`"text":"${name}"`);
+  }
+  expect(shown).toContain("<https://aistudio.google.com/apikey|Google AI Studio>");
+  expect(readKeyModalMetadata("|own")).toEqual({ provider: undefined, switchToOwn: true });
+  expect(readKeyModalMetadata("google")).toEqual({ provider: "google", switchToOwn: false });
+  expect(readKeyModalMetadata("openai|own")).toEqual({ provider: "openai", switchToOwn: true });
 });
