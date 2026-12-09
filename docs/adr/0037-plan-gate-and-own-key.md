@@ -15,6 +15,11 @@
 - The check runs twice: `admit` before a task starts, and again when each model or sandbox hold is reserved, so a plan that ends mid-task stops further spend. Both read the same `planStatus`.
 - Credits bought as top-ups are kept when a plan ends and work again when it restarts.
 
+### Grace for earlier installs
+- `PLAN_LAUNCH_AT` (epoch milliseconds, config; unset means no grace) marks the plan launch. A workspace with no plan (never subscribed) that was installed before it keeps working on its existing credits for 30 days after `PLAN_LAUNCH_AT`, so the deploy cuts nobody off. A cancelled or unpaid plan gets no grace, and neither does a workspace installed after the launch or a reinstall (the install time resets).
+- During the window Carl sends admins (the installer and Slack admins) one short DM a week with the end date and the dashboard link. It is claimed once per ISO week and sent when a task is admitted, so an idle workspace is not nagged.
+- After the window the normal gate applies.
+
 ### Own key
 - Admins choose in App Home between "Carl's AI (credits)" and "Your own key". The choice is one row per org in `org_ai_settings` (`own_key`), read by `HostedAccess`.
 - Own-key mode takes an Anthropic, OpenAI or OpenRouter key, sealed with the same `McpCrypto` envelope as self-host keys. Switching to own key with no saved key is refused with a short notice; a task on own key with no key tells the member privately.

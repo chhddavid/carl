@@ -84,7 +84,10 @@ beforeAll(async () => {
   network.enable();
 });
 
+let dmOpens = false;
+
 beforeEach(() => {
+  dmOpens = false;
   requests.length = 0;
   unexpectedRequests.length = 0;
   modelCalls = 0;
@@ -109,6 +112,9 @@ beforeEach(() => {
       }
       if (method === "conversations.replies") {
         return HttpResponse.json({ ok: true, messages: [{ ts, text, user }] });
+      }
+      if (method === "conversations.open" && dmOpens) {
+        return HttpResponse.json({ ok: true, channel: { id: "D_fixture" } });
       }
       if (method === "chat.startStream" || method === "chat.postMessage") {
         return HttpResponse.json({ ok: true, ts: "1700000000.000002" });
@@ -138,13 +144,22 @@ afterAll(() => {
   network.disable();
 });
 
-async function seed(teamId: WorkspaceId, org: OrgId, balance = initialBalance, plan = true) {
+const launchAt = Number(Reflect.get(env, "PLAN_LAUNCH_AT"));
+
+/** Installed before the plan launched; a workspace with a plan never meets the grace window. */
+async function seed(
+  teamId: WorkspaceId,
+  org: OrgId,
+  balance = initialBalance,
+  plan = true,
+  installedAt = 0,
+) {
   const botToken = `xoxb-fixture-${teamId}`;
   await hostedDb().prepare("INSERT INTO orgs (id, created_at) VALUES (?, ?)").bind(org, 0).run();
   if (plan) await seedActivePlan(hostedDb(), org);
   await installations.link(
     { teamId, orgId: org, botUserId: memberId.parse("U_CARL"), botToken, installerUserId: member },
-    0,
+    installedAt,
   );
   await ledger.append(org, {
     kind: "topup",
@@ -1191,7 +1206,7 @@ hostedIt.each([
   async (_name, status) => {
     const team = workspaceId.parse(`T_no_plan_${status ?? "none"}`);
     const org = orgId.parse(`no-plan-${status ?? "none"}`);
-    await seed(team, org, 7_000, false);
+    await seed(team, org, 7_000, false, launchAt + 1);
     if (status) await seedActivePlan(hostedDb(), org, status);
     const before = await ledger.entries(org, {});
 
@@ -1410,3 +1425,50 @@ hostedIt(
     expect(await access.ownKey(org)).toBe(false);
   },
 );
+
+function textOf(body: FormData) {
+  const text = body.get("text");
+  return typeof text === "string" ? text : "";
+}
+
+hostedIt(
+  "lets a workspace installed before the plan launched keep working, and tells admins weekly",
+  async () => {
+    const team = workspaceId.parse("T_grace");
+    const org = orgId.parse("grace");
+    await seed(team, org, initialBalance, false, 0);
+    // Admins are told by DM, so let a DM open for this test.
+    dmOpens = true;
+
+    await mention(team, "Ev_grace_1");
+    expect(modelCalls).toBe(1);
+    const nudges = () =>
+      requests.filter(
+        ({ method, body }) =>
+          method === "chat.postMessage" && textOf(body).startsWith("Carl now runs on a plan."),
+      );
+    await vi.waitFor(() => {
+      expect(nudges()).toHaveLength(1);
+    });
+    expect(textOf(nudges().at(0)?.body ?? new FormData())).toContain(
+      "Start the plan at https://carl.example.test/app",
+    );
+    expect(nudges()[0]?.body.get("channel")).toBeDefined();
+
+    // A second task the same week sends no second note.
+    const later = { ...slackMention.event, ts: "1700000199.000100" };
+    const send = await ingest(team, "Ev_grace_2", later);
+    await deliver(messageJob.parse(send.mock.calls[0]?.[0]), "Ev_grace_2");
+    expect(modelCalls).toBe(2);
+    expect(nudges()).toHaveLength(1);
+  },
+);
+
+hostedIt("applies no grace to a workspace installed after the launch", async () => {
+  const team = workspaceId.parse("T_no_grace");
+  const org = orgId.parse("no-grace");
+  await seed(team, org, initialBalance, false, launchAt + 1);
+  await mention(team, "Ev_no_grace");
+  expect(modelCalls).toBe(0);
+  expect(requests.some(({ body }) => textOf(body).startsWith("Carl now runs"))).toBe(false);
+});

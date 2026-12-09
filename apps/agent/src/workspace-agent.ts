@@ -13,6 +13,7 @@ import {
   reservationId,
   taskId,
   workspaceId,
+  graceNudge,
 } from "@carl/core";
 import type {
   DeferredStoppedCharge,
@@ -134,6 +135,7 @@ export class WorkspaceAgent extends Agent<Env> {
     logger: Logger;
     lookupStoppedUsage: (id: string) => ReturnType<typeof lookupGeneration>;
   };
+  private planUrl: string | undefined;
   private spending?: { ledger: WorkspaceLedger; limits: WorkspaceLimits; notices: SpendNotices };
   private memory?: WorkspaceMemory;
   private knowledge?: KnowledgeRuntime;
@@ -193,6 +195,7 @@ export class WorkspaceAgent extends Agent<Env> {
       installer: () => mode.installer(account),
       logger,
     });
+    this.planUrl = mode.topUpUrl;
     this.spending = {
       ledger,
       limits,
@@ -663,6 +666,13 @@ export class WorkspaceAgent extends Agent<Env> {
     const { home } = this.settingsFor(workspace);
     const admission = await this.ready().billing.admit();
     if (admission.kind !== "ok") return admission;
+    if (admission.graceEnds !== undefined) {
+      // One note a week to the admins, off the task's path.
+      const text = graceNudge(admission.graceEnds, this.planUrl);
+      this.ctx.waitUntil(
+        this.owned(workspace, this.spending, "Workspace spend").notices.planNudge(Date.now(), text),
+      );
+    }
     return admission.ownKey && !home.hasStoredKey() ? { kind: "no_key" } : { kind: "ok" };
   }
 

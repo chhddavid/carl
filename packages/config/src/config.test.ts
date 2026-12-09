@@ -169,6 +169,20 @@ it("caps coding jobs a day on a workspace's own key at 50 unless configured", ()
   }
 });
 
+it("reads the plan launch time, unset by default", () => {
+  const base = { ...hosted, ANTHROPIC_API_KEY: "fixture" };
+  expect(Reflect.get(parseAgentEnv(base), "PLAN_LAUNCH_AT")).toBeUndefined();
+  expect(parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "1800000000000" })).toMatchObject({
+    PLAN_LAUNCH_AT: 1_800_000_000_000,
+  });
+  expect(
+    Reflect.get(parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "" }), "PLAN_LAUNCH_AT"),
+  ).toBeUndefined();
+  expect(() => parseAgentEnv({ ...base, PLAN_LAUNCH_AT: "soon" })).toThrow(
+    new ConfigError(["PLAN_LAUNCH_AT"]),
+  );
+});
+
 it.each([
   ["SLACK_SIGNING_SECRET", undefined],
   ["SLACK_BOT_TOKEN", "fixture-bot"],

@@ -4,6 +4,7 @@ import {
   SelfHostBillingGate,
   WorkspaceSpend,
   orgSpendSinceTopUp,
+  planGraceEnds,
 } from "@carl/billing";
 import type { HostedAccess } from "@carl/billing";
 import {
@@ -40,7 +41,8 @@ export interface BillingAccount {
 
 /** Whether this workspace may start a task, before any of it is reserved. */
 type Admission =
-  | { readonly kind: "ok"; readonly ownKey: boolean }
+  /** `graceEnds` is set while a workspace without a plan runs on its existing credits. */
+  | { readonly kind: "ok"; readonly ownKey: boolean; readonly graceEnds?: number }
   | { readonly kind: "plan_inactive" }
   | { readonly kind: "not_installed" };
 
@@ -98,10 +100,12 @@ interface HostedServices {
   readonly access: HostedAccess;
   readonly installations: () => Promise<D1SlackInstallations>;
   readonly feeBps: number;
+  /** When the plan launched, in epoch milliseconds. Unset means no grace window. */
+  readonly planLaunchAt?: number;
 }
 
 export function hostedBilling(
-  { database, access, installations, feeBps }: HostedServices,
+  { database, access, installations, feeBps, planLaunchAt }: HostedServices,
   sandboxDailyCap: number,
   { workspaceId, workspaceLedger, memberLimit, storage, logger }: WorkspaceServices,
 ): WorkspaceBilling {
@@ -121,15 +125,20 @@ export function hostedBilling(
   const linkedOrg = async () => (await (await installations()).find(workspaceId))?.orgId;
 
   // The plan decides whether a task starts; the own-key switch decides who pays for the AI.
-  async function admit(org: OrgId): Promise<Admission> {
-    if ((await access.plan(org)).state !== "active") return { kind: "plan_inactive" };
-    return { kind: "ok", ownKey: await access.ownKey(org) };
+  async function admit(org: OrgId, installedAt: number): Promise<Admission> {
+    const plan = await access.plan(org);
+    // Workspaces installed before the plan launched keep their credits for a while.
+    const graceEnds =
+      plan.state === "none" ? planGraceEnds(planLaunchAt, installedAt, Date.now()) : undefined;
+    if (plan.state !== "active" && graceEnds === undefined) return { kind: "plan_inactive" };
+    const ownKey = await access.ownKey(org);
+    return graceEnds === undefined ? { kind: "ok", ownKey } : { kind: "ok", ownKey, graceEnds };
   }
 
   return {
     async admit() {
-      const org = await linkedOrg();
-      return org ? admit(org) : { kind: "not_installed" };
+      const linked = await (await installations()).find(workspaceId);
+      return linked ? admit(linked.orgId, linked.installedAt) : { kind: "not_installed" };
     },
     async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID())) {
       const linked = await (await installations()).find(workspaceId);
@@ -138,7 +147,7 @@ export function hostedBilling(
       }
       // Every charge needs a working plan. Tasks already refused at the start meet this only
       // when the plan ends mid-task, and the work Carl does on its own (learning, schedules).
-      const admission = await admit(linked.orgId);
+      const admission = await admit(linked.orgId, linked.installedAt);
       if (admission.kind !== "ok") throw new PlanInactiveError();
       const gate = forOrg(linked.orgId, admission.ownKey ? { sandboxDailyCap } : undefined);
       // Keep in-flight charges tied to the original payer across uninstall and relink.

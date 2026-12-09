@@ -26,6 +26,13 @@ export function planMessage(dashboardUrl?: string): string {
   return dashboardUrl ? `${message} Start the plan at ${dashboardUrl}` : message;
 }
 
+/** The weekly note to admins while a workspace without a plan keeps working on its credits. */
+export function graceNudge(endsAt: number, dashboardUrl?: string): string {
+  const date = `<!date^${String(Math.floor(endsAt / 1_000))}^{date_long}|${new Date(endsAt).toISOString().slice(0, 10)}>`;
+  const message = `Carl now runs on a plan. This workspace keeps working on its credits until ${date}.`;
+  return dashboardUrl ? `${message} Start the plan at ${dashboardUrl}` : message;
+}
+
 export function limitMessage(error: unknown, topUpUrl?: string): string | undefined {
   if (error instanceof InsufficientFundsError) {
     const message = "This workspace is out of credits.";

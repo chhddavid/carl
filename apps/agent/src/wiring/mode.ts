@@ -168,7 +168,13 @@ export function modeServices(env: Env, config: AgentConfig): ModeServices {
           ),
     billing: (services) =>
       hostedBilling(
-        { database, access, installations, feeBps: config.CARL_FEE_BPS },
+        {
+          database,
+          access,
+          installations,
+          feeBps: config.CARL_FEE_BPS,
+          ...(config.PLAN_LAUNCH_AT !== undefined && { planLaunchAt: config.PLAN_LAUNCH_AT }),
+        },
         config.BYOK_SANDBOX_DAILY_CAP,
         services,
       ),

@@ -201,6 +201,12 @@ const agentEnv = z.intersection(
         OPENAI_BASE_URL: optionalHttpsUrl,
         CARL_WEB_URL: optionalHttpsUrl,
         // Coding server jobs a workspace on its own AI key may start per UTC day.
+        // Epoch milliseconds when the plan launched. Workspaces installed earlier keep working on
+        // their credits for 30 days after it. Unset means no grace.
+        PLAN_LAUNCH_AT: z.preprocess(
+          (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+          envInteger(0, 10_000_000_000_000).optional(),
+        ),
         BYOK_SANDBOX_DAILY_CAP: envInteger(1, 10_000).default(DEFAULT_BYOK_SANDBOX_DAILY_CAP),
       }),
     ]),
