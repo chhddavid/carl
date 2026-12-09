@@ -199,6 +199,7 @@ it("creates a customer with an org-specific key and reuses the persisted ID", as
   const create = vi.spyOn(stripe.customers, "create").mockResolvedValue({
     id: "cus_fixture",
   } as Stripe.Response<Stripe.Customer>);
+  const retrieve = customerWith(null);
   const email = "fixture@example.test";
   try {
     await expect(ensureStripeCustomer(stripe, db(), fresh, email)).rejects.toThrow(ValidationError);
@@ -209,7 +210,48 @@ it("creates a customer with an org-specific key and reuses the persisted ID", as
       { email, metadata: { org_id: fresh, product: "carl" } },
       { idempotencyKey: `carl-customer:${fresh}` },
     );
+    expect(retrieve).toHaveBeenCalledExactlyOnceWith("cus_fixture");
   } finally {
     create.mockRestore();
+    retrieve.mockRestore();
+  }
+});
+
+it("replaces a saved customer that Stripe no longer has", async () => {
+  const lost = orgId.parse("lost-customer");
+  await env.DB.prepare("INSERT INTO orgs (id, created_at, stripe_customer_id) VALUES (?, ?, ?)")
+    .bind(lost, 0, "cus_old_account")
+    .run();
+  const missing = new Stripe.errors.StripeInvalidRequestError({
+    type: "invalid_request_error",
+    code: "resource_missing",
+    message: "No such customer",
+  });
+  const retrieve = vi
+    .spyOn(stripe.customers, "retrieve")
+    .mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce({ id: "cus_replaced", deleted: true } as never)
+    .mockRejectedValueOnce(new Stripe.errors.StripeAPIError({ message: "Stripe is down" }));
+  const create = vi
+    .spyOn(stripe.customers, "create")
+    .mockResolvedValueOnce({ id: "cus_replaced" } as Stripe.Response<Stripe.Customer>)
+    .mockResolvedValueOnce({ id: "cus_after_delete" } as Stripe.Response<Stripe.Customer>);
+  const email = "lost@example.test";
+  try {
+    expect(await ensureStripeCustomer(stripe, db(), lost, email)).toBe("cus_replaced");
+    expect(await ensureStripeCustomer(stripe, db(), lost, email)).toBe("cus_after_delete");
+    // Any other Stripe failure is not proof the customer is gone, so it is never replaced.
+    await expect(ensureStripeCustomer(stripe, db(), lost, email)).rejects.toThrow("Stripe is down");
+    expect(create.mock.calls.map(([, options]) => options?.idempotencyKey)).toEqual([
+      `carl-customer:${lost}:replaces:cus_old_account`,
+      `carl-customer:${lost}:replaces:cus_replaced`,
+    ]);
+    const row = await env.DB.prepare("SELECT stripe_customer_id FROM orgs WHERE id = ?")
+      .bind(lost)
+      .first();
+    expect(row).toEqual({ stripe_customer_id: "cus_after_delete" });
+  } finally {
+    create.mockRestore();
+    retrieve.mockRestore();
   }
 });

@@ -4,7 +4,7 @@ import type { MicroUsd, OrgId } from "@carl/core";
 import { checkoutAttempts, orgs } from "@carl/db";
 import type { createDb } from "@carl/db";
 import { and, eq, isNull } from "drizzle-orm";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import { z } from "zod";
 import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
 
@@ -129,6 +129,24 @@ export async function createCreditCheckout(
   return { kind: "created", url: url.data };
 }
 
+// A saved customer can vanish when the live Stripe account changes or the customer is
+// deleted in Stripe. Checkout then fails on every attempt, so a missing customer is
+// replaced instead of trusted.
+async function customerExists(stripe: Stripe, id: string): Promise<boolean> {
+  try {
+    const customer = customerAddress.safeParse(await stripe.customers.retrieve(id));
+    return !(customer.success && customer.data.deleted);
+  } catch (error) {
+    if (
+      error instanceof Stripe.errors.StripeInvalidRequestError &&
+      error.code === "resource_missing"
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 export async function ensureStripeCustomer(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
@@ -144,11 +162,14 @@ export async function ensureStripeCustomer(
 
   const existing = customerRow.safeParse(await findCustomer());
   if (!existing.success) throw new ValidationError("Billing organization was not found");
-  if (existing.data.stripeCustomerId) return existing.data.stripeCustomerId;
+  const stale = existing.data.stripeCustomerId;
+  if (stale && (await customerExists(stripe, stale))) return stale;
 
   const customer = await stripe.customers.create(
     { email, metadata: { org_id: orgId, product: STRIPE_PRODUCT_TAG } },
-    { idempotencyKey: `carl-customer:${orgId}` },
+    {
+      idempotencyKey: stale ? `carl-customer:${orgId}:replaces:${stale}` : `carl-customer:${orgId}`,
+    },
   );
   const id = customerId.safeParse(customer.id);
   if (!id.success) throw new UpstreamError("Stripe did not return a customer ID");
@@ -156,7 +177,12 @@ export async function ensureStripeCustomer(
   await db
     .update(orgs)
     .set({ stripeCustomerId: id.data })
-    .where(and(eq(orgs.id, orgId), isNull(orgs.stripeCustomerId)))
+    .where(
+      and(
+        eq(orgs.id, orgId),
+        stale ? eq(orgs.stripeCustomerId, stale) : isNull(orgs.stripeCustomerId),
+      ),
+    )
     .run();
   const saved = customerRow.safeParse(await findCustomer());
   if (!saved.success || !saved.data.stripeCustomerId) {
