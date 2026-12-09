@@ -244,6 +244,7 @@ export async function runMcpTask(
         deadline,
         signal,
         providerRetries: 2,
+        releaseFailedSteps: true,
         logPrefix: "mcp",
         limitMessage: limit,
         modelError: "The model stopped before finishing the MCP reply.",

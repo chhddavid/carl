@@ -117,15 +117,21 @@ it.each(["missing", "reported", "unpriced"])(
       });
     }
     await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
-    expect(deps.billing.release).not.toHaveBeenCalled();
-    expect(deps.billing.settle).toHaveBeenCalledWith(
-      modelHold,
-      usageState === "reported" ? 10 : 30,
-    );
+    // A stream that failed before any output or usage was never billed, so the hold is released.
+    if (usageState === "missing") {
+      expect(deps.billing.release).toHaveBeenCalledWith(modelHold);
+      expect(deps.billing.settle).not.toHaveBeenCalledWith(modelHold, expect.anything());
+    } else {
+      expect(deps.billing.release).not.toHaveBeenCalled();
+      expect(deps.billing.settle).toHaveBeenCalledWith(
+        modelHold,
+        usageState === "reported" ? 10 : 30,
+      );
+    }
   },
 );
 
-it("retries a step after a provider error and charges both attempts", async () => {
+it("retries a step after a provider error and charges only the attempt that answered", async () => {
   let calls = 0;
   const model = new MockLanguageModelV4({
     doStream: () => {
@@ -145,8 +151,9 @@ it("retries a step after a provider error and charges both attempts", async () =
   const deps = setup(model);
   await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
   expect(calls).toBe(2);
-  expect(deps.billing.settle).toHaveBeenNthCalledWith(1, modelHold, 30);
-  expect(deps.billing.settle).toHaveBeenNthCalledWith(2, modelHold, 10);
+  expect(deps.billing.release).toHaveBeenCalledTimes(1);
+  expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 10);
+  expect(deps.billing.settle).not.toHaveBeenCalledWith(modelHold, 30);
 });
 
 it("settles the full hold when the task aborts during a provider request", async () => {

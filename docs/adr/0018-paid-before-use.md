@@ -29,7 +29,7 @@ Target: three clicks or fewer after Slack sign-in.
 ### Pricing
 - Price = provider cost + a published fee, set by `CARL_FEE_BPS` (basis points). Hosted production charges 20% (`CARL_FEE_BPS=2000`), set in both Workers' hosted config.
 - The smallest pack must cover Stripe's fee out of our fee. Config parsing checks this at startup. With Stripe's US card fee of 2.9% + $0.30, a $10 pack costs us $0.59, and a 10% fee on $10 of usage earns about $0.91.
-- The balance is credited **only** from a verified `checkout.session.completed` webhook with `payment_status = "paid"` (and `checkout.session.async_payment_succeeded`), idempotent by Checkout Session ID.
+- The balance is credited **only** from a verified `checkout.session.completed` webhook with `payment_status = "paid"` (and `checkout.session.async_payment_succeeded`), idempotent by Checkout Session ID, or, for optional auto top-up (ADR 0035), a verified `payment_intent.succeeded` webhook for an auto top-up PaymentIntent, idempotent by PaymentIntent ID.
 
 ### Blocked countries
 - Hosted checkout is refused when the visitor's IP country (Cloudflare `request.cf.country`, then `CF-IPCountry`) or the customer's saved billing address country is the United Arab Emirates (`AE`). The check runs before any Checkout Session is created. The card's issuing country is never used.

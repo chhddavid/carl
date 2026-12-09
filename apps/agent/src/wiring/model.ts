@@ -100,8 +100,10 @@ class SdkModelKeyProvider implements ModelKeyProvider {
     }
     if (provider === "openai") {
       // The model ID is the deployment name on OpenAI-compatible hosts such as Azure OpenAI.
+      // Reasoning models such as gpt-6.1-sol only take function tools through the Responses API;
+      // the AI SDK refuses Carl's tools on Chat Completions for them.
       return Promise.resolve({
-        model: createOpenAI({ ...options, fetch: fetcher }).chat(spec.id),
+        model: createOpenAI({ ...options, fetch: fetcher }).responses(spec.id),
         spec,
       });
     }

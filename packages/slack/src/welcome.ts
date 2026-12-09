@@ -73,3 +73,12 @@ export async function sendWelcomeDm({ botToken, ...welcome }: WelcomeDm) {
     }),
   );
 }
+
+/** One DM from the bot, for example a billing notice to the member who installed Carl. */
+export async function sendDirectMessage(botToken: string, member: MemberId, text: string) {
+  const client = new SlackAPIClient(botToken, { retryHandlers: [] });
+  const channelId = await openDm(client, member);
+  await slackCall("chat.postMessage", () =>
+    client.chat.postMessage({ channel: channelId, text, unfurl_links: false, unfurl_media: false }),
+  );
+}

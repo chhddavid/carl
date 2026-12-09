@@ -50,6 +50,9 @@ beforeEach(() => {
         throw new Error("Expected the fixture bot token");
       }
       const { method } = params;
+      // Carl's own identity lookup is not part of what these tests count.
+      if (method === "auth.test")
+        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
       const body = new URLSearchParams();
       for (const [key, value] of await request.formData()) {
         if (typeof value !== "string") throw new Error("Expected a Slack form field");
@@ -668,8 +671,9 @@ it("streams three deltas to Slack and settles the workspace ledger", async () =>
   await deliver(job);
   expect(model.doStreamCalls).toHaveLength(1);
   expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain("Previous channel message");
-  expect(requests[1]?.body.get("latest")).toBe(job.message.messageTs);
+  expect(requests[2]?.body.get("latest")).toBe(job.message.messageTs);
   expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
     "assistant.threads.setStatus",
     "conversations.history",
     "chat.startStream",
@@ -677,11 +681,11 @@ it("streams three deltas to Slack and settles the workspace ledger", async () =>
     "chat.stopStream",
     "assistant.threads.setStatus",
   ]);
-  expect(requests[2]?.body.get("thread_ts")).toBe(job.message.threadTs);
-  expect(requests[2]?.body.get("recipient_user_id")).toBe(member);
-  expect(requests[2]?.body.get("recipient_team_id")).toBe(job.message.workspaceId);
-  expect(requests[3]?.body.get("markdown_text")).toBe("a".repeat(2_000));
-  expect(requests[4]?.body.get("markdown_text")).toBe(" two three");
+  expect(requests[3]?.body.get("thread_ts")).toBe(job.message.threadTs);
+  expect(requests[3]?.body.get("recipient_user_id")).toBe(member);
+  expect(requests[3]?.body.get("recipient_team_id")).toBe(job.message.workspaceId);
+  expect(requests[4]?.body.get("markdown_text")).toBe("a".repeat(2_000));
+  expect(requests[5]?.body.get("markdown_text")).toBe(" two three");
 
   const { rows, total } = await inspectLedger(job.message.workspaceId);
   expect(rows.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
@@ -732,7 +736,7 @@ it("saves, recalls, edits and deletes explicit facts within the same Slack chann
   const [fact] = await workspace.listChannelMemory(scope);
   if (!fact) throw new Error("Expected a saved fact");
   expect(fact.text).toBe("we deploy on Tuesdays");
-  expect(requests.map(({ method }) => method)).toEqual(["chat.postMessage"]);
+  expect(requests.map(({ method }) => method)).toEqual(["users.info", "chat.postMessage"]);
   expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
   expect(await workspace.listChannelMemory({ ...scope, channelId: "C_other" })).toEqual([]);
 
@@ -833,12 +837,13 @@ it("reports an unpriced OpenRouter model without opening a stream or writing led
   await deliver(job);
   expect(model.doStreamCalls).toHaveLength(0);
   expect(requests.map(({ method }) => method)).toEqual([
+    "users.info",
     "assistant.threads.setStatus",
     "conversations.history",
     "assistant.threads.setStatus",
     "chat.postMessage",
   ]);
-  expect(requests[3]?.body.get("text")).toBe(
+  expect(requests[4]?.body.get("text")).toBe(
     "Carl can't use the configured model because its pricing is unavailable.",
   );
   expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
@@ -870,7 +875,8 @@ it("posts a limit message without calling the model or reserving again at the ca
   expect(alerts()[0]?.body.get("text")).toContain("used 100% of its monthly cap ($0.05 of $0.05)");
   const thread = requests.filter(
     ({ method, body }) =>
-      !["users.list", "conversations.open"].includes(method) && body.get("channel") !== "D_admin",
+      !["users.list", "conversations.open", "users.info"].includes(method) &&
+      body.get("channel") !== "D_admin",
   );
   expect(thread.map(({ method }) => method)).toEqual([
     "assistant.threads.setStatus",
@@ -890,14 +896,15 @@ it("answers `usage` privately without calling the model", async () => {
   expect(model.doStreamCalls).toHaveLength(0);
   expect(requests.map(({ method }) => method)).toEqual([
     "users.info",
+    "users.info",
     "conversations.open",
     "chat.postMessage",
     "chat.postMessage",
   ]);
-  expect(requests[2]?.body.get("channel")).toBe("D_admin");
-  expect(requests[2]?.body.get("text")).toContain("*Your Carl usage this month:* $0.00");
-  expect(requests[2]?.body.get("text")).not.toContain("Workspace this month");
-  expect(requests[3]?.body.get("text")).toBe("I sent you a direct message.");
+  expect(requests[3]?.body.get("channel")).toBe("D_admin");
+  expect(requests[3]?.body.get("text")).toContain("*Your Carl usage this month:* $0.00");
+  expect(requests[3]?.body.get("text")).not.toContain("Workspace this month");
+  expect(requests[4]?.body.get("text")).toBe("I sent you a direct message.");
   expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
 });
 
@@ -928,4 +935,73 @@ it("schedules cleanup and allows a claim to be reused after 24 hours", async () 
   expect(callbacks).toContain("cleanupClaims");
   await workspace.cleanupClaims();
   expect(await workspace.claimEvent("Ev_ttl", team)).toBe(true);
+});
+
+it.each([
+  ["a restricted guest", { is_restricted: true }],
+  ["a Slack Connect stranger", { is_stranger: true }],
+  ["a member of another workspace", { team_id: "T_elsewhere" }],
+])("refuses %s without calling the model or charging", async (name, profile) => {
+  network.use(
+    http.post("https://slack.com/api/users.info", () =>
+      HttpResponse.json({ ok: true, user: { id: member, ...profile } }),
+    ),
+  );
+  const slug = name.replaceAll(" ", "_");
+  const job = await ingest(`T_outsider_${slug}`, `Ev_outsider_${slug}`);
+  const { model, runs } = await observeThread(job);
+  await deliver(job);
+  expect(runs()).toBe(1);
+  expect(model.doStreamCalls).toHaveLength(0);
+  const notice = requests.find(({ method }) => method === "chat.postMessage");
+  expect(notice?.body.get("text")).toContain("only works for full members");
+  expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
+});
+
+it("answers when the Slack profile lookup fails", async () => {
+  network.use(
+    http.post("https://slack.com/api/users.info", () =>
+      HttpResponse.json({ ok: false, error: "ratelimited" }),
+    ),
+  );
+  const job = await ingest("T_lookup_fails", "Ev_lookup_fails");
+  const { model } = await observeThread(job);
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(1);
+});
+
+it("releases an event claim so a failed delivery can be retried", async () => {
+  const team = workspaceId.parse("T_release");
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+  expect(await workspace.claimEvent("Ev_release", team)).toBe(true);
+  expect(await workspace.claimEvent("Ev_release", team)).toBe(false);
+  await workspace.releaseEvent("Ev_release", team);
+  expect(await workspace.claimEvent("Ev_release", team)).toBe(true);
+});
+
+it("retries a run the thread agent could not finish, then gives up after three attempts", async () => {
+  const job = await ingest("T_run_retry", "Ev_run_retry");
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "run", {
+      value: () => Promise.reject(new Error("Durable Object reset")),
+    });
+  });
+  const attempt = async (attempts: number) => {
+    const batch = createMessageBatch("carl-jobs", [
+      { id: "d", timestamp: Date.now(), attempts, body: job },
+    ]);
+    const context = createExecutionContext();
+    await worker.queue(batch, env, context);
+    return getQueueResult(batch, context);
+  };
+  const first = await attempt(1);
+  expect(first.retryMessages).toHaveLength(1);
+  expect(first.explicitAcks).toEqual([]);
+  // The claim was released, so the retry is not seen as a duplicate.
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, job.message.workspaceId);
+  expect(await workspace.claimEvent(job.eventId, job.message.workspaceId)).toBe(true);
+  const last = await attempt(3);
+  expect(last.retryMessages).toEqual([]);
+  expect(last.explicitAcks).toEqual(["d"]);
 });

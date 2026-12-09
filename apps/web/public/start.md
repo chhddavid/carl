@@ -1,6 +1,6 @@
 # Set up Carl on your own Cloudflare account
 
-Carl is an open-source AI coworker for Slack (Apache 2.0). Code: https://github.com/chhddavid/carl
+Carl is an open-source AI coworker for Slack. Code: https://github.com/chhddavid/carl
 
 These steps are for an AI agent or a person setting Carl up. The full guide, kept up to date with the code, is https://github.com/chhddavid/carl/blob/main/apps/agent/README.md. If anything here disagrees with it, follow that guide.
 

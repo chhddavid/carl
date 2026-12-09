@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "carl-web",
+  // Until hirecarl.com moves into this account, an edge Worker forwards to the workers.dev URL.
+  // With routes set, Wrangler turns workers.dev off by default, which takes the site down.
+  "workers_dev": true,
   "main": "workers/app.ts",
   "compatibility_date": "2026-08-15",
   "compatibility_flags": ["nodejs_compat"],
@@ -8,6 +11,8 @@
   "assets": { "directory": "dist/site/client" },
   // Published hosted fee in basis points (20%). Keep it equal to the agent's hosted env.
   "vars": { "CARL_FEE_BPS": "2000" },
+  // Auto top-up: charges organizations whose balance fell below their threshold.
+  "triggers": { "crons": ["* * * * *"] },
   // Hosted control plane. Slack events, interactivity and MCP paths route to the agent.
   "routes": [{ "pattern": "hirecarl.com/*", "zone_name": "hirecarl.com" }],
   "d1_databases": [

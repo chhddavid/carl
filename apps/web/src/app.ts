@@ -1,7 +1,15 @@
-import { createCreditCheckout, ensureStripeCustomer, requestCountry } from "@carl/billing";
-import { CREDIT_PACKS } from "@carl/config";
+import {
+  createCreditCheckout,
+  detachCard,
+  ensureStripeCustomer,
+  isBlockedCheckoutCountry,
+  requestCountry,
+  withTrustedVisitorIp,
+} from "@carl/billing";
+import { CREDIT_PACKS, isValidTopUp } from "@carl/config";
 import { ConfigError, microUsd } from "@carl/core";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { githubRoutes } from "./github.js";
@@ -24,7 +32,43 @@ interface Dependencies {
   ) => Response | Promise<Response>;
 }
 
-const creditPack = z.enum(CREDIT_PACKS.map(String)).transform((value) => microUsd(BigInt(value)));
+const packField = z.string().regex(/^[1-9]\d{6,9}$/);
+const dollarField = z.string().regex(/^[1-9]\d{0,3}$/);
+
+/** A preset pack posts `pack` in micro-USD; the custom field posts `amount` in whole dollars. */
+function requestedAmount(fields: FormData) {
+  const packs = fields.getAll("pack");
+  const dollars = fields.getAll("amount");
+  if (packs.length + dollars.length !== 1) return undefined;
+  const pack = packField.safeParse(packs[0]);
+  const custom = dollarField.safeParse(dollars[0]);
+  const preset = pack.success ? microUsd(BigInt(pack.data)) : undefined;
+  const value =
+    preset !== undefined
+      ? CREDIT_PACKS.includes(preset)
+        ? preset
+        : undefined
+      : custom.success
+        ? microUsd(BigInt(custom.data) * 1_000_000n)
+        : undefined;
+  return value !== undefined && isValidTopUp(value) ? value : undefined;
+}
+
+/** Signed-in, same-origin, form-encoded billing changes for the active organization. */
+async function billingForm(context: Context<WebEnv>, invalid: string) {
+  const { auth, config } = context.var.services();
+  const session = await auth.session(context.req.raw.headers);
+  if (!session) return context.redirect("/", 303);
+  const { org } = session;
+  if (!org) return context.redirect("/app?error=not-allowed", 303);
+  if (context.req.header("Origin") !== config.BETTER_AUTH_URL) {
+    return context.text("Invalid request origin", 403);
+  }
+  if (context.req.header("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+    return context.text(invalid, 400);
+  }
+  return { session: { ...session, org }, fields: await context.req.raw.formData() };
+}
 
 export function createWebApp(deps: Dependencies) {
   const app = new Hono<WebEnv>();
@@ -55,28 +99,42 @@ export function createWebApp(deps: Dependencies) {
   });
 
   app.get("/healthz", (context) => context.text("OK"));
-  app.all("/api/auth/*", (context) => context.var.services().auth.handle(context.req.raw));
+  app.all("/api/auth/*", (context) => {
+    const { auth, config } = context.var.services();
+    return auth.handle(withTrustedVisitorIp(context.req.raw, config.EDGE_SHARED_SECRET));
+  });
   app.post("/webhooks/stripe", (context) => deps.webhook(context.req.raw, context.env));
 
   app.post("/billing/checkout", async (context) => {
-    const { auth, db, stripe, config } = context.var.services();
-    const session = await auth.session(context.req.raw.headers);
-    if (!session) return context.redirect("/", 303);
-    if (!session.org) return context.redirect("/app?error=not-allowed", 303);
+    const form = await billingForm(context, "Invalid checkout form");
+    if (form instanceof Response) return form;
+    const { session, fields } = form;
+    const pack = requestedAmount(fields);
+    if (pack === undefined) return context.redirect("/app?error=amount", 303);
+
+    const { db, stripe, config } = context.var.services();
     const origin = config.BETTER_AUTH_URL;
-    if (context.req.header("Origin") !== origin) return context.text("Invalid request origin", 403);
-
-    if (context.req.header("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
-      return context.text("Invalid checkout form", 400);
-    }
-    const fields = await context.req.raw.formData();
-    const pack = creditPack.safeParse(fields.get("pack"));
-    if (!pack.success || fields.getAll("pack").length !== 1) {
-      return context.text("Choose a valid credit pack", 400);
-    }
-
     const client = stripe();
     const orgId = session.org.id;
+    const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
+    // Refuse blocked and unknown countries before any Stripe customer exists for them.
+    if (ipCountry === null || isBlockedCheckoutCountry(ipCountry)) {
+      await createCreditCheckout(
+        client,
+        db,
+        {
+          orgId,
+          customerId: "",
+          pack,
+          saveCard: false,
+          successUrl: origin,
+          cancelUrl: origin,
+          ipCountry,
+        },
+        deps.now,
+      );
+      return context.redirect("/app?error=region", 303);
+    }
     const customerId = await ensureStripeCustomer(client, db, orgId, session.email);
     const result = await createCreditCheckout(
       client,
@@ -84,15 +142,76 @@ export function createWebApp(deps: Dependencies) {
       {
         orgId,
         customerId,
-        pack: pack.data,
+        pack,
+        saveCard: session.org.canInstall,
         successUrl: `${origin}/app?checkout=success`,
         cancelUrl: `${origin}/app?checkout=cancelled`,
-        ipCountry: requestCountry(context.req.raw),
+        ipCountry,
+        onAuditError: logRequestError,
       },
       deps.now,
     );
     if (result.kind === "blocked") return context.redirect("/app?error=region", 303);
     return context.redirect(result.url, 303);
+  });
+
+  // Enabling is consent to unattended charges, so only organization owners and admins may.
+  app.post("/billing/auto-top-up", async (context) => {
+    const form = await billingForm(context, "Invalid auto top-up form");
+    if (form instanceof Response) return form;
+    const { session, fields } = form;
+    if (!session.org.canInstall) return context.redirect("/app?error=not-allowed", 303);
+    const text = (name: string) => {
+      const value = fields.get(name);
+      return typeof value === "string" ? value : undefined;
+    };
+    const { autoTopUps, charger, config } = context.var.services();
+    const orgId = session.org.id;
+    const ipCountry = requestCountry(context.req.raw, config.EDGE_SHARED_SECRET);
+    // Consent to unattended charges needs a known country: unknown (Tor, XX) is refused.
+    if (ipCountry === null && ["on", "true"].includes(text("enabled") ?? "")) {
+      return context.redirect("/app?error=region", 303);
+    }
+    const result = await autoTopUps.save(
+      orgId,
+      {
+        enabled: text("enabled") ?? "",
+        threshold: text("threshold"),
+        amount: text("amount"),
+        monthlyCap: text("monthlyCap"),
+      },
+      { by: session.userId, ipCountry },
+      deps.now(),
+    );
+    if (result.kind === "no_card") return context.redirect("/app?error=auto-top-up-card", 303);
+    if (result.kind === "blocked_region" || result.kind === "needs_web") {
+      return context.redirect("/app?error=region", 303);
+    }
+    if (result.kind === "invalid") return context.redirect("/app?error=auto-top-up-invalid", 303);
+    if (result.view.enabled) {
+      // A balance already below the new threshold is topped up now, not at the next sweep.
+      const topUp = charger().consider(orgId).catch(logRequestError);
+      try {
+        context.executionCtx.waitUntil(topUp);
+      } catch {
+        await topUp;
+      }
+    }
+    return context.redirect("/app?autotopup=saved", 303);
+  });
+
+  // Forgets the saved card so nothing can be charged without a new Checkout.
+  app.post("/billing/card/remove", async (context) => {
+    const form = await billingForm(context, "Invalid card form");
+    if (form instanceof Response) return form;
+    const { session } = form;
+    if (!session.org.canInstall) return context.redirect("/app?error=not-allowed", 303);
+    const { autoTopUps, stripe } = context.var.services();
+    // Detach in Stripe first: if that fails the saved card stays and the user can retry.
+    const saved = await autoTopUps.card(session.org.id);
+    if (saved) await detachCard(stripe(), saved.paymentMethodId);
+    await autoTopUps.removeCard(session.org.id, deps.now());
+    return context.redirect("/app?autotopup=card-removed", 303);
   });
 
   app.route("/slack", slackRoutes(deps.now));

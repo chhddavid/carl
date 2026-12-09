@@ -37,6 +37,9 @@ beforeEach(() => {
   network.use(
     http.post<{ method: string }>("https://slack.com/api/:method", async ({ params, request }) => {
       const { method } = params;
+      // Carl's own identity lookup is not part of what these tests count.
+      if (method === "auth.test")
+        return HttpResponse.json({ ok: true, user_id: "U_carl", bot_id: "B_carl" });
       const body = new URLSearchParams(await request.text());
       requests.push({ method, body });
       if (method === "users.info") {
