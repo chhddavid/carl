@@ -3475,20 +3475,43 @@ mark {
   margin-right: 6px;
   filter: brightness(0) invert(1);
 }
-.chip-more:hover .tip,
-.chip-more:focus .tip {
+.chip-more.is-open .tip {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
-@media (max-width: 600px) {
-  .chip-more .tip {
-    left: auto;
-    right: -20px;
-    transform: none;
+@media (hover: hover) {
+  .chip-more:hover .tip {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
   }
-  .chip-more:hover .tip,
-  .chip-more:focus .tip {
-    transform: none;
+}
+.tip-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+@media (max-width: 600px) {
+  .hero .lede {
+    position: relative;
+  }
+  .chip-more {
+    position: static;
+  }
+  .chip-more .tip {
+    left: 50%;
+    right: auto;
+    top: calc(100% + 8px);
+    bottom: auto;
+    width: calc(100vw - 32px);
+    max-width: 300px;
+    transform: translateX(-50%) translateY(4px);
+  }
+  .chip-more.is-open .tip {
+    transform: translateX(-50%) translateY(0);
   }
 }
 @media (prefers-reduced-motion: reduce) {
