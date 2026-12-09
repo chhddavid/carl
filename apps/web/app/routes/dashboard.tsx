@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
+import { balanceUsd } from "../../src/money-format.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
@@ -290,7 +291,9 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
                 Usage history
               </a>
             </div>
-            <p className="balance">{formatUsd(active.balance)}</p>
+            <p className="balance" title={formatUsd(active.balance)}>
+              {balanceUsd(active.balance)}
+            </p>
             <div className="packs">
               {CREDIT_PACKS.map((pack) => (
                 <form key={pack} method="post" action="/billing/checkout">

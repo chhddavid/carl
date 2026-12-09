@@ -1,6 +1,6 @@
 import { D1LedgerRepository } from "@carl/billing";
 import { parseWebEnv } from "@carl/config";
-import { microUsd, orgId } from "@carl/core";
+import { memberId, microUsd, orgId, reservationId, taskId } from "@carl/core";
 import { createDb } from "@carl/db";
 import { signStripeWebhook } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
@@ -10,6 +10,7 @@ import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createWebAuth } from "../src/auth.js";
 import { authForm } from "../src/auth-form.js";
+import { balanceUsd, entryUsd } from "../src/money-format.js";
 import { wireWeb } from "../src/index.js";
 import { appPage, usagePage } from "../src/page-data.js";
 import { webServices } from "../src/services.js";
@@ -547,6 +548,82 @@ it("keeps a Slack installation when its welcome fails and retries the DM on rein
   expect(post).toHaveBeenCalledTimes(2);
 });
 
+it("formats balances to the cent and ledger amounts for customers", () => {
+  expect(balanceUsd(microUsd(19_975_207))).toBe("$19.97");
+  expect(balanceUsd(microUsd(0))).toBe("$0.00");
+  expect(entryUsd(microUsd(2_878))).toBe("<$0.01");
+  expect(entryUsd(microUsd(0))).toBe("$0.00");
+  expect(entryUsd(microUsd(29_189))).toBe("$0.03");
+  expect(entryUsd(microUsd(25_000_000))).toBe("$25.00");
+});
+
+it("shows one readable row per charge without member or task IDs", async () => {
+  const { org, cookie } = await signIn("LedgerRows");
+  const ledger = new D1LedgerRepository(env.DB);
+  await ledger.append(org, {
+    kind: "topup",
+    amount: microUsd(20_000_000),
+    createdAt: 10,
+    idempotencyKey: "rows-topup",
+  });
+  const spends = [
+    { task: "Ev0EXAMPLE01", close: "settle", amount: 29_189 },
+    { task: "Ev0EXAMPLE02", close: "release", amount: 0 },
+    { task: "knowledge:T0EXAMPLE:C0EXAMPLE:extract:1", close: "settle", amount: 2_878 },
+  ] as const;
+  for (const [index, { task, close, amount }] of spends.entries()) {
+    const usage = {
+      reservationId: reservationId.parse(crypto.randomUUID()),
+      memberId: memberId.parse("U0EXAMPLE01"),
+      taskId: taskId.parse(task),
+      spendKind: "model",
+      priceTableVersion: "test",
+    } as const;
+    const at = 20 + index * 10;
+    await ledger.append(org, {
+      ...usage,
+      kind: "reserve",
+      amount: microUsd(50_000),
+      createdAt: at,
+      idempotencyKey: `rows-reserve-${String(index)}`,
+    });
+    await ledger.append(org, {
+      ...usage,
+      kind: close,
+      amount: microUsd(amount),
+      createdAt: at + 1,
+      idempotencyKey: `rows-close-${String(index)}`,
+    });
+  }
+  await ledger.append(org, {
+    kind: "refund",
+    amount: microUsd(5_000_000),
+    createdAt: 60,
+    idempotencyKey: "rows-refund",
+  });
+
+  const page = await usagePage(
+    new Request(`${origin}/app/usage`, { headers: { Cookie: cookie } }),
+    webServices(env, Date.now),
+  );
+  if (page instanceof Response) throw new Error("Expected ledger data");
+  expect(page.entries.map(({ kind, label, amount }) => ({ kind, label, amount }))).toEqual([
+    { kind: "refund", label: "Refund", amount: "\u2212$5.00" },
+    { kind: "settle", label: "Channel learning", amount: "\u2212<$0.01" },
+    { kind: "settle", label: "Reply in Slack", amount: "\u2212$0.03" },
+    { kind: "topup", label: "Top-up", amount: "+$20.00" },
+  ]);
+  expect(page.entries[1]?.exact).toBe("$0.002878");
+  expect(JSON.stringify(page)).not.toMatch(/U0EXAMPLE01|Ev0EXAMPLE|knowledge:/);
+  expect(page.older).toBeUndefined();
+  expect(page.newer).toBeUndefined();
+  const both = await usagePage(
+    new Request(`${origin}/app/usage?before=1&after=1&id=x`, { headers: { Cookie: cookie } }),
+    webServices(env, Date.now),
+  );
+  expect(both).toMatchObject({ status: 400 });
+});
+
 it("only returns balance and paginated ledger rows for the active organization", async () => {
   const own = await signIn("LedgerOwn");
   const other = await signIn("LedgerOther");
@@ -588,14 +665,26 @@ it("only returns balance and paginated ledger rows for the active organization",
   expect(older.entries).toHaveLength(1);
   expect(older.older).toBeUndefined();
   expect(new Set([...page.entries, ...older.entries].map(({ id }) => id)).size).toBe(26);
-  expect([...page.entries, ...older.entries].every(({ amount }) => amount === 123)).toBe(true);
+  expect([...page.entries, ...older.entries].every(({ amount }) => amount === "+<$0.01")).toBe(
+    true,
+  );
+  expect(page.newer).toBeUndefined();
+  if (!older.newer) throw new Error("Expected a link back to newer rows");
+  const newer = await usagePage(
+    new Request(`${origin}/app/usage${older.newer}`, { headers }),
+    services,
+  );
+  if (newer instanceof Response) throw new Error("Expected the newer ledger page");
+  expect(newer.entries.map(({ id }) => id)).toEqual(page.entries.map(({ id }) => id));
+  expect(newer.newer).toBeUndefined();
+  expect(newer.older).toBe(page.older);
 
   const theirPage = await usagePage(
     new Request(`${origin}/app/usage`, { headers: { Cookie: other.cookie } }),
     services,
   );
   if (theirPage instanceof Response) throw new Error("Expected ledger data");
-  expect(theirPage.entries.map(({ amount }) => amount)).toEqual([999]);
+  expect(theirPage.entries.map(({ exact }) => exact)).toEqual(["$0.000999"]);
   await expect(usagePage(new Request(`${origin}/app/usage`), services)).resolves.toMatchObject({
     status: 302,
   });

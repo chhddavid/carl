@@ -1,22 +1,13 @@
-import { formatUsd } from "@carl/core";
 import { usagePage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/usage.js";
-
-const kinds = {
-  topup: "Top-up",
-  reserve: "Reservation",
-  settle: "Settlement",
-  release: "Release",
-  refund: "Refund",
-};
 
 export function loader({ request, context }: Route.LoaderArgs) {
   return usagePage(request, context.get(servicesContext)());
 }
 
 export default function Usage({ loaderData }: Route.ComponentProps) {
-  const { entries, older } = loaderData;
+  const { entries, older, newer } = loaderData;
   return (
     <>
       <title>Usage history | Carl</title>
@@ -29,14 +20,14 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
       <section className="card" aria-labelledby="usage-title">
         {entries.length ? (
           <div className="table-scroll" role="region" aria-labelledby="usage-title" tabIndex={0}>
-            <table>
+            <table className="usage">
               <thead>
                 <tr>
                   <th scope="col">Date (UTC)</th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Amount</th>
-                  <th scope="col">Member</th>
-                  <th scope="col">Task</th>
+                  <th scope="col">Activity</th>
+                  <th scope="col" className="amount">
+                    Amount
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -45,14 +36,16 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
                   return (
                     <tr key={entry.id}>
                       <td className="when">
-                        <time dateTime={date}>{date.slice(0, 16).replace("T", " ")}</time>
+                        <time dateTime={date}>
+                          {date.slice(0, 10)} <span>{date.slice(11, 16)}</span>
+                        </time>
                       </td>
                       <td>
-                        <span className={`kind ${entry.kind}`}>{kinds[entry.kind]}</span>
+                        <span className={`kind ${entry.kind}`}>{entry.label}</span>
                       </td>
-                      <td className="amount">{formatUsd(entry.amount)}</td>
-                      <td className="id">{entry.memberId ?? "—"}</td>
-                      <td className="id">{entry.taskId ?? "—"}</td>
+                      <td className="amount" title={entry.exact}>
+                        {entry.amount}
+                      </td>
                     </tr>
                   );
                 })}
@@ -62,12 +55,21 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
         ) : (
           <p className="empty">No transactions yet.</p>
         )}
-        {older && (
-          <div className="row">
-            <a className="btn ghost" href={older}>
-              Older
-            </a>
-          </div>
+        {(newer ?? older) && (
+          <nav className="row spread" aria-label="Usage history pages">
+            {newer ? (
+              <a className="btn ghost" href={newer}>
+                Newer
+              </a>
+            ) : (
+              <span />
+            )}
+            {older && (
+              <a className="btn ghost" href={older}>
+                Older
+              </a>
+            )}
+          </nav>
         )}
       </section>
     </>

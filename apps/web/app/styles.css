@@ -474,18 +474,15 @@ td.amount {
   white-space: nowrap;
 }
 
-td.when,
-td.id {
-  font: 400 12.5px / 1.4 var(--mono);
-  color: var(--mute);
+th.amount,
+td.amount {
+  text-align: end;
 }
 
 td.when {
+  font: 400 12.5px / 1.4 var(--mono);
+  color: var(--mute);
   white-space: nowrap;
-}
-
-td.id {
-  overflow-wrap: anywhere;
 }
 
 .kind {
@@ -502,10 +499,25 @@ td.id {
   color: var(--mint-ink);
 }
 
+.kind.refund {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 @media (max-width: 480px) {
   .packs,
   .amounts {
     grid-template-columns: 1fr;
+  }
+
+  table.usage th,
+  table.usage td {
+    padding-inline: 6px;
+  }
+
+  /* Time under the date, so the three columns fit a phone. */
+  td.when span {
+    display: block;
   }
 }
 

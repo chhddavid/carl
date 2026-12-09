@@ -282,6 +282,12 @@ it("pages an organization ledger by time and ID without exposing another org", a
     10, 20, 30, 40,
   ]);
   expect(second.older).toBeUndefined();
+  expect(first.newer).toBeUndefined();
+  if (!second.newer) throw new Error("Expected a newer page");
+  const back = await orgLedger(db, local, { limit: 2, after: second.newer });
+  expect(back.entries).toEqual(first.entries);
+  expect(back.newer).toBeUndefined();
+  expect(back.older).toEqual(first.older);
 });
 
 it("measures spend since the latest top-up for one organization only", async () => {
