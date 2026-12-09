@@ -10,9 +10,9 @@ import type { Route } from "./+types/site-layout.js";
 
 // Public pages: the landing page and the legal and help pages.
 export const links: Route.LinksFunction = () => [
-  { rel: "icon", href: "/favicon.ico", sizes: "any" },
-  { rel: "icon", type: "image/png", href: "/assets/favicon-32.png", sizes: "32x32" },
-  { rel: "apple-touch-icon", href: "/assets/apple-touch-icon.png" },
+  { rel: "icon", href: "/favicon.ico?v=1", sizes: "any" },
+  { rel: "icon", type: "image/png", href: "/assets/favicon-32.png?v=1", sizes: "32x32" },
+  { rel: "apple-touch-icon", href: "/assets/apple-touch-icon.png?v=1" },
   { rel: "preconnect", href: "https://api.fontshare.com" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },

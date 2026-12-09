@@ -758,6 +758,20 @@ td.id {
   }
 }
 
+.billing-country {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 0.75rem;
+  max-width: 22rem;
+}
+
+.billing-country select {
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding-inline: 0.65rem;
+  font: inherit;
+}
+
 .mode {
   margin: 0 0 16px;
   color: var(--mute);

@@ -10,7 +10,7 @@ You need a Slack workspace where you can install apps, a Cloudflare account with
 
 ## 2. Deploy the Worker
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chhddavid/carl)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hirecarl/carl)
 
 Enter the Slack signing secret, bot token, and `ANTHROPIC_API_KEY` from the Claude Console. Leave `OPENROUTER_API_KEY` blank unless you plan to use OpenRouter.
 

@@ -7,7 +7,7 @@ export function SiteFooter() {
       <div className="foot-inner">
         <div>
           <a className="brand" href="/">
-            <img className="px" src="/assets/px/carl-open.png" alt="" width="22" height="24" />
+            <img className="px" src="/assets/px/carl-open.png?v=1" alt="" width="22" height="24" />
             <span>carl</span>
           </a>
           <p className="foot-tag">

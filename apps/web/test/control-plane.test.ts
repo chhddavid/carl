@@ -109,11 +109,17 @@ async function signIn(name: string, priorCookie?: string) {
   return { cookie, org: session.org.id };
 }
 
-function startCheckout(cookie: string, pack: string, requestOrigin = origin, country = "US") {
+function startCheckout(
+  cookie: string,
+  pack: string,
+  requestOrigin = origin,
+  country = "US",
+  billingCountry = "US",
+) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: requestOrigin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ pack }),
+    body: new URLSearchParams({ pack, billingCountry }),
   });
 }
 
@@ -382,7 +388,7 @@ function startCustomCheckout(cookie: string, amount: string, country = "US") {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ amount }),
+    body: new URLSearchParams({ amount, billingCountry: "US" }),
   });
 }
 
@@ -1124,7 +1130,7 @@ function checkoutWith(cookie: string, headers: Record<string, string>) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, ...headers },
-    body: new URLSearchParams({ pack: "10000000" }),
+    body: new URLSearchParams({ pack: "10000000", billingCountry: "US" }),
   });
 }
 
@@ -1195,6 +1201,11 @@ it("does not create a Stripe customer for a blocked country", async () => {
     "/app?error=region",
   );
   expect(customers).toEqual([]);
+  expect(
+    (await startCheckout(cookie, "10000000", origin, "GB", "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await startCheckout(cookie, "10000000", origin, "GB", "")).status).toBe(400);
+  expect(customers).toHaveLength(0);
 });
 
 it("refuses turning on auto top-up from a UAE country but not an unknown one", async () => {
@@ -1237,7 +1248,13 @@ it("keeps the saved card when Stripe cannot detach it, so removal can be retried
   expect(await cards()).toEqual({ n: 0 });
 });
 
-function postForm(path: string, cookie: string, country = "US", requestOrigin = origin) {
+function postForm(
+  path: string,
+  cookie: string,
+  country = "US",
+  requestOrigin = origin,
+  billingCountry = "US",
+) {
   return send(path, {
     method: "POST",
     headers: {
@@ -1246,7 +1263,7 @@ function postForm(path: string, cookie: string, country = "US", requestOrigin = 
       "Content-Type": "application/x-www-form-urlencoded",
       "cf-ipcountry": country,
     },
-    body: "",
+    body: new URLSearchParams({ billingCountry }),
   });
 }
 
@@ -1302,6 +1319,10 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
   expect((await postForm("/billing/plan/checkout", cookie, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
   );
+  expect(
+    (await postForm("/billing/plan/checkout", cookie, "GB", origin, "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await postForm("/billing/plan/checkout", cookie, "GB", origin, "")).status).toBe(400);
   address = { country: "AE" };
   expect((await postForm("/billing/plan/checkout", cookie, "GB")).headers.get("Location")).toBe(
     "/app?error=region",

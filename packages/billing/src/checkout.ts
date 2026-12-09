@@ -15,6 +15,7 @@ interface Checkout {
   readonly successUrl: string;
   readonly cancelUrl: string;
   readonly ipCountry: string | null;
+  readonly billingCountry?: string;
   /** Told when the audit row could not be written after the session was created. */
   readonly onAuditError?: (error: unknown) => void;
   /** Only an owner or admin may replace the card that auto top-up charges. */
@@ -57,6 +58,7 @@ interface Screening {
   readonly orgId: OrgId;
   readonly customerId: string;
   readonly ipCountry: string | null;
+  readonly billingCountry?: string;
   readonly kind: "credits" | "plan";
   /** What the visitor is about to pay. */
   readonly amount: MicroUsd;
@@ -81,7 +83,7 @@ export type ScreenedCheckout =
 export async function screenCheckout(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
-  { orgId, customerId, ipCountry, kind, amount }: Screening,
+  { orgId, customerId, ipCountry, billingCountry, kind, amount }: Screening,
   now: () => number,
 ): Promise<ScreenedCheckout> {
   const country = normalizeCountryCode(ipCountry);
@@ -109,6 +111,10 @@ export async function screenCheckout(
     await record("blocked_ip_country", null);
     return { kind: "blocked", reason: "ip_country" };
   }
+  if (isBlockedCheckoutCountry(billingCountry)) {
+    await record("blocked_billing_country", normalizeCountryCode(billingCountry));
+    return { kind: "blocked", reason: "billing_country" };
+  }
   const { country: billing } = await stripeCustomerDetails(stripe, customerId);
   if (isBlockedCheckoutCountry(billing)) {
     await record("blocked_billing_country", billing);
@@ -119,7 +125,7 @@ export async function screenCheckout(
     country,
     created: async (stripeSessionId, onAuditError) => {
       try {
-        await record("created", billing, stripeSessionId);
+        await record("created", billing ?? normalizeCountryCode(billingCountry), stripeSessionId);
       } catch (error) {
         onAuditError?.(error);
       }
@@ -130,14 +136,31 @@ export async function screenCheckout(
 export async function createCreditCheckout(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
-  { orgId, customerId, pack, successUrl, cancelUrl, ipCountry, onAuditError, saveCard }: Checkout,
+  {
+    orgId,
+    customerId,
+    pack,
+    successUrl,
+    cancelUrl,
+    ipCountry,
+    billingCountry,
+    onAuditError,
+    saveCard,
+  }: Checkout,
   now: () => number = Date.now,
 ): Promise<CheckoutResult> {
   if (!isValidTopUp(pack)) throw new ValidationError("Invalid credit amount");
   const screened = await screenCheckout(
     stripe,
     db,
-    { orgId, customerId, ipCountry, kind: "credits", amount: pack },
+    {
+      orgId,
+      customerId,
+      ipCountry,
+      ...(billingCountry === undefined ? {} : { billingCountry }),
+      kind: "credits",
+      amount: pack,
+    },
     now,
   );
   if (screened.kind === "blocked") return screened;

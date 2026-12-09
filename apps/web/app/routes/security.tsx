@@ -44,7 +44,7 @@ export default function Security() {
       <p>
         Please don’t open a public issue for a security problem. Report it through{" "}
         <a href={SECURITY_ADVISORY_URL}>GitHub private vulnerability reporting</a> on{" "}
-        <a href={REPO_URL}>github.com/chhddavid/carl</a>, or email{" "}
+        <a href={REPO_URL}>github.com/hirecarl/carl</a>, or email{" "}
         <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
       </p>
       <p>Helpful details to include:</p>
