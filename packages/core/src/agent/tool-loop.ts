@@ -122,7 +122,13 @@ export async function runToolLoop<Result>(
       stepAbort.abort();
       if (
         !invocation.started ||
-        (options.releaseFailedSteps && !final && invocation.usage === undefined && !stop?.aborted)
+        // A provider error before any output or usage was never billed. An abort may have been.
+        (options.releaseFailedSteps &&
+          !final &&
+          invocation.usage === undefined &&
+          !invocation.hasOutput &&
+          !signal.aborted &&
+          !stop?.aborted)
       ) {
         await billing.release(reservation.id);
       } else if (stop?.aborted) {

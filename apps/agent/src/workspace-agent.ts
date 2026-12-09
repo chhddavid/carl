@@ -391,6 +391,14 @@ export class WorkspaceAgent extends Agent<Env> {
     return rows.length === 1;
   }
 
+  /** Lets the queue retry an event whose run failed before Carl could reply. */
+  releaseEvent(eventId: string, workspace: WorkspaceId) {
+    if (workspaceId.parse(workspace) !== this.name) {
+      throw new ValidationError("Event workspace does not match this agent");
+    }
+    this.sql`DELETE FROM event_claims WHERE event_id = ${eventIdentifier.parse(eventId)}`;
+  }
+
   cleanupClaims() {
     const now = Date.now();
     this.sql`DELETE FROM event_claims WHERE claimed_at <= ${now - claimTtlMs}`;
