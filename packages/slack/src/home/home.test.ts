@@ -328,8 +328,9 @@ it("shows the own-key mode as selected, and no prompt once a key is saved", () =
   expect(switchOf(blocks)[0]).toMatchObject({ initial_option: { value: "own" } });
   expect(json(blocks)).toContain("*Right now:* your own key.");
   expect(json(blocks)).toContain("*Anthropic:* saved");
-  // Removing the only key says the workspace goes back to Carl's AI.
-  expect(json(blocks)).toContain("It's your last key, so Carl goes back to Carl's AI (credits)");
+  // On its own key the last key cannot be removed until the admin switches to Carl's AI.
+  expect(json(blocks)).toContain("Switch to Carl's AI first to remove your last key.");
+  expect(json(blocks)).not.toContain(HOME_ACTIONS.removeKey);
 });
 
 it("gives members the explanation without the switch or the keys", () => {
@@ -521,7 +522,7 @@ it("groups models by the key that runs them on the workspace's own key", () => {
   });
   expect(select?.initial_option?.value).toBe("google:gemini-4-carbon");
   // Two keys are saved, so removing one keeps the workspace on its own key.
-  expect(shown).not.toContain("It's your last key");
+  expect(shown).not.toContain("remove your last key");
   expect(shown.split(HOME_ACTIONS.removeKey)).toHaveLength(3);
 });
 

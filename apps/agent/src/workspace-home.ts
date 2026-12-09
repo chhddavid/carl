@@ -221,19 +221,18 @@ export class WorkspaceHome {
   }
 
   /**
-   * Removes a saved key. Removing a hosted workspace's last key while it runs on its own key
-   * switches it back to Carl's AI, so it is never left with nothing to run on.
+   * Removes a saved key. A hosted workspace on its own key keeps its last key: it switches to
+   * Carl's AI first, so credits are never spent without an admin choosing it.
    */
   async removeKey({ provider, removedBy }: z.output<typeof modelKeyRemoval>) {
-    const { settings, logger, access, currentOrg } = this.services;
+    const { settings, logger } = this.services;
     if (settings.sealedKey(provider) === undefined) return false;
+    const others = keyProvider.options.filter((each) => each !== provider && this.stored(each));
+    if (others.length === 0 && (await this.isOwnKey(await this.services.currentOrg()))) {
+      return false;
+    }
     settings.removeSealedKey(provider);
     logger.info("settings.model_key_removed", { memberId: removedBy, provider });
-    const org = await currentOrg();
-    if (access && org && !this.hasStoredKey() && (await access.ownKey(org))) {
-      await access.setOwnKey(org, false, removedBy, Date.now());
-      logger.info("settings.ai_mode_changed", { memberId: removedBy, mode: "credits" });
-    }
     return true;
   }
 

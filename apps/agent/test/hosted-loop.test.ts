@@ -1578,14 +1578,22 @@ hostedIt(
       ),
     );
 
-    // Removing the last key puts the workspace back on Carl's AI instead of leaving it stuck.
-    const removed = await interact(team, {
-      type: "block_actions",
-      trigger_id: "1.2.trigger",
-      actions: [{ action_id: "home:key:remove", value: "google" }],
-      view: { type: "home" },
-    });
-    expect(removed.status).toBe(200);
+    // On its own key the last key stays, so credits are never spent without an admin choosing it.
+    const remove = () =>
+      interact(team, {
+        type: "block_actions",
+        trigger_id: "1.2.trigger",
+        actions: [{ action_id: "home:key:remove", value: "google" }],
+        view: { type: "home" },
+      });
+    expect((await remove()).status).toBe(200);
+    const kept = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(kept.aiMode?.mode).toBe("own");
+    expect(kept.modelKeys?.providers).toContainEqual({ provider: "google", status: "stored" });
+
+    // After switching to Carl's AI, the key can go.
+    await workspace.setAiMode({ workspaceId: team, setBy: member, mode: "credits" });
+    expect((await remove()).status).toBe(200);
     const after = await workspace.homeState({ workspaceId: team, memberId: member });
     expect(after.aiMode?.mode).toBe("credits");
     expect(after.modelKeys?.providers.every(({ status }) => status === "unset")).toBe(true);

@@ -35,15 +35,13 @@ export function keyLink(provider: KeyProvider) {
 
 const plain = (text: string) => ({ type: "plain_text" as const, text });
 
-function removeButton(provider: KeyProvider, lastOnOwnKey: boolean): Button {
+function removeButton(provider: KeyProvider): Button {
   const name = KEY_NAMES[provider];
   const confirm: NonNullable<Button["confirm"]> = {
     title: plain("Remove this key?"),
     text: {
       type: "plain_text",
-      text: lastOnOwnKey
-        ? `Carl stops using your ${name} key. It's your last key, so Carl goes back to Carl's AI (credits) until you add another.`
-        : `Carl stops using your ${name} key. You can add it again any time.`,
+      text: `Carl stops using your ${name} key. You can add it again any time.`,
     },
     confirm: plain("Remove"),
     deny: plain("Keep it"),
@@ -63,13 +61,19 @@ export function keyRows(keys: ModelKeysHome, isAdmin: boolean, ownKeyMode = fals
     ...keys.providers.flatMap(({ provider, status }) => {
       const name = KEY_NAMES[provider];
       if (status === "stored") {
+        // On its own key a workspace keeps at least one key, so it never moves to credits unseen.
+        const last = ownKeyMode && stored === 1;
         return [
-          section(`*${name}:* saved`),
+          section(
+            canSave && last
+              ? `*${name}:* saved\nSwitch to Carl's AI first to remove your last key.`
+              : `*${name}:* saved`,
+          ),
           ...(canSave
             ? [
                 actions(
                   button("Replace key", HOME_ACTIONS.openKey, provider),
-                  removeButton(provider, ownKeyMode && stored === 1),
+                  ...(last ? [] : [removeButton(provider)]),
                 ),
               ]
             : []),
