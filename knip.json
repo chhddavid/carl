@@ -24,6 +24,9 @@
         "*.config.ts"
       ],
       "ignoreDependencies": ["@fontsource-variable/hanken-grotesk", "@fontsource/jetbrains-mono"]
+    },
+    ".": {
+      "entry": ["scripts/*.mjs"]
     }
   }
 }
