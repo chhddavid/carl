@@ -4,12 +4,12 @@
   <p><strong>An AI employee that lives in your Slack.</strong><br />
   The free, open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com).</p>
   <p>
-    <a href="https://github.com/chhddavid/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/chhddavid/carl?style=flat&logo=github" /></a>
+    <a href="https://github.com/hirecarl/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/hirecarl/carl?style=flat&logo=github" /></a>
     <a href="LICENSE"><img alt="License: open source" src="https://img.shields.io/badge/license-open%20source-blue" /></a>
-    <a href="https://hirecarl.com"><img alt="Hosted version coming soon at hirecarl.com" src="https://img.shields.io/badge/hosted-coming%20soon-orange" /></a>
+    <a href="https://hirecarl.com"><img alt="Hosted version live at hirecarl.com" src="https://img.shields.io/badge/hosted-live-brightgreen" /></a>
   </p>
   <p>
-    <a href="https://hirecarl.com">Hosted: coming soon</a> ·
+    <a href="https://hirecarl.com">Hosted</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
     <a href="#contribute">Contribute</a>
@@ -50,7 +50,7 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 
 ## Quick start
 
-**Hosted:** coming soon at [hirecarl.com](https://hirecarl.com).
+**Hosted:** live at [hirecarl.com](https://hirecarl.com).
 
 **Self-host on Cloudflare:** create your Slack app first (see the [agent setup guide](apps/agent/README.md)), then run:
 
@@ -150,7 +150,7 @@ See the [contribution guide](CONTRIBUTING.md) for pull requests and the [archite
 
 ## Built in the open
 
-Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is open source and stays that way. Hosted version: coming soon at [hirecarl.com](https://hirecarl.com).
+Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is open source and stays that way. Hosted version: live at [hirecarl.com](https://hirecarl.com).
 
 [![Star history chart](https://api.star-history.com/svg?repos=chhddavid/carl&type=Date)](https://star-history.com/#chhddavid/carl&Date)
 
