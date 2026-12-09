@@ -751,6 +751,34 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           20%, in dollars. admins can cap each member's monthly spend.
         </p>
         <div className="cost-receipt" data-receipt></div>
+        <div className="cost-vs">
+          <article className="cost-vs-c cost-vs-carl">
+            <p className="cost-vs-k">carl, this task</p>
+            <p className="cost-vs-n">$0.09</p>
+            <p className="cost-vs-d">the exact dollars, on the receipt above.</p>
+          </article>
+          <article className="cost-vs-c">
+            <p className="cost-vs-k">viktor, a quick task</p>
+            <p className="cost-vs-n">$0.25 to $0.75</p>
+            <p className="cost-vs-d">100 to 300 credits, their estimate.</p>
+          </article>
+          <article className="cost-vs-c">
+            <p className="cost-vs-k">viktor, a complex workflow</p>
+            <p className="cost-vs-n">$1.25 to $3.75</p>
+            <p className="cost-vs-d">
+              500 to 1,500 credits, their estimate. their example is a website change, ready to
+              review.
+            </p>
+          </article>
+        </div>
+        <p className="vs-src cost-vs-src">
+          viktor does not publish an exact cost per task, so these are their own estimates at $2.50
+          per 1,000 credits. from <a href="https://viktor.com/pricing">viktor.com/pricing</a> and{" "}
+          <a href="https://viktor.com/academy/credits-and-billing">
+            viktor.com/academy/credits-and-billing
+          </a>
+          , checked 9 december 2026.
+        </p>
       </section>
       {/* credits: what the bill does not tell you */}
       <section className="sec" id="credits">
