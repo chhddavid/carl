@@ -36,3 +36,5 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 | [0028](0028-tools-at-scale.md) | Tools at scale: commands as tools, tool search, approvals and prompt caching | Proposed |
 | [0029](0029-channel-knowledge-and-proactive-ideas.md) | Public channel knowledge and proactive ideas | Proposed |
 | [0030](0030-preset-connectors.md) | Preset connectors for vendors' official MCP servers | Proposed |
+| [0032](0032-hosted-domain-app-hirecarl.md) | Serve hosted Carl on app.hirecarl.com | Superseded by 0033 |
+| [0033](0033-one-site-hirecarl.md) | One site: the landing page and the app on hirecarl.com | Accepted |
