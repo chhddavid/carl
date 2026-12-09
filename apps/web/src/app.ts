@@ -6,7 +6,7 @@ import {
   requestCountry,
   withTrustedVisitorIp,
 } from "@carl/billing";
-import { CREDIT_PACKS } from "@carl/config";
+import { CREDIT_PACKS, isValidTopUp } from "@carl/config";
 import { ConfigError, microUsd } from "@carl/core";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -32,7 +32,27 @@ interface Dependencies {
   ) => Response | Promise<Response>;
 }
 
-const creditPack = z.enum(CREDIT_PACKS.map(String)).transform((value) => microUsd(BigInt(value)));
+const packField = z.string().regex(/^[1-9]\d{6,9}$/);
+const dollarField = z.string().regex(/^[1-9]\d{0,3}$/);
+
+/** A preset pack posts `pack` in micro-USD; the custom field posts `amount` in whole dollars. */
+function requestedAmount(fields: FormData) {
+  const packs = fields.getAll("pack");
+  const dollars = fields.getAll("amount");
+  if (packs.length + dollars.length !== 1) return undefined;
+  const pack = packField.safeParse(packs[0]);
+  const custom = dollarField.safeParse(dollars[0]);
+  const preset = pack.success ? microUsd(BigInt(pack.data)) : undefined;
+  const value =
+    preset !== undefined
+      ? CREDIT_PACKS.includes(preset)
+        ? preset
+        : undefined
+      : custom.success
+        ? microUsd(BigInt(custom.data) * 1_000_000n)
+        : undefined;
+  return value !== undefined && isValidTopUp(value) ? value : undefined;
+}
 
 /** Signed-in, same-origin, form-encoded billing changes for the active organization. */
 async function billingForm(context: Context<WebEnv>, invalid: string) {
@@ -89,10 +109,8 @@ export function createWebApp(deps: Dependencies) {
     const form = await billingForm(context, "Invalid checkout form");
     if (form instanceof Response) return form;
     const { session, fields } = form;
-    const pack = creditPack.safeParse(fields.get("pack"));
-    if (!pack.success || fields.getAll("pack").length !== 1) {
-      return context.text("Choose a valid credit pack", 400);
-    }
+    const pack = requestedAmount(fields);
+    if (pack === undefined) return context.redirect("/app?error=amount", 303);
 
     const { db, stripe, config } = context.var.services();
     const origin = config.BETTER_AUTH_URL;
@@ -107,7 +125,8 @@ export function createWebApp(deps: Dependencies) {
         {
           orgId,
           customerId: "",
-          pack: pack.data,
+          pack,
+          saveCard: false,
           successUrl: origin,
           cancelUrl: origin,
           ipCountry,
@@ -123,7 +142,8 @@ export function createWebApp(deps: Dependencies) {
       {
         orgId,
         customerId,
-        pack: pack.data,
+        pack,
+        saveCard: session.org.canInstall,
         successUrl: `${origin}/app?checkout=success`,
         cancelUrl: `${origin}/app?checkout=cancelled`,
         ipCountry,

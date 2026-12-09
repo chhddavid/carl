@@ -325,12 +325,62 @@ h2 {
 
 .packs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  margin-top: 20px;
 }
 
 .packs form {
   display: grid;
+}
+
+.custom-amount {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.custom-amount label {
+  font-weight: 500;
+}
+
+.custom-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.auto-top-up-block {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.auto-top-up-block .alert,
+.auto-top-up-block p {
+  margin: 0;
+}
+
+.auto-options,
+.auto-confirm {
+  display: grid;
+  gap: 20px;
+}
+
+.switch span,
+.auto-top-up-block .fine,
+.custom-amount label,
+.custom-amount .fine,
+.amount .fine {
+  text-wrap: balance;
+}
+
+.auto-options[hidden] {
+  display: none;
 }
 
 /* Auto top-up */
@@ -503,7 +553,10 @@ td.id {
 }
 
 @media (max-width: 480px) {
-  .packs,
+  .packs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .amounts {
     grid-template-columns: 1fr;
   }

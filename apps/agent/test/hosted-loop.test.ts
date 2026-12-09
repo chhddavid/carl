@@ -451,8 +451,8 @@ hostedIt("lets admins set auto top-up from App Home with the web's rules", async
   expect(await invalid.json()).toEqual({
     response_action: "errors",
     errors: {
-      amount: "Each top-up must be whole dollars from $10 to $500.",
-      monthlyCap: "The monthly limit must be whole dollars from $10 to $5000.",
+      amount: "Each top-up must be whole dollars from $5 to $500.",
+      monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
     },
   });
 

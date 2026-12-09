@@ -217,7 +217,9 @@ it("requires a session, a known pack and the site's Origin for checkout", async 
   expect(guest.status).toBe(303);
   expect(guest.headers.get("Location")).toBe("/");
   const { cookie } = await signIn("Buyer");
-  expect((await startCheckout(cookie, "20000000")).status).toBe(400);
+  expect((await startCheckout(cookie, "20000000")).headers.get("Location")).toBe(
+    "/app?error=amount",
+  );
   expect((await startCheckout(cookie, "25000000", "https://other.example.test")).status).toBe(403);
 });
 
@@ -366,6 +368,72 @@ it("refuses checkout from a UAE IP or UAE billing address before creating a sess
     { outcome: "blocked_ip_country", ip_country: "AE", billing_country: null },
     { outcome: "blocked_billing_country", ip_country: "GB", billing_country: "AE" },
     { outcome: "created", ip_country: "GB", billing_country: "GB" },
+  ]);
+});
+
+function startCustomCheckout(cookie: string, amount: string, country = "US") {
+  return send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": country },
+    body: new URLSearchParams({ amount }),
+  });
+}
+
+it("accepts any whole-dollar custom amount in range and keeps the UAE block", async () => {
+  const { cookie, org } = await signIn("Custom");
+  const amounts: string[] = [];
+  let address: { country: string } | null = null;
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () => HttpResponse.json({ id: "cus_custom" })),
+    http.get("https://api.stripe.com/v1/customers/cus_custom", () =>
+      HttpResponse.json({ id: "cus_custom", object: "customer", address }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      amounts.push(fields.get("line_items[0][price_data][unit_amount]") as string);
+      expect(fields.get("payment_intent_data[setup_future_usage]")).toBe("off_session");
+      const id = `cs_custom_${String(amounts.length)}`;
+      return HttpResponse.json({ id, url: `https://checkout.stripe.com/c/pay/${id}` });
+    }),
+  );
+
+  for (const bad of ["4", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
+    expect((await startCustomCheckout(cookie, bad)).headers.get("Location")).toBe(
+      "/app?error=amount",
+    );
+  }
+  const both = await send("/billing/checkout", {
+    method: "POST",
+    headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": "US" },
+    body: new URLSearchParams({ amount: "37", pack: "10000000" }),
+  });
+  expect(both.headers.get("Location")).toBe("/app?error=amount");
+  expect(amounts).toEqual([]);
+
+  for (const ok of ["5", "37", "500"]) {
+    const response = await startCustomCheckout(cookie, ok);
+    expect(response.headers.get("Location")).toMatch(
+      /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_custom_/,
+    );
+  }
+  expect(amounts).toEqual(["500", "3700", "50000"]);
+
+  expect((await startCustomCheckout(cookie, "37", "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  address = { country: "AE" };
+  expect((await startCustomCheckout(cookie, "37", "GB")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect(amounts).toHaveLength(3);
+  const blocked = await env.DB.prepare(
+    "SELECT outcome FROM checkout_attempts WHERE org_id = ? AND outcome LIKE 'blocked%' ORDER BY rowid",
+  )
+    .bind(org)
+    .all();
+  expect(blocked.results.map((row) => row.outcome)).toEqual([
+    "blocked_ip_country",
+    "blocked_billing_country",
   ]);
 });
 
