@@ -28,7 +28,7 @@ export default function Privacy() {
     >
       <h2>Who we are</h2>
       <p>
-        Carl is an open-source AI coworker for Slack, operated by Shipper ({COMPANY_NAME},{" "}
+        Carl is an open-source AI employee for Slack, operated by Shipper ({COMPANY_NAME},{" "}
         {COMPANY_ADDRESS}). In this policy, “we” means the operators of the hosted service and
         website at <a href={SITE_URL}>hirecarl.com</a>. For privacy questions or requests, email{" "}
         {mail}.

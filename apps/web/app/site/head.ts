@@ -31,7 +31,7 @@ export function pageMeta({
     { property: "og:image:height", content: "630" },
     {
       property: "og:image:alt",
-      content: "carl, an ai coworker in your slack. the free, open-source viktor alternative.",
+      content: "carl, an ai employee in your slack. the free, open-source viktor alternative.",
     },
     { name: "twitter:card", content: "summary_large_image" },
     { name: "twitter:title", content: ogTitle },

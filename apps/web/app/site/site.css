@@ -2380,9 +2380,6 @@ mark {
   margin-bottom: 14px;
   font-weight: 500;
 }
-.open-h2 {
-  margin-top: 30px;
-}
 .open-start .btn-dark {
   background: #fff;
   color: var(--ink);
