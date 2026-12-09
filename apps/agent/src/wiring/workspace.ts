@@ -49,7 +49,16 @@ type Admission =
 export interface WorkspaceBilling {
   admit(): Promise<Admission>;
   /** Hosted only: what a task cost, from its ledger rows. */
-  reserve(request: SpendRequest, expectedOrg?: OrgId, id?: ReservationId): Promise<Reservation>;
+  /**
+   * `ownKey` is what the task decided when it started: whether its model runs on the workspace's
+   * own key. A switch flipped mid-task changes the next task, never who pays for this one.
+   */
+  reserve(
+    request: SpendRequest,
+    expectedOrg?: OrgId,
+    id?: ReservationId,
+    ownKey?: boolean,
+  ): Promise<Reservation>;
   accountForReservation(
     id: ReservationId,
     backgroundOrg?: OrgId,
@@ -131,7 +140,7 @@ export function hostedBilling(
     const graceEnds =
       plan.state === "none" ? planGraceEnds(planLaunchAt, installedAt, Date.now()) : undefined;
     if (plan.state !== "active" && graceEnds === undefined) return { kind: "plan_inactive" };
-    const ownKey = await access.ownKey(org);
+    const ownKey = await access.ownKey(org, workspaceId);
     return graceEnds === undefined ? { kind: "ok", ownKey } : { kind: "ok", ownKey, graceEnds };
   }
 
@@ -140,7 +149,7 @@ export function hostedBilling(
       const linked = await (await installations()).find(workspaceId);
       return linked ? admit(linked.orgId, linked.installedAt) : { kind: "not_installed" };
     },
-    async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID())) {
+    async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID()), ownKey) {
       const linked = await (await installations()).find(workspaceId);
       if (!linked || (expectedOrg !== undefined && linked.orgId !== expectedOrg)) {
         throw new NotInstalledError();
@@ -149,7 +158,8 @@ export function hostedBilling(
       // when the plan ends mid-task, and the work Carl does on its own (learning, schedules).
       const admission = await admit(linked.orgId, linked.installedAt);
       if (admission.kind !== "ok") throw new PlanInactiveError();
-      const gate = forOrg(linked.orgId, admission.ownKey ? { sandboxDailyCap } : undefined);
+      // Waived only when the task's own model runs on the workspace's key, as decided at its start.
+      const gate = forOrg(linked.orgId, ownKey === true ? { sandboxDailyCap } : undefined);
       // Keep in-flight charges tied to the original payer across uninstall and relink.
       const key = storageKey(id);
       await storage.put(key, linked.orgId);

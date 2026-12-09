@@ -21,15 +21,16 @@
 - After the window the normal gate applies.
 
 ### Own key
-- Admins choose in App Home between "Carl's AI (credits)" and "Your own key". The choice is one row per org in `org_ai_settings` (`own_key`), read by `HostedAccess`.
+- Admins choose in App Home between "Carl's AI (credits)" and "Your own key". The choice is one row per workspace in `workspace_ai_settings` (`own_key`, with the org it was made for), read by `HostedAccess`. Keys are saved per workspace, so the switch is too: one workspace's admins never move another workspace of the same org, and a row made for another org (after a relink) counts as credits.
+- A task decides once, when it starts, whether it runs on the workspace's key; its model keys and every hold it reserves use that decision. Flipping the switch mid-task changes the next task, so Carl never waives a charge for a call made on its own keys, or charges for a call made on the workspace's key.
 - Own-key mode takes an Anthropic, OpenAI or OpenRouter key, sealed with the same `McpCrypto` envelope as self-host keys. Switching to own key with no saved key is refused with a short notice; a task on own key with no key tells the member privately.
-- On own key: model calls reserve and settle $0 (a zero hold), the 20% is not charged, sandbox time is free, and `invoice.paid` still renews the cycle but grants $0 instead of $39, so the plan is the whole fee. Leftover included credits still expire on renewal. Switching mid-cycle keeps the current cycle's included credits until the cycle ends. Background tasks (knowledge, ideas) stay on Carl's AI and credits.
+- On own key: model calls reserve and settle $0 (a zero hold), the 20% is not charged, sandbox time is free, and `invoice.paid` still renews the cycle but grants $0 instead of $39 once every workspace of the org is on its own key, so the plan is the whole fee. While any workspace is still on credits the org keeps its $39. Leftover included credits still expire on renewal. Switching mid-cycle keeps the current cycle's included credits until the cycle ends. Background tasks (knowledge, ideas) stay on Carl's AI and credits.
 - Free sandbox time is capped per workspace per UTC day by `BYOK_SANDBOX_DAILY_CAP` (default 50 jobs). Hitting it tells the member privately.
 - App Home explains this in plain words on the same screen: no monthly credits on own key, the plan is the whole fee, Carl adds $0 on top of the AI bill, coding server time is included, bought credits stay in the balance.
 
 ## Consequences
 - Going live needs the plan Price to exist first, because the gate blocks orgs without a plan, and `MCP_TOKEN_ENCRYPTION_KEY` must be set on the hosted agent.
-- Migration `0010_hosted_own_key` adds `org_ai_settings`.
+- Migration `0010_hosted_own_key` adds `workspace_ai_settings`.
 
 ## Alternatives considered
 - Charging a smaller plan on own key: a second price and a second plan state for little gain.

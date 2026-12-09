@@ -1343,9 +1343,9 @@ hostedIt(
     await seed(team, org);
     await hostedDb()
       .prepare(
-        "INSERT INTO org_ai_settings (org_id, own_key, set_by, updated_at) VALUES (?, 1, ?, 0)",
+        "INSERT INTO workspace_ai_settings (team_id, org_id, own_key, set_by, updated_at) VALUES (?, ?, 1, ?, 0)",
       )
-      .bind(org, member)
+      .bind(team, org, member)
       .run();
     const before = await ledger.entries(org, {});
     ownCalls = 0;
@@ -1367,7 +1367,7 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
   const team = workspaceId.parse("T_own_cap");
   const org = orgId.parse("own-cap");
   await seed(team, org, 0);
-  await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+  await new HostedAccess(hostedDb()).setOwnKey(org, team, true, member, 0);
   const { deps } = await wireThread(env, team);
   const job = (id: string) => ({
     workspaceId: team,
@@ -1386,6 +1386,32 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
     "Daily limit of 50 coding jobs reached",
   );
   expect(await ledger.balance(org)).toBe(0);
+});
+
+hostedIt("bills a task the way it started when the switch flips mid-task", async () => {
+  const team = workspaceId.parse("T_own_flip");
+  const org = orgId.parse("own-flip");
+  await seed(team, org);
+  const access = new HostedAccess(hostedDb());
+  const call = (id: string) => ({
+    workspaceId: team,
+    memberId: member,
+    taskId: taskId.parse(id),
+    kind: "model" as const,
+    maxCost: microUsd(9_000),
+  });
+  // Started on Carl's keys: switching to own key mid-task does not make Carl's calls free.
+  const onCredits = await wireThread(env, team);
+  await access.setOwnKey(org, team, true, member, 0);
+  const charged = await onCredits.deps.billing.reserve(call("flip-credits"));
+  expect(charged.request.maxCost).toBeGreaterThan(0);
+  await onCredits.deps.billing.release(charged.id);
+  // Started on its own key: switching back does not charge for calls made on that key.
+  const onOwnKey = await wireThread(env, team);
+  await access.setOwnKey(org, team, false, member, 1);
+  const waived = await onOwnKey.deps.billing.reserve(call("flip-own"));
+  expect(waived.request.maxCost).toBe(0);
+  await onOwnKey.deps.billing.release(waived.id);
 });
 
 hostedIt(
@@ -1408,7 +1434,7 @@ hostedIt(
       title: { text: "Save a key first" },
     });
     const access = new HostedAccess(hostedDb());
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
 
     const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
     await workspace.saveModelKey({
@@ -1417,12 +1443,12 @@ hostedIt(
       input: { provider: "anthropic", key: ownKey },
     });
     expect((await switchTo("own")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     // A member who is not an admin changes nothing.
     expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
   },
 );
 

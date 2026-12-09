@@ -33,13 +33,15 @@ import type { CodingOverrides } from "./coding.js";
 import { agentConfig, agentLogger } from "./config.js";
 import { modeServices } from "./mode.js";
 
+/** `ownKey` is decided once per task, with its model keys, so the two always agree. */
 function workspaceBilling(
   workspace: () => Promise<ReturnType<Env["WORKSPACE_AGENT"]["get"]>>,
-  orgId?: OrgId,
+  orgId: OrgId | undefined,
+  ownKey: boolean,
 ): BillingGate {
   return {
     async reserve(request) {
-      const result = await (await workspace()).reserve(request, orgId);
+      const result = await (await workspace()).reserve(request, orgId, undefined, ownKey);
       // Durable Object RPC preserves the values of this union, not custom error classes.
       if (result.kind === "spend_limit") throw new SpendLimitError(result.scope);
       if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
@@ -109,7 +111,7 @@ export async function wireThread(
   const deps: TaskDependencies = {
     chat,
     models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys, chosen.ownKey),
-    billing: workspaceBilling(workspace, orgId),
+    billing: workspaceBilling(workspace, orgId, chosen.ownKey),
     deferStoppedCharge: async (charge) => (await workspace()).deferStoppedCharge(charge),
     quote: quoteModelCost,
     telemetry: noopTelemetry,
