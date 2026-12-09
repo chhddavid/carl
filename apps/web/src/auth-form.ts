@@ -1,3 +1,4 @@
+import { withTrustedVisitorIp } from "@carl/billing";
 import { UpstreamError } from "@carl/core";
 import type { WebEnv } from "./services.js";
 
@@ -8,7 +9,14 @@ export async function authForm(request: Request, services: Services, action: "si
     return new Response("Invalid request origin", { status: 403 });
   }
 
-  const response = await services.auth[action](request.headers);
+  const visitor = withTrustedVisitorIp(request, services.config.EDGE_SHARED_SECRET);
+  const response = await services.auth[action](visitor.headers);
+  if (response.status === 429) {
+    return new Response("Too many sign-in attempts. Please wait a minute and try again.", {
+      status: 429,
+      headers: { "Retry-After": response.headers.get("X-Retry-After") ?? "60" },
+    });
+  }
   const location = action === "signIn" ? response.headers.get("location") : "/";
   if (!response.ok || !location)
     throw new UpstreamError("Could not complete the authentication request");
