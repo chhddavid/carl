@@ -63,6 +63,8 @@ export interface TaskReceipt {
   readonly fee: MicroUsd;
   readonly total: MicroUsd;
   readonly feeBps: number;
+  /** A charge of the task is still open (a stopped model call settles later), so the total may grow. */
+  readonly pending: boolean;
 }
 
 export type LedgerAccount = OrgId | WorkspaceId;

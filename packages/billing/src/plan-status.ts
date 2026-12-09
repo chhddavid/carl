@@ -41,12 +41,14 @@ export async function planStatus(
       .orderBy(desc(subscriptions.updatedAt), desc(subscriptions.stripeSubscriptionId))
       .all()
   ).filter(({ status }) => status !== "incomplete" && status !== "incomplete_expired");
-  const working = rows.find((row) => !row.blockedCountry && WORKING_STATUSES.includes(row.status));
+  const working = rows.find(
+    (row) => !row.blockedCountry && !row.reversedAt && WORKING_STATUSES.includes(row.status),
+  );
   const row = working ?? rows[0];
   if (!row) return none;
   return {
     state: working ? "active" : "inactive",
-    status: row.blockedCountry ? "blocked_region" : row.status,
+    status: row.blockedCountry ? "blocked_region" : row.reversedAt ? "reversed" : row.status,
     periodEnd: row.currentPeriodEnd,
     cancelsAtPeriodEnd: row.cancelAtPeriodEnd,
   };

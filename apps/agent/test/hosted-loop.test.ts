@@ -1,5 +1,5 @@
 import { D1LedgerRepository, HostedAccess } from "@carl/billing";
-import { createLogger, memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
+import { createLogger, memberId, microUsd, orgId, taskId, usd, workspaceId } from "@carl/core";
 import type { ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
@@ -1325,7 +1325,8 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   await deliver(messageJob.parse(send.mock.calls[0]?.[0]), "Ev_own_key_back");
   expect(modelCalls).toBe(1);
   expect(ownCalls).toBe(1);
-  expect(await ledger.balance(org)).toBe(initialBalance - 64);
+  // Switching back also grants the cycle's credits, which the own-key renewal skipped.
+    expect(await ledger.balance(org)).toBe(initialBalance - 64 + usd(39));
 });
 
 hostedIt(
@@ -1493,3 +1494,91 @@ hostedIt("applies no grace to a workspace installed after the launch", async () 
   expect(modelCalls).toBe(0);
   expect(requests.some(({ body }) => textOf(body).startsWith("Carl now runs"))).toBe(false);
 });
+
+hostedIt(
+  "charges a task by the mode it started in, however the switch moves mid-task",
+  async () => {
+    const team = workspaceId.parse("T_mode_snapshot");
+    const org = orgId.parse("mode-snapshot");
+    await seed(team, org);
+    const access = new HostedAccess(hostedDb());
+    const hold = (name: string) => ({
+      workspaceId: team,
+      memberId: member,
+      taskId: taskId.parse(name),
+      kind: "model" as const,
+      maxCost: microUsd(1_000),
+    });
+
+    // Started on Carl's credits, then an admin flips to own key: Carl's keys are still in use, so
+    // every later call is still charged.
+    const credits = await wireThread(env, team);
+    await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
+      request: { maxCost: 1_100 },
+    });
+    await access.setOwnKey(org, true, member, Date.now());
+    await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
+      request: { maxCost: 1_100 },
+    });
+
+    // Started on the workspace's own key, then flipped back: its key is still in use, so nothing
+    // is charged on top of it.
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    await workspace.saveModelKey({
+      workspaceId: team,
+      setBy: member,
+      input: { provider: "anthropic", key: `sk-ant-${"s".repeat(30)}` },
+    });
+    const own = await wireThread(env, team);
+    await access.setOwnKey(org, false, member, Date.now());
+    await expect(own.deps.billing.reserve(hold("snap-own-1"))).resolves.toMatchObject({
+      request: { maxCost: 0 },
+    });
+    // A task that starts now is on credits again.
+    const later = await wireThread(env, team);
+    await expect(later.deps.billing.reserve(hold("snap-later"))).resolves.toMatchObject({
+      request: { maxCost: 1_100 },
+    });
+  },
+);
+
+hostedIt(
+  "charges coding server time from credits on own key until the plan is paid up",
+  async () => {
+    const team = workspaceId.parse("T_own_unpaid");
+    const org = orgId.parse("own-unpaid");
+    await seed(team, org, 5_000, false, 0);
+    await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    await workspace.saveModelKey({
+      workspaceId: team,
+      setBy: member,
+      input: { provider: "anthropic", key: `sk-ant-${"p".repeat(30)}` },
+    });
+    const { deps } = await wireThread(env, team);
+    const job = (name: string) => ({
+      workspaceId: team,
+      memberId: member,
+      taskId: taskId.parse(name),
+      kind: "sandbox" as const,
+      maxCost: microUsd(1_000),
+    });
+    // No plan yet (grace): server time is paid from credits, like model calls on credits.
+    await expect(deps.billing.reserve(job("unpaid-grace"))).resolves.toMatchObject({
+      request: { maxCost: 1_100 },
+    });
+    // Once the plan is paid, it is free again.
+    await seedActivePlan(hostedDb(), org);
+    await expect(deps.billing.reserve(job("paid"))).resolves.toMatchObject({
+      request: { maxCost: 0 },
+    });
+    // A payment that is being retried is not paid up.
+    await hostedDb()
+      .prepare("UPDATE subscriptions SET status = 'past_due' WHERE org_id = ?")
+      .bind(org)
+      .run();
+    await expect(deps.billing.reserve(job("past-due"))).resolves.toMatchObject({
+      request: { maxCost: 1_100 },
+    });
+  },
+);

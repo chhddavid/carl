@@ -321,6 +321,7 @@ const receipt: TaskReceipt = {
   fee: microUsd(4_460),
   total: microUsd(26_760),
   feeBps: 2_000,
+  pending: false,
 };
 
 it("writes the private receipt with model, server time, the 20% and the total", () => {
@@ -343,6 +344,29 @@ it("writes a chat-only receipt without a server time line, and adds up its round
   expect(receiptText({ ...receipt, model: microUsd(25_000_000), usedSandbox: false })).toContain(
     "Model: $25.",
   );
+});
+
+it("says so when a charge is still settling, so the receipt reads as the total so far", () => {
+  const text = receiptText({ ...receipt, pending: true });
+  expect(text).toContain("*Receipt so far.* A charge is still settling, so the total may grow.");
+  expect(text).toContain("*Total so far: $0.0268*");
+  expect(text).not.toContain("Receipt for this task");
+});
+
+it("prices server time on a workspace's own key when the plan was not paid up", () => {
+  const own = {
+    ...receipt,
+    ownKey: true,
+    model: microUsd(0),
+    sandbox: microUsd(10_000),
+    fee: microUsd(2_000),
+    total: microUsd(12_000),
+  };
+  const text = receiptText(own);
+  expect(text).toContain("Model: your key");
+  expect(text).toContain("Server time: $0.01");
+  expect(text).not.toContain("Server time: included");
+  expect(text).toContain("*Total: $0.012*");
 });
 
 it("writes an own-key receipt: your key, included server time, $0.00", () => {

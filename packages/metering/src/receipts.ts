@@ -28,9 +28,12 @@ export function buildReceipt(
 ): TaskReceipt | undefined {
   const charged = new Map<SpendKind, number>();
   const holds = new Map<SpendKind, number[]>();
+  const open = new Set<string>();
   let latest: { taskId: TaskReceipt["taskId"]; at: number } | undefined;
   for (const entry of entries) {
     if (!("spendKind" in entry)) continue;
+    if (entry.kind === "reserve") open.add(entry.reservationId);
+    else open.delete(entry.reservationId);
     if (entry.kind === "reserve") {
       holds.set(entry.spendKind, [...(holds.get(entry.spendKind) ?? []), entry.amount]);
     } else if (entry.kind === "settle") {
@@ -59,5 +62,6 @@ export function buildReceipt(
     fee: microUsd(total - costTotal),
     total,
     feeBps,
+    pending: open.size > 0,
   };
 }

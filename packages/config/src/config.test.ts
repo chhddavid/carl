@@ -327,6 +327,17 @@ it("enables MCP only with both an agent origin and a dedicated key", () => {
   ).toThrow(new ConfigError(["CARL_AGENT_URL"]));
 });
 
+it("reads the optional Customer portal configuration that only allows cancelling", () => {
+  expect(parseWebEnv(web).STRIPE_PLAN_PORTAL_CONFIG_ID).toBeUndefined();
+  expect(
+    parseWebEnv({ ...web, STRIPE_PLAN_PORTAL_CONFIG_ID: " bpc_1AbC " })
+      .STRIPE_PLAN_PORTAL_CONFIG_ID,
+  ).toBe("bpc_1AbC");
+  expect(() => parseWebEnv({ ...web, STRIPE_PLAN_PORTAL_CONFIG_ID: "price_1AbC" })).toThrow(
+    new ConfigError(["STRIPE_PLAN_PORTAL_CONFIG_ID"]),
+  );
+});
+
 it("prices the plan at $39 and reads its optional Stripe price id", () => {
   expect(PLAN_PRICE).toBe(39_000_000);
   expect(PLAN_INCLUDED_CREDITS).toBe(39_000_000);

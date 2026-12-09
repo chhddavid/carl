@@ -65,25 +65,27 @@ export function stripeWebhook(request: Request, env: Bindings) {
   const stripe = makeStripe(config.STRIPE_SECRET_KEY);
   const charger = autoTopUpCharger(env, stripe, config.CARL_FEE_BPS);
   const ledger = new D1LedgerRepository(env.DB);
+  const plan = new PlanBilling({
+    stripe,
+    db: createDb(env.DB),
+    ledger,
+    logger: billingLogger,
+    planPriceId: config.STRIPE_PLAN_PRICE_ID,
+  });
   return handleStripeWebhook(request, {
     stripe,
     webhookSecret: config.STRIPE_WEBHOOK_SECRET,
     logger: billingLogger,
     credit: creditPayment(env, config.CARL_FEE_BPS),
     autoTopUp: charger,
-    plan: new PlanBilling({
-      stripe,
-      db: createDb(env.DB),
-      ledger,
-      logger: billingLogger,
-      planPriceId: config.STRIPE_PLAN_PRICE_ID,
-    }),
+    plan,
     reversals: new PaymentReversals({
       stripe,
       d1: env.DB,
       ledger,
       stopAutoTopUp: (orgId, reason) => charger.stop(orgId, reason),
       logger: billingLogger,
+      plan,
     }),
   });
 }

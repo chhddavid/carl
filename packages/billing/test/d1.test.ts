@@ -519,7 +519,7 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
     ledger,
     feeBps: 2_000,
     logger: { error: () => undefined },
-    ownKey: { sandboxDailyCap: 1 },
+    ownKey: { sandboxDailyCap: 1, serverTimeFree: true },
   });
   const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
   await gate.settle(model.id, microUsd(4_000));
@@ -529,4 +529,20 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
   // One job was reserved today, and the cap is one.
   await expect(gate.reserve({ ...request, kind: "sandbox" })).rejects.toThrow("Daily limit");
   expect(await ledger.taskEntries(account, request.taskId)).toHaveLength(4);
+});
+
+it("lets only the capped number of parallel coding jobs through on the workspace's own key", async () => {
+  const account = await seed("own-key-parallel");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 2, serverTimeFree: true },
+  });
+  const starts = await Promise.allSettled(
+    Array.from({ length: 6 }, () => gate.reserve({ ...request, kind: "sandbox" })),
+  );
+  expect(starts.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+  expect(starts.filter(({ status }) => status === "rejected")).toHaveLength(4);
 });

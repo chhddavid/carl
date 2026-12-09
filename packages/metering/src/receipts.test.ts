@@ -63,6 +63,7 @@ it("builds a receipt with model, server time and the fee as their own lines", ()
     fee: 4_000,
     total: model + sandbox,
     feeBps: 2_000,
+    pending: false,
   });
 });
 
@@ -132,4 +133,19 @@ it("has no receipt until something settles", () => {
     createdAt: 1,
   };
   expect(buildReceipt([topup], 2_000)).toBeUndefined();
+});
+
+it("marks a receipt pending while a hold of the task is still open, and done once it settles", () => {
+  const settled = [
+    row("reserve", "model", "m1", charged(20_000), 10),
+    row("settle", "model", "m1", charged(10_000), 11),
+  ];
+  const open = [...settled, row("reserve", "model", "m2", charged(20_000), 12)];
+  expect(buildReceipt(open, 2_000)?.pending).toBe(true);
+  // A hold released unused counts as closed, and so does one settled later.
+  expect(buildReceipt([...open, row("release", "model", "m2", 0, 13)], 2_000)?.pending).toBe(false);
+  expect(
+    buildReceipt([...open, row("settle", "model", "m2", charged(5_000), 13)], 2_000)?.pending,
+  ).toBe(false);
+  expect(buildReceipt(settled, 2_000)?.pending).toBe(false);
 });

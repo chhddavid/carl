@@ -35,11 +35,13 @@ import { modeServices } from "./mode.js";
 
 function workspaceBilling(
   workspace: () => Promise<ReturnType<Env["WORKSPACE_AGENT"]["get"]>>,
-  orgId?: OrgId,
+  orgId: OrgId | undefined,
+  /** Whether this task runs on the workspace's own key, fixed when the task was wired. */
+  ownKey: boolean,
 ): BillingGate {
   return {
     async reserve(request) {
-      const result = await (await workspace()).reserve(request, orgId);
+      const result = await (await workspace()).reserve(request, orgId, undefined, ownKey);
       // Durable Object RPC preserves the values of this union, not custom error classes.
       if (result.kind === "spend_limit") throw new SpendLimitError(result.scope);
       if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
@@ -109,7 +111,7 @@ export async function wireThread(
   const deps: TaskDependencies = {
     chat,
     models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys, chosen.ownKey),
-    billing: workspaceBilling(workspace, orgId),
+    billing: workspaceBilling(workspace, orgId, chosen.ownKey),
     deferStoppedCharge: async (charge) => (await workspace()).deferStoppedCharge(charge),
     quote: quoteModelCost,
     telemetry: noopTelemetry,

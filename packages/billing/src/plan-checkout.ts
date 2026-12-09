@@ -20,6 +20,11 @@ interface PlanCheckout {
 
 export type PlanCheckoutResult = CheckoutResult | { readonly kind: "already_active" };
 
+/** Subscription states that already hold the plan, or are about to. */
+const HOLDING_STATUSES: readonly string[] = ["active", "trialing", "past_due", "incomplete"];
+/** Clicks within this window of one another by one workspace share one Checkout session. */
+const ATTEMPT_WINDOW_MS = 60_000;
+
 const checkoutUrl = z.url({ protocol: /^https$/ });
 
 /**
@@ -41,6 +46,11 @@ export async function createPlanCheckout(
     now,
   );
   if (screened.kind === "blocked") return screened;
+  // Two tabs, or a subscription our database has not heard about yet: Stripe is the truth.
+  const held = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+  if (held.data.some(({ status }) => HOLDING_STATUSES.includes(status))) {
+    return { kind: "already_active" };
+  }
 
   const metadata = {
     org_id: orgId,
@@ -60,7 +70,9 @@ export async function createPlanCheckout(
       success_url: successUrl,
       cancel_url: cancelUrl,
     },
-    { idempotencyKey: crypto.randomUUID() },
+    {
+      idempotencyKey: `carl-plan-checkout:${orgId}:${String(Math.floor(now() / ATTEMPT_WINDOW_MS))}`,
+    },
   );
   return recordSession(session, screened);
 }
@@ -70,10 +82,13 @@ export async function createPlanPortal(
   stripe: Stripe,
   customerId: string,
   returnUrl: string,
+  /** The portal configuration that only allows cancelling at period end (scripts/stripe-portal-config.mjs). */
+  configurationId?: string,
 ): Promise<string> {
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
     return_url: returnUrl,
+    ...(configurationId === undefined ? {} : { configuration: configurationId }),
   });
   const url = checkoutUrl.safeParse(session.url);
   if (!url.success) throw new UpstreamError("Stripe did not return a portal URL");

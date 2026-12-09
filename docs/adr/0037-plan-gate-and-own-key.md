@@ -27,6 +27,13 @@
 - Free sandbox time is capped per workspace per UTC day by `BYOK_SANDBOX_DAILY_CAP` (default 50 jobs). Hitting it tells the member privately.
 - App Home explains this in plain words on the same screen: no monthly credits on own key, the plan is the whole fee, Carl adds $0 on top of the AI bill, coding server time is included, bought credits stay in the balance.
 
+### Who pays is fixed when a task starts
+- The agent decides own key or credits once, when it wires a task (the same moment it picks the AI provider), and sends that choice with every reserve of the task. Flipping the switch mid-task therefore cannot make Carl pay for a customer's calls or bill a customer for their own key.
+- Coding server time is free on own key only while the plan is paid (Stripe status `active` or `trialing`). In grace or while a payment is being retried it is paid from credits like model calls. The daily cap is checked and written in the same serialized step as the hold, so parallel jobs cannot pass it.
+
+### Credits once per paid cycle
+- A cycle that renewed on own key granted nothing. Switching to credits in that cycle grants its $39 once, keyed by subscription and period end (`grant:cycle:...`, tracked in `subscriptions.credited_period_end`), so flipping back and forth never grants twice.
+
 ## Consequences
 - Going live needs the plan Price to exist first, because the gate blocks orgs without a plan, and `MCP_TOKEN_ENCRYPTION_KEY` must be set on the hosted agent.
 - Migration `0010_hosted_own_key` adds `org_ai_settings`.

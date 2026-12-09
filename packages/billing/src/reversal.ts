@@ -15,6 +15,8 @@ interface ReversalDeps {
   readonly ledger: Pick<D1LedgerRepository, "append" | "balances">;
   readonly stopAutoTopUp: (orgId: OrgId, reason: AutoTopUpStopReason) => Promise<void>;
   readonly logger: Pick<Logger, "error">;
+  /** The hosted plan: a refund or dispute on its payment ends the plan and takes the credits back. */
+  readonly plan?: { reverse(paymentIntentId: string): Promise<OrgId | undefined> };
   readonly now?: () => number;
 }
 
@@ -71,8 +73,13 @@ export class PaymentReversals {
     const intent = carlIntent.safeParse(
       await this.deps.stripe.paymentIntents.retrieve(charge.paymentIntentId),
     );
-    // Other products share the Stripe account; their charges are not Carl's to reverse.
-    if (!intent.success) return;
+    // A plan payment is tagged by the webhook, but an untagged one is still found through its
+    // invoice. Other products share the Stripe account; their charges are not Carl's to reverse.
+    if (!intent.success || intent.data.metadata.purpose === "plan") {
+      const planOrg = await this.deps.plan?.reverse(charge.paymentIntentId);
+      if (planOrg) await this.deps.stopAutoTopUp(planOrg, "payment_reversed");
+      return;
+    }
     const orgId = intent.data.metadata.org_id;
     const credited = await this.creditedFor(orgId, intent.data.id);
     if (credited === undefined) return;

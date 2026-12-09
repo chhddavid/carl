@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   D1LedgerRepository,
   HostedAccess,
+  PaymentReversals,
   PlanBilling,
   createPlanCheckout,
   createPlanPortal,
@@ -81,6 +82,11 @@ const buckets = async (org: OrgId) => {
 
 function stripeKnows(sub: object, country: string | null = null) {
   vi.spyOn(stripe.subscriptions, "retrieve").mockResolvedValue(sub as never);
+  // Every paid invoice tags its payment so a later refund is known as the plan's.
+  vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+    data: [{ invoice: "in_any", payment: { type: "payment_intent", payment_intent: "pi_any" } }],
+  } as never);
+  vi.spyOn(stripe.paymentIntents, "update").mockResolvedValue({} as never);
   vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({
     id: "cus",
     address: country ? { country } : null,
@@ -120,22 +126,324 @@ it("grants the plan's credits once per paid invoice and keeps the subscription c
 it("grants no credits on the workspace's own key, keeps the plan active, and still ends the cycle", async () => {
   const { org, customer } = await seed("plan-own-key", 5);
   const access = new HostedAccess(env.DB);
-  stripeKnows(stripeSubscription({ id: "sub_own", customerId: customer }));
+  const cycle = (periodEnd: number) => {
+    stripeKnows(stripeSubscription({ id: "sub_own", customerId: customer, periodEnd }));
+  };
   const invoice = (eventId: string, invoiceId: string) =>
     stripeInvoiceEvent({ eventId, invoiceId, customerId: customer, subscriptionId: "sub_own" });
   // The first cycle is paid on Carl's credits; switching mid-cycle takes nothing away.
+  // Cycles are a month apart, as Stripe's are, and the clock stands at NOW.
+  const month = 30 * 24 * 60 * 60;
+  const first = NOW / 1_000 + 5 * 24 * 60 * 60;
+  cycle(first);
   await deliver(invoice("evt_o1", "in_o1"));
   expect(await buckets(org)).toEqual([included, usd(5)]);
   await access.setOwnKey(org, true, memberId.parse("admin"), NOW);
   expect(await buckets(org)).toEqual([included, usd(5)]);
   // The next paid invoice wipes the old cycle and grants nothing. Purchased credits stay.
+  cycle(first + month);
   await deliver(invoice("evt_o2", "in_o2"));
   expect(await buckets(org)).toEqual([0, usd(5)]);
   expect((await planStatus(db, org)).state).toBe("active");
-  // Switching back lands credits again from the next invoice.
+  // Switching back grants this cycle's credits at once, and only once however often it flips.
   await access.setOwnKey(org, false, memberId.parse("admin"), NOW);
+  expect(await buckets(org)).toEqual([included, usd(5)]);
+  await access.setOwnKey(org, true, memberId.parse("admin"), NOW);
+  await access.setOwnKey(org, false, memberId.parse("admin"), NOW);
+  expect(await buckets(org)).toEqual([included, usd(5)]);
+  // The renewal after that is a normal grant again.
+  cycle(first + 2 * month);
   await deliver(invoice("evt_o3", "in_o3"));
   expect(await buckets(org)).toEqual([included, usd(5)]);
+});
+
+it("grants nothing at a switch when the cycle already granted its credits", async () => {
+  const { org, customer } = await seed("plan-switch-none");
+  const access = new HostedAccess(env.DB);
+  stripeKnows(stripeSubscription({ id: "sub_sw", customerId: customer }));
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_sw",
+      invoiceId: "in_sw",
+      customerId: customer,
+      subscriptionId: "sub_sw",
+    }),
+  );
+  await access.setOwnKey(org, true, memberId.parse("admin"), NOW);
+  await access.setOwnKey(org, false, memberId.parse("admin"), NOW);
+  expect(await buckets(org)).toEqual([included, 0]);
+  // No plan, or one that is not paid, grants nothing at a switch either.
+  const { org: bare } = await seed("plan-switch-bare");
+  await access.setOwnKey(bare, true, memberId.parse("admin"), NOW);
+  await access.setOwnKey(bare, false, memberId.parse("admin"), NOW);
+  expect(await buckets(bare)).toEqual([0, 0]);
+});
+
+it("tags the plan's payment so a refund or dispute is known as the plan's", async () => {
+  const { customer } = await seed("plan-tag");
+  stripeKnows(stripeSubscription({ id: "sub_tag", customerId: customer }));
+  const update = vi.spyOn(stripe.paymentIntents, "update");
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_tag",
+      invoiceId: "in_tag",
+      customerId: customer,
+      subscriptionId: "sub_tag",
+    }),
+  );
+  expect(update).toHaveBeenCalledWith("pi_any", {
+    metadata: { product: "carl", org_id: "plan-tag", purpose: "plan", invoice_id: "in_tag" },
+  });
+  // A tagging failure never blocks the credits.
+  update.mockRejectedValueOnce(new Error("stripe is down"));
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_tag2",
+      invoiceId: "in_tag2",
+      customerId: customer,
+      subscriptionId: "sub_tag",
+    }),
+  );
+  expect(logger.error).toHaveBeenCalledWith("plan_payment_tag_failed", { invoiceId: "in_tag2" });
+});
+
+function reversing(customer: string, subscriptionId: string, invoiceId: string) {
+  vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+    data: [{ invoice: invoiceId, payment: { type: "payment_intent", payment_intent: "pi_rev" } }],
+  } as never);
+  vi.spyOn(stripe.invoices, "retrieve").mockResolvedValue(
+    stripeInvoiceEvent({ eventId: "x", invoiceId, customerId: customer, subscriptionId }).data
+      .object as never,
+  );
+  return vi.spyOn(stripe.subscriptions, "cancel").mockResolvedValue({} as never);
+}
+
+async function spendIncluded(org: OrgId, amount: number, name: string) {
+  const reservation = {
+    kind: "reserve" as const,
+    reservationId: `res-${name}` as never,
+    memberId: "m" as never,
+    taskId: `task-${name}` as never,
+    spendKind: "model" as const,
+    priceTableVersion: "test",
+    amount: usd(amount),
+    createdAt: 1,
+  };
+  await ledger.append(org, { ...reservation, idempotencyKey: `reserve:${name}` });
+  await ledger.append(org, {
+    ...reservation,
+    kind: "settle",
+    idempotencyKey: `settle:${name}`,
+  });
+}
+
+it("takes back the cycle's included credits when its payment is refunded or disputed, never below zero", async () => {
+  const { org, customer } = await seed("plan-reversal", 7);
+  stripeKnows(stripeSubscription({ id: "sub_rev", customerId: customer }));
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_rv",
+      invoiceId: "in_rev",
+      customerId: customer,
+      subscriptionId: "sub_rev",
+    }),
+  );
+  await spendIncluded(org, 30, "rev");
+  expect(await buckets(org)).toEqual([usd(9), usd(7)]);
+
+  const cancel = reversing(customer, "sub_rev", "in_rev");
+  expect(await plan.reverse("pi_rev")).toBe(org);
+  // It takes what is left of the cycle (9 of 39), and purchased credits stay.
+  expect(await buckets(org)).toEqual([0, usd(7)]);
+  expect(await planStatus(db, org)).toMatchObject({ state: "inactive", status: "reversed" });
+  expect(cancel).toHaveBeenCalledWith(
+    "sub_rev",
+    { invoice_now: false, prorate: false },
+    { idempotencyKey: "carl-plan-reversed-cancel:sub_rev" },
+  );
+  // A replay changes nothing, and a later Stripe event cannot bring the plan back.
+  expect(await plan.reverse("pi_rev")).toBe(org);
+  await deliver(
+    stripeSubscriptionEvent(
+      "customer.subscription.updated",
+      stripeSubscription({ id: "sub_rev", customerId: customer }),
+      { eventId: "evt_rv_up", created: 1_796_000_900 },
+    ),
+  );
+  expect(await buckets(org)).toEqual([0, usd(7)]);
+  expect((await planStatus(db, org)).state).toBe("inactive");
+  // And a paid invoice that arrives afterwards grants nothing.
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_rv_late",
+      invoiceId: "in_rev_late",
+      customerId: customer,
+      subscriptionId: "sub_rev",
+      reason: "subscription_cycle",
+    }),
+  );
+  expect(await buckets(org)).toEqual([0, usd(7)]);
+});
+
+it("leaves a newer cycle's credits alone when an older payment is refunded", async () => {
+  const { org, customer } = await seed("plan-reversal-old");
+  stripeKnows(stripeSubscription({ id: "sub_old", customerId: customer }));
+  for (const [event, invoice, reason] of [
+    ["evt_ro1", "in_ro1", "subscription_create"],
+    ["evt_ro2", "in_ro2", "subscription_cycle"],
+  ] as const) {
+    await deliver(
+      stripeInvoiceEvent({
+        eventId: event,
+        invoiceId: invoice,
+        customerId: customer,
+        subscriptionId: "sub_old",
+        reason,
+      }),
+    );
+  }
+  reversing(customer, "sub_old", "in_ro1");
+  await plan.reverse("pi_rev");
+  expect(await buckets(org)).toEqual([included, 0]);
+  expect((await planStatus(db, org)).status).toBe("reversed");
+});
+
+it("ignores payments that are not the plan's when asked to reverse one", async () => {
+  vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({ data: [] } as never);
+  expect(await plan.reverse("pi_pack")).toBeUndefined();
+  vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({
+    data: [{ invoice: "in_x", payment: { type: "payment_intent", payment_intent: "pi_x" } }],
+  } as never);
+  vi.spyOn(stripe.invoices, "retrieve").mockResolvedValue(
+    stripeInvoiceEvent({
+      eventId: "x",
+      invoiceId: "in_x",
+      customerId: "cus_nobody",
+      subscriptionId: null,
+    }).data.object as never,
+  );
+  expect(await plan.reverse("pi_x")).toBeUndefined();
+  vi.spyOn(stripe.invoices, "retrieve").mockResolvedValue(
+    stripeInvoiceEvent({
+      eventId: "x",
+      invoiceId: "in_x",
+      customerId: "cus_nobody",
+      subscriptionId: "sub_other",
+    }).data.object as never,
+  );
+  vi.spyOn(stripe.subscriptions, "retrieve").mockResolvedValue(
+    stripeSubscription({
+      id: "sub_other",
+      customerId: "cus_nobody",
+      product: "other",
+      priceId: "price_other",
+    }) as never,
+  );
+  expect(await plan.reverse("pi_x")).toBeUndefined();
+  stripeKnows(stripeSubscription({ id: "sub_other", customerId: "cus_nobody" }));
+  expect(await plan.reverse("pi_x")).toBeUndefined();
+});
+
+it("grants nothing on a paid invoice of a subscription already refused for the UAE, in either order", async () => {
+  const { org, customer } = await seed("plan-ae-order");
+  stripeKnows(stripeSubscription({ id: "sub_aeo", customerId: customer, latestInvoice: "in_aeo" }));
+  refundsAndCancels();
+  // The Checkout session blocks first; the invoice's own address is clean.
+  await deliver(
+    stripePlanCheckoutEvent({
+      eventId: "evt_aeo_s",
+      sessionId: "cs_aeo",
+      customerId: customer,
+      subscriptionId: "sub_aeo",
+      invoiceId: "in_aeo",
+      country: "AE",
+    }),
+  );
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_aeo_i",
+      invoiceId: "in_aeo",
+      customerId: customer,
+      subscriptionId: "sub_aeo",
+    }),
+  );
+  expect(await buckets(org)).toEqual([0, 0]);
+  expect(await planStatus(db, org)).toMatchObject({ state: "inactive", status: "blocked_region" });
+});
+
+it("cancels and fully refunds a second paid subscription for the same workspace, and grants nothing", async () => {
+  const { org, customer } = await seed("plan-dup");
+  stripeKnows(stripeSubscription({ id: "sub_first", customerId: customer }));
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_d1",
+      invoiceId: "in_d1",
+      customerId: customer,
+      subscriptionId: "sub_first",
+    }),
+  );
+  expect(await buckets(org)).toEqual([included, 0]);
+  await spendIncluded(org, 4, "dup");
+
+  stripeKnows(stripeSubscription({ id: "sub_second", customerId: customer }));
+  const { cancel, refund } = refundsAndCancels();
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_d2",
+      invoiceId: "in_d2",
+      customerId: customer,
+      subscriptionId: "sub_second",
+    }),
+  );
+  // The second one's payment is refunded; the first one's credits are not wiped.
+  expect(await buckets(org)).toEqual([usd(35), 0]);
+  expect(cancel).toHaveBeenCalledWith(
+    "sub_second",
+    { invoice_now: false, prorate: false },
+    { idempotencyKey: "carl-plan-duplicate-cancel:sub_second" },
+  );
+  expect(refund).toHaveBeenCalledWith(
+    { payment_intent: "pi_first", metadata: { reason: "duplicate_plan" } },
+    { idempotencyKey: "carl-plan-duplicate-refund:pi_first" },
+  );
+  expect(logger.error).toHaveBeenCalledWith(
+    "plan_duplicate_refunded",
+    expect.objectContaining({ subscriptionId: "sub_second" }),
+  );
+  expect((await planStatus(db, org)).state).toBe("active");
+  const second = await env.DB.prepare(
+    "SELECT status FROM subscriptions WHERE stripe_subscription_id = 'sub_second'",
+  ).first();
+  expect(second).toEqual({ status: "canceled" });
+});
+
+it("keeps one of two subscriptions that were never granted, by id, whatever order they arrive in", async () => {
+  const { org, customer } = await seed("plan-dup-race");
+  // Both are recorded before either invoice is handled.
+  for (const id of ["sub_b", "sub_a"]) {
+    await deliver(
+      stripeSubscriptionEvent(
+        "customer.subscription.created",
+        stripeSubscription({ id, customerId: customer }),
+        {
+          eventId: `evt_${id}`,
+          created: 100,
+        },
+      ),
+    );
+  }
+  refundsAndCancels();
+  stripeKnows(stripeSubscription({ id: "sub_b", customerId: customer }));
+  await deliver(
+    stripeInvoiceEvent({
+      eventId: "evt_rb",
+      invoiceId: "in_rb",
+      customerId: customer,
+      subscriptionId: "sub_b",
+    }),
+  );
+  // sub_a sorts first, so it is the keeper and sub_b is the duplicate.
+  expect(await buckets(org)).toEqual([0, 0]);
 });
 
 it("keeps who is on their own key per organization", async () => {
@@ -393,6 +701,7 @@ it("catches a UAE billing address that only the Checkout session reveals", async
   );
   expect(await buckets(org)).toEqual([included, 0]);
   const { cancel, refund, payments } = refundsAndCancels();
+  payments.mockClear();
   cancel.mockRejectedValueOnce(
     new Stripe.errors.StripeInvalidRequestError({
       type: "invalid_request_error",
@@ -552,6 +861,7 @@ it("opens a subscription Checkout for the configured price and logs the attempt"
     id: "cs_plan",
     url: "https://checkout.stripe.com/c/pay/cs_plan",
   } as never);
+  vi.spyOn(stripe.subscriptions, "list").mockResolvedValue({ data: [] } as never);
   const result = await createPlanCheckout(stripe, db, { ...checkout, orgId: org }, () => NOW);
   expect(result).toEqual({ kind: "created", url: "https://checkout.stripe.com/c/pay/cs_plan" });
   const metadata = { org_id: org, product: "carl", ip_country: "US" };
@@ -568,7 +878,8 @@ it("opens a subscription Checkout for the configured price and logs the attempt"
       success_url: checkout.successUrl,
       cancel_url: checkout.cancelUrl,
     },
-    { idempotencyKey: expect.any(String) as string },
+    // One session per workspace within a minute: a double click or a second tab shares it.
+    { idempotencyKey: `carl-plan-checkout:${org}:${String(Math.floor(NOW / 60_000))}` },
   );
   expect(await attempts(org)).toEqual([
     {
@@ -635,4 +946,123 @@ it("opens Stripe's billing portal", async () => {
   await expect(createPlanPortal(stripe, "cus_1", "https://example.test/app")).rejects.toThrow(
     "portal URL",
   );
+});
+
+it("refuses a second Checkout while Stripe already holds a plan for the customer", async () => {
+  const { org } = await seed("plan-checkout-held");
+  vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({ id: "cus", address: null } as never);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockResolvedValue({
+    id: "cs_held",
+    url: "https://checkout.stripe.com/c/pay/cs_held",
+  } as never);
+  const list = vi.spyOn(stripe.subscriptions, "list");
+  // Our database has not heard of it yet, but Stripe has.
+  for (const status of ["active", "trialing", "past_due", "incomplete"]) {
+    list.mockResolvedValueOnce({ data: [{ status }] } as never);
+    expect(await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).toEqual({
+      kind: "already_active",
+    });
+  }
+  expect(create).not.toHaveBeenCalled();
+  // Ended subscriptions do not hold the plan.
+  list.mockResolvedValueOnce({
+    data: [{ status: "canceled" }, { status: "incomplete_expired" }],
+  } as never);
+  expect(await createPlanCheckout(stripe, db, { ...checkout, orgId: org })).toMatchObject({
+    kind: "created",
+  });
+  expect(list).toHaveBeenCalledWith({ customer: checkout.customerId, status: "all", limit: 20 });
+});
+
+it("opens the portal with the configuration that only allows cancelling at period end", async () => {
+  const create = vi.spyOn(stripe.billingPortal.sessions, "create").mockResolvedValue({
+    url: "https://billing.stripe.com/p/session/x",
+  } as never);
+  await createPlanPortal(stripe, "cus_p", "https://example.test/app", "bpc_cancel_only");
+  expect(create).toHaveBeenCalledWith({
+    customer: "cus_p",
+    return_url: "https://example.test/app",
+    configuration: "bpc_cancel_only",
+  });
+  await createPlanPortal(stripe, "cus_p", "https://example.test/app");
+  expect(create).toHaveBeenLastCalledWith({
+    customer: "cus_p",
+    return_url: "https://example.test/app",
+  });
+});
+
+const charge = {
+  object: "charge",
+  id: "ch_plan",
+  amount: 3_900,
+  amount_refunded: 3_900,
+  currency: "usd",
+  payment_intent: "pi_rev",
+};
+
+it.each([
+  ["a tagged plan payment", { product: "carl", org_id: "plan-rev-tagged", purpose: "plan" }],
+  ["a plan payment Stripe left untagged", {}],
+])(
+  "takes the plan's credits back and stops auto top-up on a refund of %s",
+  async (_name, metadata) => {
+    const name = "org_id" in metadata ? metadata.org_id : "plan-rev-untagged";
+    const { org, customer } = await seed(name, 3);
+    stripeKnows(stripeSubscription({ id: `sub_${name}`, customerId: customer }));
+    await deliver(
+      stripeInvoiceEvent({
+        eventId: `evt_${name}`,
+        invoiceId: `in_${name}`,
+        customerId: customer,
+        subscriptionId: `sub_${name}`,
+      }),
+    );
+    reversing(customer, `sub_${name}`, `in_${name}`);
+    vi.spyOn(stripe.paymentIntents, "retrieve").mockResolvedValue({
+      id: "pi_rev",
+      metadata,
+    } as never);
+    const stopAutoTopUp = vi.fn(() => Promise.resolve());
+    const reversals = new PaymentReversals({
+      stripe,
+      d1: env.DB,
+      ledger,
+      stopAutoTopUp,
+      logger,
+      plan,
+    });
+    await reversals.handle("charge.refunded", charge);
+    expect(await buckets(org)).toEqual([0, usd(3)]);
+    expect(stopAutoTopUp).toHaveBeenCalledWith(org, "payment_reversed");
+    expect((await planStatus(db, org)).status).toBe("reversed");
+
+    // A dispute on the same payment is handled the same way and takes nothing twice.
+    vi.spyOn(stripe.charges, "retrieve").mockResolvedValue(charge as never);
+    await reversals.handle("charge.dispute.created", {
+      object: "dispute",
+      amount: 3_900,
+      currency: "usd",
+      charge: "ch_plan",
+    });
+    expect(await buckets(org)).toEqual([0, usd(3)]);
+  },
+);
+
+it("does not treat another product's payment as the plan's", async () => {
+  vi.spyOn(stripe.paymentIntents, "retrieve").mockResolvedValue({
+    id: "pi_rev",
+    metadata: { product: "other" },
+  } as never);
+  vi.spyOn(stripe.invoicePayments, "list").mockResolvedValue({ data: [] } as never);
+  const stopAutoTopUp = vi.fn(() => Promise.resolve());
+  const reversals = new PaymentReversals({
+    stripe,
+    d1: env.DB,
+    ledger,
+    stopAutoTopUp,
+    logger,
+    plan,
+  });
+  await reversals.handle("charge.refunded", charge);
+  expect(stopAutoTopUp).not.toHaveBeenCalled();
 });

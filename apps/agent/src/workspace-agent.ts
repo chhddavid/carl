@@ -626,6 +626,7 @@ export class WorkspaceAgent extends Agent<Env> {
     request: SpendRequest,
     expectedOrg?: OrgId,
     id?: ReservationId,
+    ownKey?: boolean,
   ): Promise<ReserveResult> {
     const { billing, logger } = this.ready();
     const spend = spendRequest.parse(request);
@@ -637,6 +638,7 @@ export class WorkspaceAgent extends Agent<Env> {
         spend,
         expectedOrgId.parse(expectedOrg),
         reservationId.optional().parse(id),
+        z.boolean().optional().parse(ownKey),
       );
       logger.info("billing.reserved", {
         reservationId: reservation.id,

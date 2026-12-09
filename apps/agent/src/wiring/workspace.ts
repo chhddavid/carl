@@ -45,7 +45,13 @@ export interface BillingAccount {
 /** Whether this workspace may start a task, before any of it is reserved. */
 type Admission =
   /** `graceEnds` is set while a workspace without a plan runs on its existing credits. */
-  | { readonly kind: "ok"; readonly ownKey: boolean; readonly graceEnds?: number }
+  | {
+      readonly kind: "ok";
+      readonly ownKey: boolean;
+      /** Whether the plan is paid up (not in grace or retrying a failed payment). */
+      readonly paid: boolean;
+      readonly graceEnds?: number;
+    }
   | { readonly kind: "plan_inactive" }
   | { readonly kind: "not_installed" };
 
@@ -55,7 +61,16 @@ export interface WorkspaceBilling {
   receipt(task: TaskId): Promise<TaskReceipt | undefined>;
   /** Hosted only: the member's latest receipts, newest first. */
   receipts(member: MemberId, limit: number): Promise<readonly TaskReceipt[]>;
-  reserve(request: SpendRequest, expectedOrg?: OrgId, id?: ReservationId): Promise<Reservation>;
+  /**
+   * `ownKey` is whether the task runs on the workspace's own AI key, decided when the task began
+   * and carried through every charge, so flipping the switch mid-task cannot change who pays.
+   */
+  reserve(
+    request: SpendRequest,
+    expectedOrg?: OrgId,
+    id?: ReservationId,
+    ownKey?: boolean,
+  ): Promise<Reservation>;
   accountForReservation(
     id: ReservationId,
     backgroundOrg?: OrgId,
@@ -87,7 +102,7 @@ export function selfHostBilling(
     ...(cap === undefined ? {} : { cap }),
   });
   return {
-    admit: () => Promise.resolve({ kind: "ok", ownKey: false }),
+    admit: () => Promise.resolve({ kind: "ok", ownKey: false, paid: true }),
     receipt: () => Promise.resolve(undefined),
     receipts: () => Promise.resolve([]),
     reserve: (request, _org, id) => gate.reserve(request, id),
@@ -120,7 +135,10 @@ export function hostedBilling(
   const ledger = new D1LedgerRepository(database);
   // Shared by every gate for this workspace so member-limit checks stay serialized.
   const workspace = new WorkspaceSpend({ workspaceId, ledger: workspaceLedger, memberLimit });
-  const forOrg = (orgId: OrgId, ownKey?: { readonly sandboxDailyCap: number }) =>
+  const forOrg = (
+    orgId: OrgId,
+    ownKey?: { readonly sandboxDailyCap: number; readonly serverTimeFree: boolean },
+  ) =>
     new HostedBillingGate({
       orgId,
       ledger,
@@ -140,7 +158,10 @@ export function hostedBilling(
       plan.state === "none" ? planGraceEnds(planLaunchAt, installedAt, Date.now()) : undefined;
     if (plan.state !== "active" && graceEnds === undefined) return { kind: "plan_inactive" };
     const ownKey = await access.ownKey(org);
-    return graceEnds === undefined ? { kind: "ok", ownKey } : { kind: "ok", ownKey, graceEnds };
+    const paid = plan.status === "active" || plan.status === "trialing";
+    return graceEnds === undefined
+      ? { kind: "ok", ownKey, paid }
+      : { kind: "ok", ownKey, paid, graceEnds };
   }
 
   return {
@@ -165,7 +186,12 @@ export function hostedBilling(
         .flatMap((rows) => buildReceipt(rows, feeBps) ?? [])
         .toSorted((left, right) => right.at - left.at);
     },
-    async reserve(request, expectedOrg, id = reservationId.parse(crypto.randomUUID())) {
+    async reserve(
+      request,
+      expectedOrg,
+      id = reservationId.parse(crypto.randomUUID()),
+      ownKey = false,
+    ) {
       const linked = await (await installations()).find(workspaceId);
       if (!linked || (expectedOrg !== undefined && linked.orgId !== expectedOrg)) {
         throw new NotInstalledError();
@@ -174,7 +200,11 @@ export function hostedBilling(
       // when the plan ends mid-task, and the work Carl does on its own (learning, schedules).
       const admission = await admit(linked.orgId, linked.installedAt);
       if (admission.kind !== "ok") throw new PlanInactiveError();
-      const gate = forOrg(linked.orgId, admission.ownKey ? { sandboxDailyCap } : undefined);
+      // Who pays is the task's own-key snapshot, not the switch as it is now.
+      const gate = forOrg(
+        linked.orgId,
+        ownKey ? { sandboxDailyCap, serverTimeFree: admission.paid } : undefined,
+      );
       // Keep in-flight charges tied to the original payer across uninstall and relink.
       const key = storageKey(id);
       await storage.put(key, linked.orgId);

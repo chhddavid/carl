@@ -1273,6 +1273,12 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
         url: "https://checkout.stripe.com/c/pay/cs_plan_web",
       });
     }),
+    http.get("https://api.stripe.com/v1/subscriptions", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
+    http.get("https://api.stripe.com/v1/invoice_payments", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
     http.get("https://api.stripe.com/v1/subscriptions/sub_web", () =>
       HttpResponse.json(stripeSubscription({ id: "sub_web", customerId: "cus_plan_web" })),
     ),
@@ -1280,6 +1286,8 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
       const fields = await request.formData();
       expect(fields.get("customer")).toBe("cus_plan_web");
       expect(fields.get("return_url")).toBe(`${origin}/app`);
+      // Only the configuration that allows cancelling at period end is used.
+      expect(fields.get("configuration")).toBe("bpc_fixture_cancel_only");
       return HttpResponse.json({ url: "https://billing.stripe.com/p/session/web" });
     }),
   );

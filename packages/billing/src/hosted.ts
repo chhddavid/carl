@@ -31,11 +31,12 @@ interface HostedOptions {
     sandboxJobsSince(account: OrgId, since: number): Promise<number>;
   };
   /**
-   * Set when the workspace runs on its own AI key. Its model calls and coding server time are
-   * held and settled at zero, so Carl charges nothing on top of the plan; the coding jobs a day
-   * are capped so the free server time cannot be abused. Other spend is charged as usual.
+   * Set when the task runs on the workspace's own AI key, decided when the task started. Its
+   * model calls are held and settled at zero, so Carl charges nothing on top of the plan. Coding
+   * server time is free too, but only while the plan is paid (`serverTimeFree`) and up to a
+   * daily cap; otherwise it is charged from credits like any other spend.
    */
-  readonly ownKey?: { readonly sandboxDailyCap: number };
+  readonly ownKey?: { readonly sandboxDailyCap: number; readonly serverTimeFree: boolean };
   readonly workspace?: WorkspaceSpend;
   readonly feeBps: number;
   readonly logger: Pick<Logger, "error">;
@@ -82,6 +83,8 @@ export class HostedBillingGate implements BillingGate {
     const { ownKey, ledger, orgId } = this.options;
     if (!ownKey || request.kind === "tool" || isBackgroundTask(request.taskId)) return false;
     if (request.kind === "sandbox") {
+      // No free server time without a paid plan: grace and past-due workspaces pay for it.
+      if (!ownKey.serverTimeFree) return false;
       const dayStart = now - (now % dayMs);
       if ((await ledger.sandboxJobsSince(orgId, dayStart)) >= ownKey.sandboxDailyCap) {
         throw new SandboxLimitError(ownKey.sandboxDailyCap);
@@ -130,9 +133,16 @@ export class HostedBillingGate implements BillingGate {
     });
   }
 
+  // Holds are checked and written one at a time per workspace, so parallel starts cannot pass a
+  // daily cap or a balance together. Without a shared workspace this gate keeps its own queue.
+  private tail: Promise<unknown> = Promise.resolve();
+
   private serial<Result>(operation: () => Promise<Result>): Promise<Result> {
     const { workspace } = this.options;
-    return workspace ? workspace.serial(operation) : operation();
+    if (workspace) return workspace.serial(operation);
+    const next = this.tail.then(operation, operation);
+    this.tail = next.catch(() => undefined);
+    return next;
   }
 
   private withFee(cost: MicroUsd): MicroUsd {

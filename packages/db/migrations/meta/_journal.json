@@ -78,6 +78,13 @@
       "when": 1796826989595,
       "tag": "0010_hosted_own_key",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796829222871,
+      "tag": "0011_plan_reversal_cycle",
+      "breakpoints": true
     }
   ]
 }

@@ -194,7 +194,12 @@ export function createWebApp(deps: Dependencies) {
       form.session.org.id,
       form.session.email,
     );
-    const url = await createPlanPortal(client, customerId, `${config.BETTER_AUTH_URL}/app`);
+    const url = await createPlanPortal(
+      client,
+      customerId,
+      `${config.BETTER_AUTH_URL}/app`,
+      config.STRIPE_PLAN_PORTAL_CONFIG_ID,
+    );
     return context.redirect(url, 303);
   });
 

@@ -248,6 +248,11 @@ export const subscriptions = sqliteTable(
     currentPeriodEnd: integer("current_period_end"),
     cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull(),
     blockedCountry: text("blocked_country"),
+    // When a refund or dispute on a plan payment ended the plan, in epoch milliseconds.
+    reversedAt: integer("reversed_at"),
+    // The period end (epoch milliseconds) whose included credits were granted, so a cycle that
+    // began on the workspace's own key can grant them once when it switches back to credits.
+    creditedPeriodEnd: integer("credited_period_end"),
     // Stripe event time in epoch seconds of the newest event applied.
     eventCreated: integer("event_created").notNull(),
     updatedAt: integer("updated_at").notNull(),

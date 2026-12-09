@@ -29,6 +29,11 @@ Hosted Carl was prepaid packs only. The product is now one plan: $39 a month per
 - Same rule as credit packs (0018): the subscription Checkout is refused for an IP or saved billing country of `AE` before any session exists, and every attempt is logged in `checkout_attempts` (`kind = 'plan'`, with the IP country).
 - A billing address that only Checkout reveals is caught by the webhooks. On `invoice.paid` (invoice address, else the Stripe customer's) or `checkout.session.completed` in subscription mode with an `AE` address, the subscription is cancelled without a final invoice, the first payment is refunded in full, no credits are granted (credits an earlier event already granted expire), and the row keeps `blocked_country`. A subscription Checkout is never credited as a top-up.
 
+### Refunds, disputes and duplicates
+- Plan payments are tagged (`purpose=plan`) on the PaymentIntent when the invoice is paid, and a refund or dispute is also traced through the invoice when the tag is missing. It takes back what is left of that cycle's included credits (never below zero, and only when that invoice is the newest grant), marks the plan reversed, cancels the subscription and stops auto top-up. A paid invoice never grants for a subscription that was refused for the UAE or reversed, whatever order the events arrive in.
+- A second paid subscription for the same workspace is cancelled and refunded in full without a grant; the first one granted keeps the plan. Before opening a Checkout, Stripe is asked for an active, trialing, past due or incomplete subscription of the customer, and clicks within a minute share one session.
+- The portal uses a dedicated configuration (`STRIPE_PLAN_PORTAL_CONFIG_ID`, made by `scripts/stripe-portal-config.mjs`) that only allows cancelling at period end.
+
 ## Consequences
 - One price, one flow, and the same ledger invariants as before: the buckets cannot go negative and the only grant path is a verified invoice.
 - Dashboard shows the plan status, renewal date, included credits left and purchased credits.

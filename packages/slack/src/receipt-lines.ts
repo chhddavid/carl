@@ -23,7 +23,10 @@ function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
   const { ownKey, usedSandbox, feeBps } = receipt;
   const priced = [
     ...(ownKey ? [] : [{ label: "Model", count: units(receipt.model) }]),
-    ...(usedSandbox && !ownKey ? [{ label: "Server time", count: units(receipt.sandbox) }] : []),
+    // On the workspace's own key server time is free while the plan is paid, and billed if not.
+    ...(usedSandbox && (!ownKey || receipt.sandbox > 0)
+      ? [{ label: "Server time", count: units(receipt.sandbox) }]
+      : []),
     ...(receipt.tools > 0 ? [{ label: "Paid tools", count: units(receipt.tools) }] : []),
   ];
   const fee = units(receipt.fee);
@@ -33,18 +36,25 @@ function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
     : priced;
   const lines = [
     ...(ownKey ? [{ label: "Model", value: "your key" }] : []),
-    ...(ownKey && usedSandbox ? [{ label: "Server time", value: "included" }] : []),
+    ...(ownKey && usedSandbox && receipt.sandbox === 0
+      ? [{ label: "Server time", value: "included" }]
+      : []),
     ...counted.map(({ label, count }) => ({ label, value: dollars(count) })),
   ];
   const total = counted.reduce((sum, { count }) => sum + count, 0);
-  return { lines, total: { label: "Total", value: dollars(total) } };
+  return {
+    lines,
+    total: { label: receipt.pending ? "Total so far" : "Total", value: dollars(total) },
+  };
 }
 
 /** The private message sent to the member who asked, never posted in the shared thread. */
 export function receiptText(receipt: TaskReceipt): string {
   const { lines, total } = receiptLines(receipt);
   return [
-    "*Receipt for this task.* Only you can see this.",
+    receipt.pending
+      ? "*Receipt so far.* A charge is still settling, so the total may grow. Only you can see this."
+      : "*Receipt for this task.* Only you can see this.",
     ...lines.map(({ label, value }) => `${label}: ${value}`),
     `*${total.label}: ${total.value}*`,
   ].join("\n");

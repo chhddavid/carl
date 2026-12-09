@@ -287,6 +287,55 @@ export class D1LedgerRepository implements Ledger {
     ]);
   }
 
+  /**
+   * Takes back what is left of the included credits after a refund or dispute on the payment
+   * that granted them. Never goes below zero: it takes what is left. It only acts when that
+   * invoice's grant is the newest one, so an old cycle's refund cannot wipe a newer cycle's
+   * credits. Keyed by the invoice, so a replay does nothing.
+   */
+  async clawbackIncluded(
+    account: OrgId,
+    clawback: { readonly eventId: string; readonly invoiceId: string; readonly createdAt: number },
+  ): Promise<void> {
+    const { eventId, invoiceId, createdAt } = clawback;
+    const key = `clawback:${invoiceId}`;
+    const entry: LedgerEntry = {
+      kind: "expire",
+      amount: microUsd(0),
+      idempotencyKey: key,
+      createdAt,
+    };
+    const take = this.d1
+      .prepare(
+        `
+      INSERT INTO ledger_entries (
+        id, org_id, kind, amount_micro_usd, included_micro_usd, idempotency_key, created_at
+      )
+      SELECT ?1, ?2, 'expire', v.remaining, v.remaining, ?3, ?4
+      FROM (
+        SELECT CASE
+          WHEN EXISTS (SELECT 1 FROM ledger_entries g WHERE g.org_id = ?2 AND g.idempotency_key = ?5)
+           AND NOT EXISTS (
+             SELECT 1 FROM ledger_entries n
+             WHERE n.org_id = ?2 AND n.kind = 'grant'
+               AND n.rowid > (SELECT rowid FROM ledger_entries WHERE org_id = ?2 AND idempotency_key = ?5)
+           )
+          THEN ${includedBalance}
+          ELSE 0
+        END AS remaining
+      ) v
+      WHERE true
+      ON CONFLICT (org_id, idempotency_key) DO NOTHING
+    `,
+      )
+      .bind(crypto.randomUUID(), account, key, createdAt, `grant:${invoiceId}`);
+    await this.d1.batch([
+      this.recordEvent(eventId, createdAt),
+      take,
+      this.updateBalance(account, entry),
+    ]);
+  }
+
   private recordEvent(eventId: string, processedAt: number): D1PreparedStatement {
     return this.d1
       .prepare(

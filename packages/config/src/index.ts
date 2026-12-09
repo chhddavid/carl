@@ -272,6 +272,14 @@ const stripeEnv = z.object({
       .regex(/^price_\w+$/)
       .optional(),
   ),
+  // The Customer portal configuration that only allows cancelling at period end. Without it
+  // Stripe's default portal configuration is used.
+  STRIPE_PLAN_PORTAL_CONFIG_ID: optionalSecret.pipe(
+    z
+      .string()
+      .regex(/^bpc_\w+$/)
+      .optional(),
+  ),
   CARL_FEE_BPS: feeBps,
 });
 

@@ -3,7 +3,7 @@ import { microUsd, orgId } from "@carl/core";
 import type { Logger, OrgId } from "@carl/core";
 import { orgs, subscriptions } from "@carl/db";
 import type { createDb } from "@carl/db";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import Stripe from "stripe";
 import { z } from "zod";
 import { STRIPE_PRODUCT_TAG, stripeCustomerDetails } from "./checkout.js";
@@ -29,7 +29,7 @@ export interface PlanEvent {
 interface PlanDeps {
   readonly stripe: Stripe;
   readonly db: ReturnType<typeof createDb>;
-  readonly ledger: Pick<D1LedgerRepository, "renewIncluded">;
+  readonly ledger: Pick<D1LedgerRepository, "renewIncluded" | "clawbackIncluded">;
   readonly logger: Pick<Logger, "error">;
   /** The plan's Stripe Price, when configured. Checked next to the product tag. */
   readonly planPriceId?: string | undefined;
@@ -90,7 +90,12 @@ const checkoutSession = z.object({
     .nullish(),
 });
 const invoicePayments = z.object({
-  data: z.array(z.object({ payment: z.object({ payment_intent: stripeId.nullish() }) })),
+  data: z.array(
+    z.object({
+      invoice: stripeId.nullish(),
+      payment: z.object({ payment_intent: stripeId.nullish() }),
+    }),
+  ),
 });
 
 function periodEnd(sub: StripeSubscription): number | null {
@@ -158,15 +163,189 @@ export class PlanBilling {
       return;
     }
     await this.record(org, sub, event.created);
+    // A subscription that was refused or reversed never earns credits, whatever order Stripe's
+    // events arrive in.
+    const row = await this.row(sub.id);
+    if (row?.blockedCountry || row?.reversedAt) return;
+    if (paid.billing_reason === "subscription_create" && (await this.isDuplicate(org, sub.id))) {
+      await this.refuseDuplicate(org, sub, paid.id, event);
+      return;
+    }
     // Wipes what is left of the last cycle, then grants the plan's credits. Keyed by invoice.
     // A workspace on its own key gets none: the plan is the whole fee and its AI bill is its own.
-    // Switching mid-cycle changed nothing until now, so this cycle's credits ran to its end.
+    // Switching to credits mid-cycle grants the cycle's credits then (see HostedAccess).
+    const grant = (await ownKeyEnabled(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS;
     await this.deps.ledger.renewIncluded(org, {
       eventId: event.id,
       invoiceId: paid.id,
-      amount: (await ownKeyEnabled(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS,
+      amount: grant,
       createdAt: this.now(),
     });
+    if (grant > 0) {
+      await this.deps.db
+        .update(subscriptions)
+        .set({ creditedPeriodEnd: periodEnd(sub) })
+        .where(eq(subscriptions.stripeSubscriptionId, sub.id))
+        .run();
+    }
+    await this.tagPayment(paid.id, org);
+  }
+
+  /**
+   * Stripe does not copy subscription metadata to an invoice's payment, so the payment is tagged
+   * here: a later refund or dispute is then known as the plan's. Failing to tag is logged and
+   * never blocks the grant; the reversal also finds the plan through the invoice.
+   */
+  private async tagPayment(invoiceId: string, org: OrgId): Promise<void> {
+    try {
+      const paymentIntent = await this.paymentIntentOf(invoiceId);
+      if (!paymentIntent) return;
+      await this.deps.stripe.paymentIntents.update(paymentIntent, {
+        metadata: {
+          product: STRIPE_PRODUCT_TAG,
+          org_id: org,
+          purpose: "plan",
+          invoice_id: invoiceId,
+        },
+      });
+    } catch {
+      this.deps.logger.error("plan_payment_tag_failed", { invoiceId });
+    }
+  }
+
+  private async row(subscriptionId: string) {
+    return this.deps.db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.stripeSubscriptionId, subscriptionId))
+      .get();
+  }
+
+  // Another working subscription of the organization already holds the plan: the one that was
+  // granted first stays, and by id when neither was granted yet.
+  private async isDuplicate(org: OrgId, subscriptionId: string): Promise<boolean> {
+    const others = await this.deps.db
+      .select()
+      .from(subscriptions)
+      .where(
+        and(eq(subscriptions.orgId, org), ne(subscriptions.stripeSubscriptionId, subscriptionId)),
+      )
+      .all();
+    return others
+      .filter(
+        (other) =>
+          !other.blockedCountry &&
+          !other.reversedAt &&
+          ["active", "trialing", "past_due"].includes(other.status),
+      )
+      .some(
+        (other) => other.creditedPeriodEnd !== null || other.stripeSubscriptionId < subscriptionId,
+      );
+  }
+
+  private async refuseDuplicate(
+    org: OrgId,
+    sub: StripeSubscription,
+    invoiceId: string,
+    event: PlanEvent,
+  ): Promise<void> {
+    await this.cancelAndRefund(sub.id, invoiceId, {
+      cancelKey: `carl-plan-duplicate-cancel:${sub.id}`,
+      refundKey: "carl-plan-duplicate-refund",
+      reason: "duplicate_plan",
+    });
+    await this.deps.db
+      .update(subscriptions)
+      .set({ status: "canceled", updatedAt: this.now() })
+      .where(eq(subscriptions.stripeSubscriptionId, sub.id))
+      .run();
+    this.deps.logger.error("plan_duplicate_refunded", {
+      subscriptionId: sub.id,
+      org,
+      event: event.id,
+    });
+  }
+
+  /** Cancels without a final invoice and refunds the payment of `invoiceId` in full. */
+  private async cancelAndRefund(
+    subscriptionId: string,
+    invoiceId: string | undefined,
+    keys: { cancelKey: string; refundKey: string; reason: string; country?: string },
+  ): Promise<void> {
+    const { stripe } = this.deps;
+    await this.ignoring("resource_missing", () =>
+      stripe.subscriptions.cancel(
+        subscriptionId,
+        { invoice_now: false, prorate: false },
+        { idempotencyKey: keys.cancelKey },
+      ),
+    );
+    const paymentIntent = invoiceId ? await this.paymentIntentOf(invoiceId) : undefined;
+    if (!paymentIntent) return;
+    await this.ignoring("charge_already_refunded", () =>
+      stripe.refunds.create(
+        {
+          payment_intent: paymentIntent,
+          metadata: {
+            reason: keys.reason,
+            ...(keys.country === undefined ? {} : { billing_country: keys.country }),
+          },
+        },
+        { idempotencyKey: `${keys.refundKey}:${paymentIntent}` },
+      ),
+    );
+  }
+
+  /**
+   * A refund or dispute on a plan payment. Takes back what is left of that cycle's included
+   * credits (never below zero), ends the plan and cancels the subscription so nothing more is
+   * billed. Returns the organization, or undefined when the payment is not a plan payment.
+   */
+  async reverse(paymentIntentId: string): Promise<OrgId | undefined> {
+    const invoicePaid = await this.invoiceOf(paymentIntentId);
+    if (!invoicePaid) return undefined;
+    const subscriptionId =
+      invoicePaid.parent?.subscription_details?.subscription ?? invoicePaid.subscription;
+    if (!subscriptionId) return undefined;
+    const sub = await this.retrieve(subscriptionId);
+    if (!this.isOurs(sub)) return undefined;
+    const org = await this.orgFor(sub.customer);
+    if (!org) return undefined;
+    const now = this.now();
+    await this.deps.db
+      .update(subscriptions)
+      .set({ reversedAt: now })
+      .where(eq(subscriptions.stripeSubscriptionId, sub.id))
+      .run();
+    await this.deps.ledger.clawbackIncluded(org, {
+      eventId: `reversal:${invoicePaid.id}`,
+      invoiceId: invoicePaid.id,
+      createdAt: now,
+    });
+    await this.ignoring("resource_missing", () =>
+      this.deps.stripe.subscriptions.cancel(
+        sub.id,
+        { invoice_now: false, prorate: false },
+        { idempotencyKey: `carl-plan-reversed-cancel:${sub.id}` },
+      ),
+    );
+    this.deps.logger.error("plan_payment_reversed", {
+      subscriptionId: sub.id,
+      invoiceId: invoicePaid.id,
+    });
+    return org;
+  }
+
+  private async invoiceOf(paymentIntentId: string) {
+    const found = invoicePayments.parse(
+      await this.deps.stripe.invoicePayments.list({
+        payment: { type: "payment_intent", payment_intent: paymentIntentId },
+        limit: 1,
+      }),
+    );
+    const invoiceId = found.data[0]?.invoice;
+    if (!invoiceId) return undefined;
+    return invoice.parse(await this.deps.stripe.invoices.retrieve(invoiceId));
   }
 
   // A first purchase only reveals the billing address inside Checkout. The webhook may reach
@@ -194,32 +373,19 @@ export class PlanBilling {
     country: string | null,
     event: PlanEvent,
   ): Promise<void> {
-    const { stripe, db, ledger, logger } = this.deps;
+    const { db, ledger, logger } = this.deps;
     await this.record(org, sub, event.created);
     await db
       .update(subscriptions)
       .set({ blockedCountry: country })
       .where(eq(subscriptions.stripeSubscriptionId, sub.id))
       .run();
-    await this.ignoring("resource_missing", () =>
-      stripe.subscriptions.cancel(
-        sub.id,
-        { invoice_now: false, prorate: false },
-        { idempotencyKey: `carl-plan-blocked-cancel:${sub.id}` },
-      ),
-    );
-    const paymentIntent = invoiceId ? await this.paymentIntentOf(invoiceId) : undefined;
-    if (paymentIntent) {
-      await this.ignoring("charge_already_refunded", () =>
-        stripe.refunds.create(
-          {
-            payment_intent: paymentIntent,
-            metadata: { reason: "blocked_billing_country", billing_country: country ?? "unknown" },
-          },
-          { idempotencyKey: `carl-plan-blocked-refund:${paymentIntent}` },
-        ),
-      );
-    }
+    await this.cancelAndRefund(sub.id, invoiceId, {
+      cancelKey: `carl-plan-blocked-cancel:${sub.id}`,
+      refundKey: "carl-plan-blocked-refund",
+      reason: "blocked_billing_country",
+      country: country ?? "unknown",
+    });
     // Credits granted by an invoice event that came first expire with this one.
     await ledger.renewIncluded(org, {
       eventId: `blocked:${event.id}`,

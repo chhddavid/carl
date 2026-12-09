@@ -285,7 +285,9 @@ it("charges background work to the workspace cap but not to a member's limit", a
   await expect(gate.reserve(background)).rejects.toMatchObject({ scope: "workspace" });
 });
 
-function ownKeyGate(overrides: { cap?: number; logger?: { error: () => void } } = {}) {
+function ownKeyGate(
+  overrides: { cap?: number; paid?: boolean; logger?: { error: () => void } } = {},
+) {
   const ledger = memoryLedger();
   const logger = overrides.logger ?? { error: vi.fn() };
   const gate = new HostedBillingGate({
@@ -293,7 +295,7 @@ function ownKeyGate(overrides: { cap?: number; logger?: { error: () => void } } 
     ledger,
     feeBps: 2_000,
     logger,
-    ownKey: { sandboxDailyCap: overrides.cap ?? 2 },
+    ownKey: { sandboxDailyCap: overrides.cap ?? 2, serverTimeFree: overrides.paid ?? true },
     clock: () => Date.UTC(2026, 11, 9, 15, 30),
   });
   return { ledger, gate, logger };
@@ -327,6 +329,17 @@ it("on the workspace's own key, paid tools and background work are still charged
     maxCost: microUsd(100),
   });
   expect(learning.request.maxCost).toBe(120);
+});
+
+it("charges coding server time from credits on own key when the plan is not paid up", async () => {
+  const { ledger, gate } = ownKeyGate({ paid: false });
+  const sandbox = await gate.reserve({ ...request, kind: "sandbox", maxCost: microUsd(1_000) });
+  // Cost plus the 20%, like model calls on credits, and no free-job counting.
+  expect(sandbox.request.maxCost).toBe(1_200);
+  expect(ledger.sandboxJobsSince).not.toHaveBeenCalled();
+  // The workspace's own key still pays for its model calls.
+  const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
+  expect(model.request.maxCost).toBe(0);
 });
 
 it("caps the coding jobs a day on the workspace's own key", async () => {
