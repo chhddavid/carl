@@ -9,6 +9,7 @@ import {
   memberLimitModal,
   modelKeyModal,
   readKeyModalMetadata,
+  switchToOwnKeyModal,
 } from "@carl/slack";
 import type { KeyProvider } from "@carl/slack";
 import { getAgentByName } from "agents";
@@ -20,7 +21,7 @@ import { slackPlatform } from "../wiring/slack.js";
 import { keyProvider, modelKeyInput } from "../workspace-settings.js";
 import { inputValue, interactionKey, readField } from "./payloads.js";
 import type { BlockActions, Interaction, ViewSubmission } from "./payloads.js";
-import { acknowledged, inputErrors } from "./types.js";
+import { acknowledged, inputErrors, updateModal } from "./types.js";
 import type { InteractionContext, InteractionRoute } from "./types.js";
 
 const adminsOnly = "Only workspace admins and owners can change Carl's settings.";
@@ -161,7 +162,13 @@ async function saveKey(actor: Actor, view: ViewSubmission["view"]) {
       [HOME_INPUTS.key]: "Set MCP_TOKEN_ENCRYPTION_KEY to store model keys from Slack.",
     });
   }
-  if (switchToOwn) await workspace.setAiMode({ workspaceId, setBy: member, mode: "own" });
+  if (switchToOwn) {
+    await workspace.setAiMode({ workspaceId, setBy: member, mode: "own" });
+  } else if ((await workspace.aiMode(workspaceId)) === "credits") {
+    // On Carl's AI a saved key does nothing yet, so the admin is asked whether to switch now.
+    refreshLater(actor);
+    return updateModal(switchToOwnKeyModal());
+  }
   return undefined;
 }
 
@@ -231,6 +238,11 @@ async function handleSubmission(actor: Actor, { view }: ViewSubmission) {
     case HOME_MODALS.autoTopUp:
       failed = await saveAutoTopUp(actor, view);
       break;
+    case HOME_MODALS.switchToOwn: {
+      const { workspaceId, member: setBy } = actor;
+      await (await workspaceOf(actor)).setAiMode({ workspaceId, setBy, mode: "own" });
+      break;
+    }
     default:
       actor.context.logger.debug("home.submission.unknown", { workspaceId: actor.workspaceId });
       return acknowledged();

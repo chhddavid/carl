@@ -30,6 +30,7 @@ export function buildReceipt(
   const holds = new Map<SpendKind, number[]>();
   const open = new Set<string>();
   let latest: { taskId: TaskReceipt["taskId"]; at: number } | undefined;
+  let tokens: { input: number; output: number } | undefined;
   for (const entry of entries) {
     if (!("spendKind" in entry)) continue;
     if (entry.kind === "reserve") open.add(entry.reservationId);
@@ -38,6 +39,12 @@ export function buildReceipt(
       holds.set(entry.spendKind, [...(holds.get(entry.spendKind) ?? []), entry.amount]);
     } else if (entry.kind === "settle") {
       charged.set(entry.spendKind, (charged.get(entry.spendKind) ?? 0) + entry.amount);
+      if (entry.tokens) {
+        tokens = {
+          input: (tokens?.input ?? 0) + entry.tokens.input,
+          output: (tokens?.output ?? 0) + entry.tokens.output,
+        };
+      }
       latest = { taskId: entry.taskId, at: Math.max(latest?.at ?? 0, entry.createdAt) };
     }
   }
@@ -63,5 +70,6 @@ export function buildReceipt(
     total,
     feeBps,
     pending: open.size > 0,
+    ...(tokens && { tokens }),
   };
 }

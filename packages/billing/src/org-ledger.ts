@@ -23,6 +23,8 @@ const rows = z.array(
     spendKind: z.enum(["model", "sandbox", "tool"]).nullable(),
     idempotencyKey: z.string(),
     priceTableVersion: z.string().nullable(),
+    inputTokens: z.int().nonnegative().nullable(),
+    outputTokens: z.int().nonnegative().nullable(),
   }),
 );
 
@@ -37,6 +39,8 @@ const selection = {
   spendKind: ledgerEntries.spendKind,
   idempotencyKey: ledgerEntries.idempotencyKey,
   priceTableVersion: ledgerEntries.priceTableVersion,
+  inputTokens: ledgerEntries.inputTokens,
+  outputTokens: ledgerEntries.outputTokens,
 };
 
 export async function orgLedger(
@@ -85,17 +89,25 @@ export type ActivityItem =
       readonly amount: MicroUsd;
     };
 
-const taskEntry = z.object({
-  kind: z.enum(["reserve", "settle", "release"]),
-  amount: z.number().transform(microUsd),
-  createdAt: z.number(),
-  idempotencyKey: z.string(),
-  reservationId,
-  memberId,
-  taskId,
-  spendKind: z.enum(["model", "sandbox", "tool"]),
-  priceTableVersion: z.string(),
-});
+const taskEntry = z
+  .object({
+    kind: z.enum(["reserve", "settle", "release"]),
+    amount: z.number().transform(microUsd),
+    createdAt: z.number(),
+    idempotencyKey: z.string(),
+    reservationId,
+    memberId,
+    taskId,
+    spendKind: z.enum(["model", "sandbox", "tool"]),
+    priceTableVersion: z.string(),
+    inputTokens: z.number().nullable(),
+    outputTokens: z.number().nullable(),
+  })
+  .transform(({ inputTokens, outputTokens, ...entry }) =>
+    inputTokens === null || outputTokens === null
+      ? entry
+      : { ...entry, tokens: { input: inputTokens, output: outputTokens } },
+  );
 
 /**
  * One page of an organization's usage: a receipt per task (the same one customers get in

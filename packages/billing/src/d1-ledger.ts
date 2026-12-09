@@ -31,6 +31,7 @@ const entryFields = z.object({
   amount,
   createdAt: z.int(),
 });
+const tokenColumn = z.int().nonnegative().nullish();
 const ledgerRows = z
   .discriminatedUnion("kind", [
     entryFields.extend({ kind: z.enum(["topup", "refund", "grant", "expire"]) }),
@@ -41,9 +42,20 @@ const ledgerRows = z
       taskId,
       spendKind: z.enum(["model", "sandbox", "tool"]),
       priceTableVersion: z.string(),
+      inputTokens: tokenColumn,
+      outputTokens: tokenColumn,
     }),
   ])
-  .array();
+  .array()
+  .transform((entries) =>
+    entries.map((row) => {
+      if (!("inputTokens" in row)) return row;
+      // The two token columns read back as one count, only when both are set.
+      const { inputTokens, outputTokens, ...entry } = row;
+      if (typeof inputTokens !== "number" || typeof outputTokens !== "number") return entry;
+      return { ...entry, tokens: { input: inputTokens, output: outputTokens } };
+    }),
+  );
 const balanceRow = z.object({ included: amount, purchased: amount });
 
 function readRow<Output>(schema: z.ZodType<Output>, row: unknown): Output {
@@ -462,9 +474,11 @@ export class D1LedgerRepository implements Ledger {
         `
       INSERT INTO ledger_entries (
         id, org_id, kind, amount_micro_usd, included_micro_usd, reservation_id, member_id,
-        task_id, spend_kind, idempotency_key, price_table_version, created_at
+        task_id, spend_kind, idempotency_key, price_table_version, created_at, input_tokens,
+        output_tokens
       )
-      SELECT ?1, ?2, ?3, ${values.amount}, ${values.included}, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+      SELECT ?1, ?2, ?3, ${values.amount}, ${values.included}, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+        ?13, ?14
       WHERE ?12 = 0 OR changes() = 1
       ON CONFLICT (org_id, idempotency_key) DO NOTHING
     `,
@@ -482,6 +496,8 @@ export class D1LedgerRepository implements Ledger {
         usage?.priceTableVersion ?? null,
         entry.createdAt,
         Number(afterEvent),
+        usage?.tokens?.input ?? null,
+        usage?.tokens?.output ?? null,
       );
   }
 

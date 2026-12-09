@@ -29,6 +29,16 @@ export function aiModeSection(
   keys: ModelKeysHome | undefined,
 ): HomeSection {
   const current = ai.mode === "own" ? own : credits;
+  // Members can't change any of this, so they get which AI is on and who can change it.
+  if (!isAdmin) {
+    return [
+      divider,
+      header("AI and billing"),
+      section(
+        `*Right now:* ${current.text.text}. ${current.description?.text ?? ""}\nAn admin can change this.`,
+      ),
+    ];
+  }
   return [
     divider,
     header("AI and billing"),
@@ -45,22 +55,18 @@ export function aiModeSection(
         "If you switch part way through a month, this month's credits stay until your next billing date.",
       ].join("\n"),
     ),
-    ...(isAdmin
+    actions({
+      type: "radio_buttons",
+      action_id: HOME_ACTIONS.selectAiMode,
+      options: [credits, own],
+      initial_option: current,
+    }),
+    ...(keys
       ? [
-          actions({
-            type: "radio_buttons",
-            action_id: HOME_ACTIONS.selectAiMode,
-            options: [credits, own],
-            initial_option: current,
-          }),
-          ...(keys
-            ? [
-                section(
-                  "*Your keys*\nSave one key per provider. Carl checks each key when you save it, and uses the one that matches the model you pick.",
-                ),
-                ...keyRows(keys, isAdmin, ai.mode === "own"),
-              ]
-            : []),
+          section(
+            "*Your keys*\nSave one key per provider. Carl checks each key when you save it, and uses the one that matches the model you pick.",
+          ),
+          ...keyRows(keys, isAdmin, ai.mode),
         ]
       : []),
   ];

@@ -17,6 +17,8 @@ export const HOME_MODALS = Object.freeze({
   limit: "home:limit:submit",
   defaultLimit: "home:default-limit:submit",
   autoTopUp: "home:auto-top-up:submit",
+  /** Asked after a key is saved on Carl's AI: switch to the workspace's own key now. */
+  switchToOwn: "home:switch-own:submit",
 });
 
 /** Block and action ids of modal inputs, as they appear in `view.state.values`. */

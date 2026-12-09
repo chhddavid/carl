@@ -25,7 +25,7 @@ export function homeSections(
     introSection(mascotUrl, learning),
     // On hosted, the keys sit under the own-key switch, for the admins who can flip it.
     ...(aiMode ? [aiModeSection(aiMode, isAdmin, modelKeys)] : []),
-    modelSection(state.model, isAdmin, ownKeys),
+    modelSection(state.model, isAdmin, ownKeys, aiMode !== undefined),
     ...(modelKeys && !aiMode ? [modelKeySection(modelKeys, isAdmin)] : []),
     connectionsSection(state.connections),
     spendSection(state.spend, isAdmin),

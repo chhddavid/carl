@@ -2,7 +2,7 @@ import type { ModelProvider } from "@carl/core";
 import type { Button } from "slack-web-api-client";
 import { actions, button, context, divider, header, section } from "./blocks.js";
 import { HOME_ACTIONS } from "./ids.js";
-import type { KeyProvider, ModelKeysHome } from "./types.js";
+import type { AiModeHome, KeyProvider, ModelKeysHome } from "./types.js";
 import type { HomeSection } from "./view.js";
 
 /** Providers whose keys a workspace can save, in the order App Home lists them. */
@@ -52,10 +52,18 @@ function removeButton(provider: KeyProvider): Button {
 
 /**
  * One row per provider: saved keys can be replaced or removed, missing ones added, each with
- * where to get one. Only whether a key exists is shown, never any part of it.
+ * where to get one. Only whether a key exists is shown, never any part of it. `mode` is set on
+ * hosted only: on Carl's AI a saved key waits until the workspace switches to its own key.
  */
-export function keyRows(keys: ModelKeysHome, isAdmin: boolean, ownKeyMode = false): HomeSection {
+export function keyRows(
+  keys: ModelKeysHome,
+  isAdmin: boolean,
+  mode?: AiModeHome["mode"],
+): HomeSection {
   const canSave = isAdmin && keys.storage;
+  const ownKeyMode = mode === "own";
+  const savedText =
+    mode === "credits" ? "saved, not in use until you switch to your own key" : "saved";
   const stored = keys.providers.filter(({ status }) => status === "stored").length;
   return [
     ...keys.providers.flatMap(({ provider, status }) => {
@@ -67,7 +75,7 @@ export function keyRows(keys: ModelKeysHome, isAdmin: boolean, ownKeyMode = fals
           section(
             canSave && last
               ? `*${name}:* saved\nSwitch to Carl's AI first to remove your last key.`
-              : `*${name}:* saved`,
+              : `*${name}:* ${savedText}`,
           ),
           ...(canSave
             ? [
