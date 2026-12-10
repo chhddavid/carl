@@ -4,11 +4,18 @@ import { connectionsAction, connectionsPage } from "../../src/connections.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/connections.js";
 
-/** Logos the site already ships. Other services get a lettered tile. */
+/** Each service's logo. A custom server, or a service without one here, gets a lettered tile. */
 const logos: Partial<Record<string, string>> = {
   linear: "/assets/logos/linear.svg",
-  github: "/assets/logos/github.svg",
   tavily: "/assets/logos/tavily.svg",
+  github: "/assets/logos/github.svg",
+  notion: "/assets/logos/notion.svg",
+  stripe: "/assets/logos/stripe.svg",
+  atlassian: "/assets/logos/atlassian.svg",
+  sentry: "/assets/logos/sentry.svg",
+  posthog: "/assets/logos/posthog.svg",
+  granola: "/assets/logos/granola.png",
+  intercom: "/assets/logos/intercom.svg",
 };
 
 const statusText = {
