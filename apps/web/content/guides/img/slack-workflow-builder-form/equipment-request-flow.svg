@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="526" viewBox="0 0 1000 526" role="img" aria-labelledby="title desc">
+  <title id="title">Equipment request flow in Slack</title>
+  <desc id="desc">Open the link in Slack, submit the equipment form, then post mapped answers to the IT intake channel. From there, IT makes the decision. An optional confirmation can go back to the requester after the queue write.</desc>
+  <rect x="1" y="1" width="998" height="524" rx="23" fill="#f3f8f6" stroke="#c7d9d3" stroke-width="2"/>
+  <g font-family="Inter, system-ui, sans-serif">
+    <text x="42" y="47" fill="#32675e" font-size="15" font-weight="700" letter-spacing="2">WORKED EXAMPLE</text>
+    <text x="42" y="89" fill="#193633" font-size="34" font-weight="750">Where one equipment request goes</text>
+    <text x="43" y="121" fill="#435a56" font-size="17">The requester starts it in Slack. IT owns what happens after it arrives.</text>
+
+    <g fill="#34736b">
+      <path d="M312 217h42v-6l12 8-12 8v-6h-42z"/>
+      <path d="M640 217h42v-6l12 8-12 8v-6h-42z"/>
+      <path d="M826 296h4v22h6l-8 12-8-12h6z"/>
+    </g>
+    <g fill="#695a79">
+      <path d="M795 296h4v17h-10v-4h6z"/>
+      <path d="M506 309h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h11v4h-11zm18 0h7v4h-7z"/>
+      <path d="M499 309v4h-6v5h6l-8 12-8-12h6v-9z"/>
+    </g>
+
+    <g>
+      <rect x="42" y="151" width="264" height="141" rx="14" fill="#fff" stroke="#adc8be" stroke-width="2"/>
+      <circle cx="70" cy="181" r="13" fill="#e1f3eb"/>
+      <text x="70" y="186" fill="#20564d" font-size="14" font-weight="750" text-anchor="middle">1</text>
+      <text x="92" y="186" fill="#32675e" font-size="13" font-weight="700" letter-spacing=".8">REQUESTER</text>
+      <text x="60" y="225" fill="#193633" font-size="22" font-weight="750">Open the link</text>
+      <text x="60" y="254" fill="#435a56" font-size="16">Start from the link in Slack.</text>
+    </g>
+
+    <g>
+      <rect x="368" y="151" width="266" height="141" rx="14" fill="#fff" stroke="#adc8be" stroke-width="2"/>
+      <circle cx="396" cy="181" r="13" fill="#e1f3eb"/>
+      <text x="396" y="186" fill="#20564d" font-size="14" font-weight="750" text-anchor="middle">2</text>
+      <text x="418" y="186" fill="#32675e" font-size="13" font-weight="700" letter-spacing=".8">REQUESTER</text>
+      <text x="386" y="225" fill="#193633" font-size="22" font-weight="750">Submit the form</text>
+      <text x="386" y="254" fill="#435a56" font-size="16">Item, date, purpose, impact</text>
+    </g>
+
+    <g>
+      <rect x="696" y="151" width="262" height="141" rx="14" fill="#e2f1e9" stroke="#659c8e" stroke-width="2"/>
+      <circle cx="724" cy="181" r="13" fill="#c6e7d8"/>
+      <text x="724" y="186" fill="#20564d" font-size="14" font-weight="750" text-anchor="middle">3</text>
+      <text x="746" y="186" fill="#32675e" font-size="13" font-weight="700" letter-spacing=".8">WORKFLOW</text>
+      <text x="714" y="225" fill="#193633" font-size="22" font-weight="750">Post to #it-intake</text>
+      <text x="714" y="254" fill="#435a56" font-size="16">Variables carry the answers.</text>
+    </g>
+
+    <g>
+      <rect x="368" y="331" width="266" height="122" rx="14" fill="#f6f0fa" stroke="#bcabc8" stroke-width="2"/>
+      <text x="386" y="358" fill="#644f72" font-size="13" font-weight="700" letter-spacing=".8">OPTIONAL RECEIPT</text>
+      <text x="386" y="390" fill="#272038" font-size="20" font-weight="750">Confirm to requester</text>
+      <text x="386" y="419" fill="#584961" font-size="15">Say received, not approved.</text>
+    </g>
+
+    <g>
+      <rect x="696" y="331" width="262" height="122" rx="14" fill="#fff" stroke="#adc8be" stroke-width="2"/>
+      <text x="714" y="358" fill="#32675e" font-size="13" font-weight="700" letter-spacing=".8">IT REVIEWER</text>
+      <text x="714" y="390" fill="#193633" font-size="20" font-weight="750">Take the next action</text>
+      <text x="714" y="419" fill="#435a56" font-size="15">Claim, fulfill, or link a duplicate.</text>
+    </g>
+
+    <text x="43" y="490" fill="#435a56" font-size="16">Publish the link where people ask. Send the answers where reviewers work.</text>
+  </g>
+</svg>

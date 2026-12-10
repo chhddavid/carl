@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 510" role="img" aria-labelledby="title desc">
+  <title id="title">Two test paths for one CSV export issue</title>
+  <desc id="desc">Control A sends a reply from Slack to Linear, a reply from Linear to Slack, and a closure notice to Slack. Control B adds a Slack message link to Linear, but later replies and closure do not cross between apps.</desc>
+  <rect x="1" y="1" width="758" height="508" rx="25" fill="#f7f7ff" stroke="#dcdcf0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#20213a">
+    <text x="36" y="50" fill="#4c4a9f" font-size="16" font-weight="700" letter-spacing="1.5">PILOT TEST</text>
+    <text x="36" y="88" font-size="31" font-weight="750">Two Slack reports, one Linear issue</text>
+    <rect x="35" y="115" width="690" height="228" rx="16" fill="#ecebff" stroke="#a5a2ea"/>
+    <text x="56" y="147" font-size="21" font-weight="750">Control A · Create with thread sync</text>
+    <rect x="56" y="164" width="117" height="39" rx="8" fill="#fff"/>
+    <rect x="587" y="164" width="117" height="39" rx="8" fill="#fff"/>
+    <text x="114" y="190" font-size="18" text-anchor="middle" font-weight="700">Slack</text>
+    <text x="645" y="190" font-size="18" text-anchor="middle" font-weight="700">Linear</text>
+    <line x1="114" y1="237" x2="634" y2="237" stroke="#5a52b8" stroke-width="2.5"/>
+    <line x1="126" y1="276" x2="645" y2="276" stroke="#5a52b8" stroke-width="2.5"/>
+    <line x1="126" y1="315" x2="645" y2="315" stroke="#5a52b8" stroke-width="2.5"/>
+    <polygon points="634,231 644,237 634,243" fill="#5a52b8"/>
+    <polygon points="126,270 116,276 126,282" fill="#5a52b8"/>
+    <polygon points="126,309 116,315 126,321" fill="#5a52b8"/>
+    <g font-size="16" text-anchor="middle" fill="#353070" font-weight="650">
+      <text x="380" y="228">Reporter adds expected final day</text>
+      <text x="380" y="267">Engineer confirms reproduction</text>
+      <text x="380" y="306">Issue completion notice</text>
+    </g>
+    <rect x="35" y="362" width="690" height="116" rx="16" fill="#fff" stroke="#bfc1d8"/>
+    <text x="56" y="394" font-size="21" font-weight="750">Control B · Attach a permalink</text>
+    <text x="56" y="430" font-size="18">Slack message link</text>
+    <line x1="224" y1="424" x2="349" y2="424" stroke="#5a52b8" stroke-width="2.5"/>
+    <polygon points="349,418 359,424 349,430" fill="#5a52b8"/>
+    <text x="381" y="430" font-size="18">Same Linear issue</text>
+    <text x="56" y="455" font-size="16" fill="#4b5373">No reply mirroring. No closure notice to the second thread.</text>
+  </g>
+</svg>

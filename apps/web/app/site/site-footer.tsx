@@ -1,7 +1,12 @@
 import { REPO_URL } from "../site.js";
 import { AddToSlack } from "./add-to-slack.js";
 
-export function SiteFooter() {
+interface FooterGuide {
+  readonly slug: string;
+  readonly label: string;
+}
+
+export function SiteFooter({ guides = [] }: { readonly guides?: readonly FooterGuide[] }) {
   return (
     <footer className="footer">
       <div className="foot-inner">
@@ -26,6 +31,17 @@ export function SiteFooter() {
             <a href={REPO_URL}>github</a> <a href="/start.md">self-host guide</a>{" "}
             <a href={`${REPO_URL}/blob/main/LICENSE`}>licence</a>
           </nav>
+          {guides.length > 0 && (
+            <nav className="foot-links" aria-label="Guides">
+              <p className="foot-h">guides</p>
+              {guides.map(({ slug, label }) => (
+                <a key={slug} href={`/guides/${slug}`}>
+                  {label}
+                </a>
+              ))}{" "}
+              <a href="/guides">all guides</a>
+            </nav>
+          )}
           <nav className="foot-links" aria-label="Help and legal">
             <p className="foot-h">help</p>
             <a href="/support">support</a> <a href="/security">security</a>{" "}

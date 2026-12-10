@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 428" role="img" aria-labelledby="title desc">
+  <title id="title">Choose what to compare with Viktor</title>
+  <desc id="desc">If the agent must run in your own Cloudflare account, start with Carl. If you want managed agents and shared usage, try Tasklet or Runbear. If the task matters more than hosting, compare Claude Tag for code, Dust for knowledge and Lindy for inbox and calendar. Use Viktor as the control.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1l9 4-9 4z" fill="#59647b"/></marker></defs>
+  <rect x="1" y="1" width="758" height="426" rx="25" fill="#f7f8fc" stroke="#d7dce8" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#18243a">
+    <text x="36" y="45" font-size="25" font-weight="700">What needs to change about Viktor?</text>
+    <g fill="none" stroke="#59647b" stroke-width="2.5" marker-end="url(#arrow)">
+      <path d="M292 114h46"/><path d="M292 205h46"/><path d="M292 303h46"/>
+    </g>
+    <g stroke="#d7dce8" stroke-width="1.5" fill="#fff">
+      <rect x="36" y="79" width="256" height="70" rx="13"/>
+      <rect x="36" y="170" width="256" height="70" rx="13"/>
+      <rect x="36" y="261" width="256" height="85" rx="13"/>
+    </g>
+    <rect x="343" y="79" width="381" height="70" rx="13" fill="#e6edf9"/>
+    <rect x="343" y="170" width="381" height="70" rx="13" fill="#e1f1ed"/>
+    <rect x="343" y="261" width="381" height="85" rx="13" fill="#f6ecd9"/>
+    <g font-size="19" font-weight="700">
+      <text x="52" y="109">Hosting</text><text x="360" y="109">Carl</text>
+      <text x="52" y="200">Shared usage</text><text x="360" y="200">Tasklet or Runbear</text>
+      <text x="52" y="293">The job itself</text><text x="360" y="293">Claude Tag, Dust, or Lindy</text>
+    </g>
+    <g font-size="15" fill="#394960">
+      <text x="52" y="132">Operate the agent yourself</text><text x="360" y="132">Your Cloudflare account and model key</text>
+      <text x="52" y="223">Use a managed service</text><text x="360" y="223">Check trigger support and plan minimums</text>
+      <text x="52" y="316">Choose for a specific workflow</text><text x="360" y="316">Code, company knowledge, or</text><text x="360" y="334">inbox and calendar, respectively</text>
+    </g>
+    <path d="M36 367h688" stroke="#d7dce8" stroke-width="1.5"/>
+    <text x="36" y="397" font-size="17" font-weight="650">Keep Viktor as the control. Use the same task and access.</text>
+  </g>
+</svg>

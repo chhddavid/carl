@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="368" viewBox="0 0 900 368" role="img" aria-labelledby="title description">
+  <title id="title">Which events reach the failed invoice Slack channel?</title>
+  <desc id="description">A sandbox invoice payment failure matches the Stripe trigger and reaches the test channel. A paid invoice and a failed non-invoice payment do not match and do not reach the channel.</desc>
+  <rect x="1" y="1" width="898" height="366" rx="20" fill="#f3f5fc" stroke="#d7dded" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="28" y="38" fill="#403788" font-size="13" font-weight="750" letter-spacing="2">STRIPE SANDBOX · ROUTING TEST</text>
+    <text x="28" y="69" fill="#19243c" font-size="27" font-weight="750">Only the invoice failure should post</text>
+    <g fill="#455571" font-size="12" font-weight="750" letter-spacing="1.25">
+      <text x="30" y="109">STRIPE EVENT</text>
+      <text x="355" y="109">WORKFLOW</text>
+      <text x="667" y="109">SLACK RESULT</text>
+    </g>
+    <g stroke-width="2">
+      <rect x="28" y="121" width="254" height="64" rx="11" fill="#fff" stroke="#c4bafb"/>
+      <rect x="354" y="121" width="237" height="64" rx="11" fill="#e9e3ff" stroke="#c4bafb"/>
+      <rect x="666" y="121" width="206" height="64" rx="11" fill="#e0f7ef" stroke="#96d7c2"/>
+      <rect x="28" y="209" width="254" height="49" rx="11" fill="#fff" stroke="#d7dded"/>
+      <rect x="28" y="275" width="254" height="49" rx="11" fill="#fff" stroke="#d7dded"/>
+      <rect x="354" y="209" width="237" height="115" rx="11" fill="#fff" stroke="#d7dded"/>
+      <rect x="666" y="209" width="206" height="115" rx="11" fill="#fff" stroke="#d7dded"/>
+    </g>
+    <line x1="290" y1="153" x2="340" y2="153" stroke="#5147b3" stroke-width="2.5"/>
+    <line x1="599" y1="153" x2="651" y2="153" stroke="#5147b3" stroke-width="2.5"/>
+    <polygon points="340,148 349,153 340,158" fill="#5147b3"/>
+    <polygon points="651,148 660,153 651,158" fill="#5147b3"/>
+    <line x1="290" y1="234" x2="340" y2="234" stroke="#67768e" stroke-width="2.5" stroke-dasharray="4 4"/>
+    <line x1="290" y1="300" x2="340" y2="300" stroke="#67768e" stroke-width="2.5" stroke-dasharray="4 4"/>
+    <line x1="599" y1="267" x2="651" y2="267" stroke="#67768e" stroke-width="2.5" stroke-dasharray="4 4"/>
+    <polygon points="340,229 349,234 340,239" fill="#67768e"/>
+    <polygon points="340,295 349,300 340,305" fill="#67768e"/>
+    <polygon points="651,262 660,267 651,272" fill="#67768e"/>
+    <g fill="#19243c" font-size="16" font-weight="700">
+      <text x="44" y="148">Invoice payment fails</text>
+      <text x="370" y="148">Trigger matches</text>
+      <text x="682" y="148">Alert arrives</text>
+      <text x="44" y="239">Invoice is paid</text>
+      <text x="44" y="305">Non-invoice payment fails</text>
+      <text x="370" y="262">Trigger does not match</text>
+      <text x="682" y="262">No failure alert</text>
+    </g>
+    <g fill="#455571" font-size="13">
+      <text x="44" y="168" font-family="monospace">invoice.payment_failed</text>
+      <text x="370" y="168">Send Slack Notification</text>
+      <text x="682" y="168">#billing-alerts-test</text>
+      <text x="370" y="283">No workflow run</text>
+      <text x="682" y="283">Channel stays quiet</text>
+    </g>
+  </g>
+</svg>

@@ -1,11 +1,14 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { reactRouter } from "@react-router/dev/vite";
 import { defineConfig } from "vite";
+import { guidesPlugin } from "./build/guides/plugin.js";
 
 export default defineConfig({
   build: {
-    // Keep fonts on the same origin as the page so the CSP allows them.
-    assetsInlineLimit: (filePath) => (/\.woff2?$/.test(filePath) ? false : undefined),
+    // Keep fonts on the same origin as the page so the CSP allows them. Guide figures and share
+    // cards stay files too: share cards need a URL, and figures load lazily.
+    assetsInlineLimit: (filePath) =>
+      /\.woff2?$/.test(filePath) || filePath.includes("/content/guides/") ? false : undefined,
   },
   plugins: [
     cloudflare({
@@ -15,5 +18,6 @@ export default defineConfig({
       persistState: { path: "../../.wrangler/state" },
     }),
     reactRouter(),
+    guidesPlugin(),
   ],
 });

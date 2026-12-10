@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="468" viewBox="0 0 1000 468" role="img" aria-labelledby="title description">
+  <title id="title">Choose the connection by where the question starts</title>
+  <desc id="description">An external AI client calls Slack MCP over Streamable HTTP. Application code calls Slack's Real-time Search API. Slackbot or another agent in Slack can instead call an external provider over MCP.</desc>
+  <rect x="1" y="1" width="998" height="466" rx="24" fill="#f8f6fd" stroke="#ded5ee"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#23173d">
+    <text x="40" y="54" font-size="29" font-weight="750">Where does the question start?</text>
+    <text x="40" y="84" font-size="16" fill="#5d5270">The arrows show who calls whom. The answer comes back to the caller.</text>
+    <g fill="#fff" stroke="#dcd1eb">
+      <rect x="40" y="120" width="308" height="83" rx="13"/><rect x="646" y="120" width="314" height="83" rx="13"/>
+      <rect x="40" y="227" width="308" height="83" rx="13"/><rect x="646" y="227" width="314" height="83" rx="13"/>
+      <rect x="40" y="334" width="308" height="83" rx="13"/><rect x="646" y="334" width="314" height="83" rx="13"/>
+    </g>
+    <g fill="#f1e9fd" stroke="#dcd1eb"><rect x="646" y="120" width="314" height="83" rx="13"/></g>
+    <g font-size="20" font-weight="700">
+      <text x="57" y="154">External AI client</text><text x="663" y="154">Slack MCP server</text>
+      <text x="57" y="261">Your application code</text><text x="663" y="261">Slack Real-time Search API</text>
+      <text x="57" y="368">Agent inside Slack</text><text x="663" y="368">External MCP server</text>
+    </g>
+    <g font-size="15" fill="#5d5270">
+      <text x="57" y="180">An agent needs a Slack source</text><text x="663" y="180">Slack hosts the tools and data</text>
+      <text x="57" y="287">Your code controls the lookup</text><text x="663" y="287">Slack returns search results</text>
+      <text x="57" y="394">A Slack user needs outside data</text><text x="663" y="394">The provider supplies the tools</text>
+    </g>
+    <g text-anchor="middle" font-size="15" fill="#50348f" font-weight="700">
+      <text x="497" y="150">MCP over Streamable HTTP</text><text x="497" y="257">Slack API request</text><text x="497" y="364">MCP tool request</text>
+    </g>
+    <g stroke="#6040a8" stroke-width="2.5">
+      <path d="M365 167 H625"/><path d="M365 274 H625"/><path d="M365 381 H625"/>
+    </g>
+    <path d="M618 162 L628 167 L618 172 Z M618 269 L628 274 L618 279 Z M618 376 L628 381 L618 386 Z" fill="#6040a8"/>
+  </g>
+</svg>

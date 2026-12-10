@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 478" role="img" aria-labelledby="title desc">
+  <title id="title">Three checks for a Google Drive link in Slack</title>
+  <desc id="desc">The Slack app must be installed, the sender must link their work Google account for previews and alerts, and the recipient must independently have permission in Drive.</desc>
+  <rect x="1" y="1" width="758" height="476" rx="26" fill="#f3f5ef" stroke="#ccd4cb" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="44" y="48" font-size="17" font-weight="700" letter-spacing="2" fill="#2c624b">SETUP DIAGNOSTIC</text>
+    <text x="44" y="86" font-size="30" font-weight="750" fill="#162e27">Check three different layers</text>
+    <path d="M75 143v267" stroke="#90a99c" stroke-width="3" stroke-dasharray="5 6" fill="none"/>
+    <g>
+      <rect x="44" y="112" width="672" height="94" rx="14" fill="#fff" stroke="#cdd8cf"/>
+      <circle cx="75" cy="158" r="18" fill="#2c624b"/>
+      <text x="75" y="164" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">1</text>
+      <text x="111" y="152" font-size="23" font-weight="700" fill="#162e27">Slack workspace</text>
+      <text x="111" y="179" font-size="18" fill="#39544a">Is the native app installed in the right workspace?</text>
+    </g>
+    <g>
+      <rect x="44" y="221" width="672" height="94" rx="14" fill="#fff" stroke="#cdd8cf"/>
+      <circle cx="75" cy="267" r="18" fill="#2c624b"/>
+      <text x="75" y="273" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">2</text>
+      <text x="111" y="261" font-size="23" font-weight="700" fill="#162e27">Sender's Google account</text>
+      <text x="111" y="288" font-size="18" fill="#39544a">Is the work account linked for previews and alerts?</text>
+    </g>
+    <g>
+      <rect x="44" y="330" width="672" height="94" rx="14" fill="#e1efe4" stroke="#acc7b2"/>
+      <circle cx="75" cy="376" r="18" fill="#2c624b"/>
+      <text x="75" y="382" text-anchor="middle" fill="#fff" font-size="16" font-weight="700">3</text>
+      <text x="111" y="370" font-size="23" font-weight="700" fill="#162e27">Recipient's Drive access</text>
+      <text x="111" y="397" font-size="18" fill="#39544a">Can the intended account open and use this specific file?</text>
+    </g>
+    <text x="44" y="453" font-size="17" font-weight="650" fill="#2c624b">An installed app and a visible preview do not establish file access.</text>
+  </g>
+</svg>

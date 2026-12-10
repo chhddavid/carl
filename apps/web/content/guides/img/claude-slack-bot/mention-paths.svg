@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="432" viewBox="0 0 920 432" role="img" aria-labelledby="title desc">
+  <title id="title">Two ways to run Claude in a Slack channel</title>
+  <desc id="desc">The Slack mention starts a request. Claude Tag uses the organization’s setup and channel access and bills channel work to that organization. Carl uses the operator’s Worker and Anthropic API key, so the operator’s Claude Console pays for model calls.</desc>
+  <rect x="1" y="1" width="918" height="430" rx="28" fill="#f3f5f4" stroke="#cdd6d3" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="44" y="51" fill="#345b50" font-size="16" font-weight="700" letter-spacing="2">SLACK BOT SETUP</text>
+    <text x="44" y="90" fill="#152824" font-size="30" font-weight="750">Same Slack mention, different account</text>
+    <rect x="346" y="118" width="228" height="42" rx="21" fill="#263e36"/>
+    <text x="460" y="145" text-anchor="middle" fill="#fff" font-size="18" font-weight="650">Mention the bot in Slack</text>
+    <path d="M459 160h2v17h213v11h5l-6 7-6-7h5v-9H248v9h5l-6 7-6-7h5v-11h213z" fill="#667786"/>
+    <rect x="44" y="203" width="406" height="183" rx="19" fill="#fdf9f0" stroke="#d8c29a"/>
+    <rect x="470" y="203" width="406" height="183" rx="19" fill="#f1faf6" stroke="#9ebfb3"/>
+    <text x="66" y="237" fill="#684711" font-size="21" font-weight="750">Claude Tag</text>
+    <text x="492" y="237" fill="#174d3c" font-size="21" font-weight="750">Self-hosted Carl</text>
+    <text x="66" y="270" fill="#253b33" font-size="17">Uses the Claude organization’s settings</text>
+    <text x="492" y="270" fill="#253b33" font-size="17">Uses your Worker and Claude API key</text>
+    <path d="M66 288h362m64 0h362" stroke="#bac8c0"/>
+    <text x="66" y="314" fill="#684711" font-size="13" font-weight="750" letter-spacing="1.4">CHANNEL WORK</text>
+    <text x="492" y="314" fill="#174d3c" font-size="13" font-weight="750" letter-spacing="1.4">MODEL CALLS</text>
+    <text x="66" y="345" fill="#152824" font-size="21" font-weight="700">Claude organization pays</text>
+    <text x="492" y="345" fill="#152824" font-size="21" font-weight="700">Your Claude Console pays</text>
+    <text x="44" y="412" fill="#3c544d" font-size="14">Scope shown: shared Slack channel work, not 1-to-1 Claude DMs.</text>
+  </g>
+</svg>

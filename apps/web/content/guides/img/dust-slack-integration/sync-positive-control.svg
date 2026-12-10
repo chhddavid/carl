@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Check the history boundary</title><desc id="desc">A before-invite fixture and an after-invite fixture distinguish Data Sync coverage. With live tools off, verify only the later marker is found.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Check the history boundary</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">Run both cases with the optional live Slack tools off</text>
+<rect x="35.0" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">Before invite</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">Post the first human-written</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">fixture before the sync bot</text>
+<text x="51.0" y="275" font-size="17" fill="#294a41">joins.</text>
+<path d="M329.3333333333333 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="354.3333333333333" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="370.3333333333333" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="370.3333333333333" y="201" font-size="21" font-weight="750" fill="#102824">After invite</text>
+<text x="370.3333333333333" y="231" font-size="17" fill="#294a41">Post another fixture after</text>
+<text x="370.3333333333333" y="253" font-size="17" fill="#294a41">inviting and selecting the</text>
+<text x="370.3333333333333" y="275" font-size="17" fill="#294a41">channel.</text>
+<path d="M648.6666666666666 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="673.6666666666666" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="689.6666666666666" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="689.6666666666666" y="201" font-size="21" font-weight="750" fill="#102824">Fresh lookup</text>
+<text x="689.6666666666666" y="231" font-size="17" fill="#294a41">Ask for both titles. Confirm</text>
+<text x="689.6666666666666" y="253" font-size="17" fill="#294a41">only the later marker</text>
+<text x="689.6666666666666" y="275" font-size="17" fill="#294a41">returns.</text>
+</g></svg>

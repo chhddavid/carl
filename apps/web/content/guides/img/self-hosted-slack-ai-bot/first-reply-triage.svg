@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="544" viewBox="0 0 760 544" role="img" aria-labelledby="title description">
+  <title id="title">Find the first failing step</title>
+  <desc id="description">If Slack does not verify the URL, check the deployed HTTPS events route and signing secret. If a mention never appears in Worker logs, check app installation, app mention events and channel membership. If the job reaches the queue but processing fails, check the consumer, dead-letter queue, model and spend limits. If processing succeeds but the reply fails, check the bot installation and posting access.</desc>
+  <rect x="1" y="1" width="758" height="542" rx="22" fill="#fbfcfa" stroke="#dbe4dd" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="30" y="36" font-size="13" font-weight="700" letter-spacing="2" fill="#22745c">FIRST REPLY TRIAGE</text>
+    <text x="30" y="69" font-size="27" font-weight="750" fill="#182c27">Find the first failing step</text>
+    <text x="30" y="94" font-size="15" fill="#344b44">Go down when the check passes. Go right when it fails.</text>
+    <g fill="#eaf5ee" stroke="#b3d4c2">
+      <rect x="30" y="116" width="295" height="65" rx="11"/>
+      <rect x="30" y="208" width="295" height="65" rx="11"/>
+      <rect x="30" y="300" width="295" height="65" rx="11"/>
+      <rect x="30" y="392" width="295" height="65" rx="11"/>
+    </g>
+    <g fill="#fbf0e2" stroke="#e9ceae">
+      <rect x="383" y="116" width="347" height="65" rx="11"/>
+      <rect x="383" y="208" width="347" height="65" rx="11"/>
+      <rect x="383" y="300" width="347" height="65" rx="11"/>
+      <rect x="383" y="392" width="347" height="65" rx="11"/>
+    </g>
+    <path d="M176 184H178V202H176Z M176 276H178V294H176Z M176 368H178V386H176Z M176 460H178V477H176Z" fill="#22745c"/>
+    <path d="M328 147H376V149H328Z M328 239H376V241H328Z M328 331H376V333H328Z M328 423H376V425H328Z" fill="#a45723"/>
+    <path d="M173 198L177 206L181 198Z M173 290L177 298L181 290Z M173 382L177 390L181 382Z M173 473L177 481L181 473Z" fill="#22745c"/>
+    <path d="M373 144L381 148L373 152Z M373 236L381 240L373 244Z M373 328L381 332L373 336Z M373 420L381 424L373 428Z" fill="#a45723"/>
+    <g font-size="17" font-weight="650" fill="#182c27">
+      <text x="46" y="155">Did Slack verify the URL?</text>
+      <text x="46" y="247">Did the mention reach the Worker?</text>
+      <text x="46" y="339">Did the queued work finish?</text>
+      <text x="46" y="431">Did the thread get a reply?</text>
+    </g>
+    <g font-size="16" fill="#683e21">
+      <text x="400" y="143">Check the event URL and the Slack app's</text>
+      <text x="400" y="164">signing secret.</text>
+      <text x="400" y="235">Check the app install, the mention event</text>
+      <text x="400" y="256">subscription, and channel membership.</text>
+      <text x="400" y="327">Check the consumer and dead-letter queue.</text>
+      <text x="400" y="348">Check the model and both spend limits.</text>
+      <text x="400" y="419">Check the Slack posting error, bot token</text>
+      <text x="400" y="440">identity, and permissions.</text>
+    </g>
+    <rect x="30" y="483" width="295" height="38" rx="9" fill="#22634f"/>
+    <text x="46" y="507" font-size="15" font-weight="650" fill="#ffffff">Pass · Compare with the fixture.</text>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="422" viewBox="0 0 880 422" role="img" aria-labelledby="title desc">
+  <title id="title">Where Carl sends connector results</title>
+  <desc id="desc">Private connection results go to the owner's DM. For a workspace connection used in a channel, the channel's members can see the reply. The original prompt remains visible wherever it was sent.</desc>
+  <rect x="1" y="1" width="878" height="420" rx="25" fill="#f7f5ff" stroke="#dcd7f0" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#201b39">
+    <text x="30" y="45" font-size="25" font-weight="750">Where Carl sends the answer</text>
+    <text x="30" y="74" font-size="15" fill="#514a6a">Same issue lookup, different connection and reply audience.</text>
+    <g font-size="13" font-weight="750" letter-spacing="1.3" fill="#514a6a">
+      <text x="49" y="116">WHO CAN ASK</text>
+      <text x="339" y="116">WHICH CONNECTION</text>
+      <text x="629" y="116">WHO SEES IT</text>
+    </g>
+    <rect x="30" y="133" width="820" height="92" rx="15" fill="#ffffff" stroke="#dcd7f0"/>
+    <rect x="30" y="240" width="820" height="92" rx="15" fill="#ffffff" stroke="#dcd7f0"/>
+    <rect x="610" y="133" width="240" height="92" rx="15" fill="#e9e1ff" stroke="#dcd7f0"/>
+    <rect x="610" y="240" width="240" height="92" rx="15" fill="#e9e1ff" stroke="#dcd7f0"/>
+    <g font-size="18" font-weight="730">
+      <text x="49" y="169">Connection owner</text>
+      <text x="339" y="169">Private connection</text>
+      <text x="629" y="169">Owner in DM</text>
+      <text x="49" y="276">Full workspace member</text>
+      <text x="339" y="276">Workspace connection</text>
+      <text x="629" y="276">Channel members</text>
+    </g>
+    <g font-size="14" fill="#514a6a">
+      <text x="49" y="195">The Slack account that set it up</text>
+      <text x="339" y="195">Uses its configured grant</text>
+      <text x="629" y="195">Private source result</text>
+      <text x="49" y="302">Asking in an approved channel</text>
+      <text x="339" y="302">Uses its configured grant</text>
+      <text x="629" y="302">If Carl replies in the channel</text>
+    </g>
+    <g fill="none" stroke="#7457b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#7457b8" stroke-width="2" fill="none" d="M294 179 H310 M304 174 L310 179 L304 184 M580 179 H596 M590 174 L596 179 L590 184"/>
+      <path stroke="#7457b8" stroke-width="2" fill="none" d="M294 286 H310 M304 281 L310 286 L304 291 M580 286 H596 M590 281 L596 286 L590 291"/>
+    </g>
+    <rect x="30" y="352" width="820" height="42" rx="10" fill="#e9e1ff"/>
+    <text x="47" y="378" font-size="15" font-weight="650">The original prompt stays where it was sent. Use a DM if the question is sensitive.</text>
+  </g>
+</svg>

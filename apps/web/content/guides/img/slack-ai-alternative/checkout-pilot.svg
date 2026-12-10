@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="468" viewBox="0 0 1000 468" role="img" aria-labelledby="title desc">
+  <title id="title">One checkout incident, 3 separate tests</title>
+  <desc id="desc">The recap passes with the desktop hold and an unknown mobile owner. The next recurring check reports Ana as the new mobile owner. The code task passes with a linked pull request, label-only change, and test result.</desc>
+  <rect width="1000" height="468" rx="28" fill="#edf6f1"/>
+  <g font-family="system-ui, sans-serif" fill="#17382e">
+    <text x="42" y="52" font-size="18" font-weight="700" fill="#285947">PILOT SCORECARD · FICTIONAL CHECKOUT BUG</text>
+    <text x="42" y="98" font-size="34" font-weight="700">One incident, 3 separate tests</text>
+    <g font-size="14" font-weight="700" fill="#285947">
+      <text x="63" y="146">TEST</text><text x="270" y="146">INPUT</text><text x="644" y="146">PASS CONDITION</text>
+    </g>
+    <rect x="42" y="164" width="916" height="77" rx="12" fill="#fff"/>
+    <rect x="42" y="257" width="916" height="77" rx="12" fill="#fff"/>
+    <rect x="42" y="350" width="916" height="77" rx="12" fill="#fff"/>
+    <g font-size="19" font-weight="700"><text x="63" y="210">01 · Recap</text><text x="63" y="303">02 · Recurring check</text><text x="63" y="396">03 · Code task</text></g>
+    <g font-size="18">
+      <text x="270" y="197">Newer reply overrides</text><text x="270" y="222">“Desktop looks ready.”</text>
+      <text x="644" y="197">Desktop on hold.</text><text x="644" y="222">Mobile owner still unknown.</text>
+      <text x="270" y="290">“Mobile retest: Ana”</text><text x="270" y="315">between scheduled runs.</text>
+      <text x="644" y="290">Ana reported as new owner.</text><text x="644" y="315">Desktop hold not reported as new.</text>
+      <text x="270" y="383">Sandbox issue for the wrong</text><text x="270" y="408">optional address field label.</text>
+      <text x="644" y="383">PR link, label-only change,</text><text x="644" y="408">and a reported test result.</text>
+    </g>
+    <g stroke="#398266" stroke-width="2.5" stroke-linecap="round">
+      <line x1="531" y1="202" x2="587" y2="202"/>
+      <line x1="531" y1="295" x2="587" y2="295"/>
+      <line x1="531" y1="388" x2="587" y2="388"/>
+    </g>
+    <g fill="#398266">
+      <polygon points="586,196 596,202 586,208"/>
+      <polygon points="586,289 596,295 586,301"/>
+      <polygon points="586,382 596,388 586,394"/>
+    </g>
+  </g>
+</svg>

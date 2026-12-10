@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="304" viewBox="0 0 760 304" role="img" aria-labelledby="title description">
+  <title id="title">Trace one event through three checkpoints</title>
+  <desc id="description">For the synthetic event DEMO-101, first check the HTTP result at the sender, then the Slack workflow run and step details around the same time, and finally the channel for exactly one correct alert.</desc>
+  <rect x="1" y="1" width="758" height="302" rx="20" fill="#f2f7f5" stroke="#d0e0d9"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="28" y="44" fill="#173a33" font-size="25" font-weight="700">Trace one event through three checkpoints</text>
+    <rect x="28" y="64" width="104" height="26" rx="13" fill="#234b41"/>
+    <text x="80" y="82" fill="#f5fff9" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" text-anchor="middle">DEMO-101</text>
+    <text x="145" y="82" fill="#36594e" font-size="14">Correlate the run by send time and the alert by event ID.</text>
+    <g stroke="#b2cabf">
+      <rect x="28" y="108" width="208" height="134" rx="11" fill="#fff"/>
+      <rect x="276" y="108" width="208" height="134" rx="11" fill="#fff"/>
+      <rect x="524" y="108" width="208" height="134" rx="11" fill="#dbede3"/>
+    </g>
+    <path d="M243 173h20v-4l7 5-7 5v-4h-20z M491 173h20v-4l7 5-7 5v-4h-20z" fill="#426359"/>
+    <g fill="#295c4e" font-size="12" font-weight="700" letter-spacing="1.2">
+      <text x="45" y="133">01 / SENDER</text><text x="293" y="133">02 / RUN</text><text x="541" y="133">03 / CHANNEL</text>
+    </g>
+    <g fill="#173a33" font-size="17" font-weight="700">
+      <text x="45" y="163">HTTP result</text><text x="293" y="163">Step details</text><text x="541" y="163">Visible alert</text>
+    </g>
+    <g fill="#36594e" font-size="13">
+      <text x="45" y="191">Status, time, attempt</text><text x="45" y="214">Was the POST accepted?</text>
+      <text x="293" y="191">Completed, waiting, error</text><text x="293" y="214">Where did the run stop?</text>
+      <text x="541" y="191">Event ID, service, link</text><text x="541" y="214">Is there exactly one?</text>
+    </g>
+    <text x="29" y="278" fill="#36594e" font-size="14">A successful request is not proof that the final step ran.</text>
+  </g>
+</svg>

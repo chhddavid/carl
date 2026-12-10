@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
+  <title id="title">From thread messages to a reviewable handoff</title>
+  <desc id="desc">Three arrows connect the Friday proposal to an unconfirmed launch date, Luis's approval to the CSV decision, and Maya's checklist offer to the owner and missing due date.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4.5L0 9Z" fill="#405676"/></marker>
+    <style>
+      text{font-family:system-ui,-apple-system,Segoe UI,sans-serif;fill:#172946}
+      .head{font-size:27px;font-weight:750}.sub{font-size:15px;fill:#435574}
+      .label{font-size:13px;font-weight:750;letter-spacing:1.1px;fill:#355476}
+      .name{font-size:17px;font-weight:750}.detail{font-size:15px;fill:#293d5d}
+    </style>
+  </defs>
+  <rect x="1" y="1" width="758" height="418" rx="20" fill="#f3f6fb" stroke="#b8c8db"/>
+  <text x="26" y="45" class="head">A handoff is only as good as its evidence</text>
+  <text x="26" y="71" class="sub">Fictional export migration thread. Follow each claim back to a message.</text>
+  <text x="26" y="111" class="label">SOURCE MESSAGES</text>
+  <text x="401" y="111" class="label">REVIEWABLE HANDOFF</text>
+  <g stroke="#b8c8db" fill="#fff">
+    <rect x="26" y="126" width="304" height="73" rx="11"/>
+    <rect x="26" y="212" width="304" height="73" rx="11"/>
+    <rect x="26" y="298" width="304" height="73" rx="11"/>
+  </g>
+  <g stroke="#b8c8db">
+    <rect x="401" y="126" width="332" height="73" rx="11" fill="#fff5df"/>
+    <rect x="401" y="212" width="332" height="73" rx="11" fill="#e1f4eb"/>
+    <rect x="401" y="298" width="332" height="73" rx="11" fill="#e9f1fc"/>
+  </g>
+  <g stroke="#405676" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M340 162H390"/><path d="M340 248H390"/><path d="M340 334H390"/>
+  </g>
+  <g class="name">
+    <text x="42" y="155">1. Maya proposes Friday</text><text x="417" y="155">Launch date is unconfirmed</text>
+    <text x="42" y="241">2. Luis approves CSV</text><text x="417" y="241">Decision: use CSV</text>
+    <text x="42" y="327">3. Maya volunteers</text><text x="417" y="327">Maya owns the checklist</text>
+  </g>
+  <g class="detail">
+    <text x="42" y="179">A suggestion, not a commitment</text><text x="417" y="179">Check messages 1 and 2.</text>
+    <text x="42" y="265">The format is final. Timing isn't.</text><text x="417" y="265">Check message 2.</text>
+    <text x="42" y="351">She offers to draft the checklist.</text><text x="417" y="351">Due date unknown. Check message 3.</text>
+  </g>
+  <text x="26" y="398" class="sub">Review rule: a date mentioned in the thread is not necessarily a deadline.</text>
+</svg>

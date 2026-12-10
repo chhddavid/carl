@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="437" viewBox="0 0 1000 437" role="img" aria-labelledby="title desc">
+  <title id="title">Choose by the output</title>
+  <desc id="desc">The result determines the tool to test first. For a recap use built-in Slack AI. For a recurring update test Slackbot Tasks. For a pull request compare coding agents and the place the team reviews the work.</desc>
+  <rect width="1000" height="437" rx="28" fill="#f3f0f7"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="42" y="52" font-size="18" font-weight="700" fill="#534663">SLACK AI DECISION GUIDE</text>
+    <rect x="283" y="80" width="434" height="71" rx="18" fill="#2c1f3a"/>
+    <text x="500" y="124" text-anchor="middle" font-size="26" font-weight="650" fill="#fff">What result do you need?</text>
+    <g stroke="#6a6471" stroke-width="2.5">
+      <line x1="500" y1="151" x2="500" y2="206"/>
+      <line x1="183" y1="182" x2="817" y2="182"/>
+      <line x1="183" y1="182" x2="183" y2="206"/>
+      <line x1="817" y1="182" x2="817" y2="206"/>
+    </g>
+    <g fill="#6a6471">
+      <polygon points="177,205 189,205 183,215"/>
+      <polygon points="494,205 506,205 500,215"/>
+      <polygon points="811,205 823,205 817,215"/>
+    </g>
+    <g text-anchor="middle" fill="#2c1f3a">
+      <rect x="42" y="222" width="282" height="154" rx="16" fill="#fff"/>
+      <text x="183" y="261" font-size="21" font-weight="700">A thread recap</text>
+      <text x="183" y="297" font-size="19">Use built-in Slack AI.</text>
+      <text x="183" y="330" font-size="16" fill="#51485a">Check the latest decision.</text>
+      <rect x="359" y="222" width="282" height="154" rx="16" fill="#fff"/>
+      <text x="500" y="261" font-size="21" font-weight="700">A fresh recurring update</text>
+      <text x="500" y="297" font-size="19">Test Slackbot Tasks.</text>
+      <text x="500" y="330" font-size="16" fill="#51485a">Watch the first actual run.</text>
+      <rect x="676" y="222" width="282" height="154" rx="16" fill="#fff"/>
+      <text x="817" y="261" font-size="21" font-weight="700">A reviewable PR</text>
+      <text x="817" y="297" font-size="19">Compare coding agents.</text>
+      <text x="817" y="330" font-size="16" fill="#51485a">Check where the result lands.</text>
+    </g>
+    <text x="42" y="412" font-size="17" fill="#51485a">Same words on a schedule? Start with a fixed reminder instead.</text>
+  </g>
+</svg>

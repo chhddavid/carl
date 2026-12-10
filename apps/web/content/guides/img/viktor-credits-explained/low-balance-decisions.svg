@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="345" viewBox="0 0 760 345" role="img" aria-labelledby="title description">
+  <title id="title">When Viktor's automatic billing controls act</title>
+  <desc id="description">An eligible auto top-up acts below a chosen threshold. Auto-upgrade acts when credits run out. With both off, work can pause until a manual purchase or renewal.</desc>
+  <rect x="1" y="1" width="758" height="343" rx="18" fill="#f3f8f6" stroke="#c7dcd4" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#133a34">
+    <text x="34" y="43" font-size="26" font-weight="750">When the billing controls act</text>
+    <text x="35" y="69" font-size="16">Check both switches before you rely on continuous runs.</text>
+    <rect x="35" y="90" width="251" height="66" rx="10" fill="#d8ebe4"/>
+    <rect x="320" y="90" width="405" height="66" rx="10" fill="#fff" stroke="#c7dcd4"/>
+    <text x="50" y="117" font-weight="700" font-size="18">Below your threshold</text>
+    <text x="50" y="140" font-size="15">Auto top-ups enabled</text>
+    <text x="337" y="117" font-weight="700" font-size="18">Buy a refill pack</text>
+    <text x="337" y="140" font-size="15">Subject to the top-up limit and payment status</text>
+    <rect x="35" y="171" width="251" height="66" rx="10" fill="#d8ebe4"/>
+    <rect x="320" y="171" width="405" height="66" rx="10" fill="#fff" stroke="#c7dcd4"/>
+    <text x="50" y="198" font-weight="700" font-size="18">Out of credits</text>
+    <text x="50" y="221" font-size="15">Auto-upgrade enabled</text>
+    <text x="337" y="198" font-weight="700" font-size="18">Move up a plan</text>
+    <text x="337" y="221" font-size="15">At the largest tier, add credits instead</text>
+    <rect x="35" y="252" width="251" height="66" rx="10" fill="#d8ebe4"/>
+    <rect x="320" y="252" width="405" height="66" rx="10" fill="#fff" stroke="#c7dcd4"/>
+    <text x="50" y="279" font-weight="700" font-size="18">Out of credits</text>
+    <text x="50" y="302" font-size="15">Both automatic settings off</text>
+    <text x="337" y="279" font-weight="700" font-size="18">Work can pause</text>
+    <text x="337" y="302" font-size="15">Add credits manually or wait for renewal</text>
+    <path d="M293 123h20m-7-6 7 6-7 6M293 204h20m-7-6 7 6-7 6M293 285h20m-7-6 7 6-7 6" stroke="#197761" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
