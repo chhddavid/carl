@@ -599,10 +599,6 @@
   letter-spacing: -0.04em;
 }
 
-/* job switch, above the thread */
-.cost-receipt .cr-toggle.cr-jobs {
-  margin: 0 0 16px;
-}
 .cost-receipt .cr-row-est span:last-child {
   font-weight: 500;
   color: var(--cr-ink);

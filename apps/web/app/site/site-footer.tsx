@@ -49,10 +49,7 @@ export function SiteFooter({ guides = [] }: { readonly guides?: readonly FooterG
           </nav>
         </div>
       </div>
-      <p className="foot-note">
-        carl is free and open source. sample threads and numbers are illustrative. viktor facts
-        checked 9 december 2026.
-      </p>
+      <p className="foot-note">carl is free and open source.</p>
     </footer>
   );
 }

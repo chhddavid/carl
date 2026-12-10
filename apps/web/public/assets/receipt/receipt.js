@@ -15,7 +15,7 @@
   // Viktor figures come only from their own published pages, the same ones the homepage cites
   // (viktor.com/pricing, viktor.com/academy/credits-and-billing): $2.50 per 1,000 credits, the team
   // plan is 40,000 credits for $100 a month, and complex workflows use 500 to 1,500 credits. Their
-  // guide puts "complex research" with the large tasks, so both jobs land in that range.
+  // example for that size is a website change, ready to review, which matches the bug fix.
   // Viktor does not publish its margin, so the model cost is our estimate: price / (1 + margin),
   // for a margin of 50% to 150%.
   var VIKTOR = { from: 40000, low: 500, high: 1500, perK: 2.5, marginLow: 0.5, marginHigh: 1.5 };
@@ -35,7 +35,7 @@
   // A generic credit plan for the hosted and own key tabs.
   var CREDITS_FROM = 1000;
 
-  // The two jobs the receipt can show. server = coding server time at cost, 0 when the job never
+  // The job the receipt shows. server = coding server time at cost, 0 when the job never
   // starts one. burn = credits a typical credit plan takes for it.
   var JOBS = {
     bug: {
@@ -48,21 +48,6 @@
       burn: 250,
       what: "fix a bug, open a pull request",
       vTask: "complex workflow",
-      vSubK: "their example",
-      vSub: "a website change, ready to review",
-    },
-    research: {
-      req: '<span class="cr-at">@carl</span> research what our 3 closest competitors charge. cite sources.',
-      steps: ["searching the web", "reading 8 pages", "posted a summary with 8 sources"],
-      tokIn: 96000,
-      tokOut: 3200,
-      tokText: "96,000 in / 3,200 out",
-      server: 0,
-      burn: 500,
-      what: "research with sources",
-      vTask: "complex research",
-      vSubK: "their guide",
-      vSub: "a large task",
     },
   };
 
@@ -85,9 +70,8 @@
     burnEnd: 5400,
     hid1: 5600,
     hid2: 6000,
-    hid3: 6300,
-    shrug: 6600,
-    final: 6900,
+    shrug: 6300,
+    final: 6600,
     fadeOut: 10900,
     loop: 11900,
   };
@@ -118,10 +102,6 @@
     '<p class="cr-kicker">one task, two ways to pay</p>' +
     '<p class="cr-title">the receipt carl posts after every task, next to a typical credit bill.</p>' +
     "</div>" +
-    '<div class="cr-toggle cr-jobs" role="group" aria-label="pick a job">' +
-    '<button type="button" data-job="bug" aria-pressed="true">fix a bug</button>' +
-    '<button type="button" data-job="research" aria-pressed="false">research with sources</button>' +
-    "</div>" +
     '<div class="cr-task">' +
     '<div class="cr-msg">' +
     '<span class="cr-av cr-av-r">R</span>' +
@@ -147,7 +127,7 @@
     '<p class="cr-col-h" data-m="carl"><img src="' +
     SPRITE_CARL +
     '" alt="" width="16" height="17">carl receipt, in the thread</p>' +
-    '<p class="cr-col-h" data-m="viktor">viktor, this task: their own estimate</p>' +
+    '<p class="cr-col-h" data-m="viktor">viktor, this task</p>' +
     '<div class="cr-paper">' +
     // carl receipt
     '<p class="cr-row cr-anim" data-m="carl" data-t="model"><span>model</span><span>claude sonnet</span></p>' +
@@ -157,7 +137,6 @@
     '<p class="cr-row cr-row-fee cr-anim" data-m="carl" data-t="fee"><span>carl fee<b class="cr-fee-badge" data-v="pct">20%</b></span><span data-v="fee">$0.000</span></p>' +
     // viktor, their own published estimate
     '<p class="cr-row cr-anim" data-m="viktor" data-t="model"><span>task</span><span data-v="vtask">complex workflow</span></p>' +
-    '<p class="cr-row cr-row-sub cr-row-wrap cr-anim" data-m="viktor" data-t="tokens"><span data-v="vsubk">their example</span><span data-v="vsub">a website change, ready to review</span></p>' +
     '<p class="cr-row cr-row-cost cr-anim" data-m="viktor" data-t="cost"><span>credits</span><span>' +
     fmt(VIKTOR.low) +
     " to " +
@@ -167,10 +146,9 @@
     '<p class="cr-row cr-row-est cr-anim" data-m="viktor" data-t="fee"><span>ai model cost</span><span>est. ' +
     V_MODEL +
     "</span></p>" +
-    '<p class="cr-row cr-row-sub cr-row-wrap cr-anim" data-m="viktor" data-t="fee"><span></span><span>if viktor\'s margin is 50% to 150%</span></p>' +
     '<div class="cr-rule cr-anim" data-t="rule"></div>' +
     '<p class="cr-row cr-row-total cr-anim" data-t="total"><span>total</span><span class="cr-total" data-v="total">$0.09</span></p>' +
-    '<p class="cr-note cr-anim" data-t="note" data-v="note"></p>' +
+    '<p class="cr-note cr-anim" data-m="carl" data-t="note" data-v="note"></p>' +
     "</div>" +
     "</div>" +
     '<div class="cr-col">' +
@@ -189,18 +167,12 @@
     '<p class="cr-hid cr-anim" data-m="carl" data-t="hid2"><span>price per credit</span><span>not shown' +
     Q +
     "</span></p>" +
-    '<p class="cr-hid cr-hid-known cr-anim" data-m="viktor" data-t="hid1"><span>their estimate</span><span>' +
-    fmt(VIKTOR.low) +
-    " to " +
-    fmt(VIKTOR.high) +
-    " credits</span></p>" +
-    '<p class="cr-hid cr-hid-known cr-anim" data-m="viktor" data-t="hid2"><span>price per credit</span><span>$2.50 per 1,000</span></p>' +
-    '<p class="cr-hid cr-hid-known cr-anim" data-m="viktor" data-t="hid3"><span>ai model cost, est.</span><span>' +
+    '<p class="cr-hid cr-hid-known cr-anim" data-m="viktor" data-t="hid1"><span>price per credit</span><span>$2.50 per 1,000</span></p>' +
+    '<p class="cr-hid cr-hid-known cr-anim" data-m="viktor" data-t="hid2"><span>ai model cost, est.</span><span>' +
     V_MODEL +
     "</span></p>" +
     "</div>" +
     '<p class="cr-shrug cr-anim" data-m="carl" data-t="shrug">you see a number go down. not what the task cost.</p>' +
-    '<p class="cr-shrug cr-anim" data-m="viktor" data-t="shrug">viktor does not publish an exact cost per task, so this is their own estimate.</p>' +
     "</div>" +
     "</div>" +
     "</div>" +
@@ -226,7 +198,6 @@
       req = q("[data-req]"),
       cols = q(".cr-cols");
     var modeButtons = root.querySelectorAll("[data-mode]");
-    var jobButtons = root.querySelectorAll("[data-job]");
 
     var mode = "hosted";
     var job = "bug";
@@ -242,7 +213,7 @@
     function rate() {
       return mode === "own" ? 0 : 0.2;
     }
-    // the "carl, this task" card under the receipt follows the picked job
+    // the "carl, this task" card under the receipt shows the same total
     function syncCompare() {
       var el = document.querySelector("[data-vs-carl]");
       if (el) el.textContent = money(hostedTotal(), 3);
@@ -260,7 +231,7 @@
       var text;
       if (mode === "viktor") {
         text =
-          "Viktor, the same task, their own estimate: a " +
+          "Viktor, the same task: a " +
           J.vTask +
           ", " +
           fmt(VIKTOR.low) +
@@ -270,7 +241,7 @@
           V_TOTAL +
           ". AI model cost estimated at " +
           V_MODEL +
-          " if Viktor's margin is 50% to 150%. Source: viktor.com/pricing and viktor.com/academy/credits-and-billing.";
+          ".";
       } else if (mode === "own") {
         text =
           "Carl receipt, your own AI key: model Claude Sonnet, " +
@@ -331,13 +302,11 @@
       // hosted: (model + server) x 1.2. own key: model cost goes to your provider, server included, $0 on top.
       var total = own ? COST : (COST + SERVER) * (1 + r);
       v.total.textContent = viktor ? V_TOTAL : money(total, 3);
-      v.note.textContent = viktor
-        ? "viktor's own estimate at $2.50 per 1,000 credits. from viktor.com/pricing and viktor.com/academy/credits-and-billing. viktor's margin is not public: the model cost is the price / (1 + margin), for a margin of 50% to 150%."
-        : own
-          ? "your own key: the model cost goes to your ai provider." +
-            (SERVER ? " server time is included." : "") +
-            " carl adds $0 on top."
-          : "total = (model + server) x 1.2, on every task. no markup hidden inside.";
+      v.note.textContent = own
+        ? "your own key: the model cost goes to your ai provider." +
+          (SERVER ? " server time is included." : "") +
+          " carl adds $0 on top."
+        : "total = (model + server) x 1.2, on every task. no markup hidden inside.";
 
       // credits
       var from = viktor ? VIKTOR.from : CREDITS_FROM,
@@ -351,18 +320,13 @@
       root.setAttribute("data-fade", t >= T.fadeOut ? "out" : "in");
     }
 
-    // per job text that does not animate
+    // job text that does not animate
     function setJob(j) {
       job = j;
       var J = cur();
-      jobButtons.forEach(function (b) {
-        b.setAttribute("aria-pressed", b.getAttribute("data-job") === j ? "true" : "false");
-      });
       req.innerHTML = J.req;
       v.tok.textContent = J.tokText;
       v.vtask.textContent = J.vTask;
-      v.vsubk.textContent = J.vSubK;
-      v.vsub.textContent = J.vSub;
       syncCompare();
     }
 
@@ -410,7 +374,7 @@
       raf = 0;
     }
 
-    // replay from: the receipt for a new tab, the whole job for a new job
+    // reprint the receipt in the new tab
     function after(from) {
       setSr();
       if (reduce) {
@@ -425,12 +389,6 @@
       btn.addEventListener("click", function () {
         setMode(btn.getAttribute("data-mode"));
         after(T.done);
-      });
-    });
-    jobButtons.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setJob(btn.getAttribute("data-job"));
-        after(0);
       });
     });
     // toggles stay usable for keyboard and screen reader users even though the visual is aria-hidden
