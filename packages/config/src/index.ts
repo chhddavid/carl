@@ -5,7 +5,10 @@ import { z } from "zod";
 const mode = z.enum(["selfhost", "hosted"]).default("selfhost");
 export type CarlMode = z.output<typeof mode>;
 
-export const MINIMUM_TOP_UP = usd(5);
+/** The hosted plan: one price per workspace per month, all of it granted as included credits. */
+export const PLAN_PRICE = usd(39);
+export const PLAN_INCLUDED_CREDITS = usd(39);
+export const MINIMUM_TOP_UP = usd(10);
 export const MAXIMUM_TOP_UP = usd(500);
 export const CREDIT_PACKS = Object.freeze([usd(10), usd(25), usd(50)]);
 
@@ -17,6 +20,8 @@ export function isValidTopUp(amount: bigint | number): boolean {
   );
 }
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
+export const DEFAULT_BYOK_SANDBOX_DAILY_CAP = 50;
+export const DEFAULT_BYOK_TOOL_DAILY_CAP = 100;
 export const SLACK_ACK_BUDGET_MS = 3_000;
 
 // source: https://stripe.com/pricing (US domestic cards).
@@ -198,6 +203,16 @@ const agentEnv = z.intersection(
         // OpenAI-compatible base URL, for example an Azure OpenAI v1 endpoint.
         OPENAI_BASE_URL: optionalHttpsUrl,
         CARL_WEB_URL: optionalHttpsUrl,
+        // Coding server jobs a workspace on its own AI key may start per UTC day.
+        // Epoch milliseconds when the plan launched. Workspaces installed earlier keep working on
+        // their credits for 30 days after it. Unset means no grace.
+        PLAN_LAUNCH_AT: z.preprocess(
+          (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+          envInteger(0, 10_000_000_000_000).optional(),
+        ),
+        BYOK_SANDBOX_DAILY_CAP: envInteger(1, 10_000).default(DEFAULT_BYOK_SANDBOX_DAILY_CAP),
+        // Paid tool calls (web search and the like) a workspace on its own key may make per UTC day.
+        BYOK_TOOL_DAILY_CAP: envInteger(1, 100_000).default(DEFAULT_BYOK_TOOL_DAILY_CAP),
       }),
     ]),
     z
@@ -255,6 +270,27 @@ const agentEnv = z.intersection(
 const stripeEnv = z.object({
   STRIPE_SECRET_KEY: secret,
   STRIPE_WEBHOOK_SECRET: secret,
+  // The $39 plan can be billed on its own Stripe account. With both set, the plan (subscription
+  // Checkout, invoices, subscription events, plan refunds and disputes, the Customer portal) runs
+  // on that account and its webhook endpoint is /webhooks/stripe-plan; STRIPE_SECRET_KEY and
+  // STRIPE_WEBHOOK_SECRET then serve credits only. With neither, one account serves both.
+  STRIPE_PLAN_SECRET_KEY: optionalSecret,
+  STRIPE_PLAN_WEBHOOK_SECRET: optionalSecret,
+  // The monthly plan's Stripe Price. Without it the plan cannot be bought.
+  STRIPE_PLAN_PRICE_ID: optionalSecret.pipe(
+    z
+      .string()
+      .regex(/^price_\w+$/)
+      .optional(),
+  ),
+  // The Customer portal configuration that only allows cancelling at period end. Without it
+  // Stripe's default portal configuration is used.
+  STRIPE_PLAN_PORTAL_CONFIG_ID: optionalSecret.pipe(
+    z
+      .string()
+      .regex(/^bpc_\w+$/)
+      .optional(),
+  ),
   CARL_FEE_BPS: feeBps,
 });
 

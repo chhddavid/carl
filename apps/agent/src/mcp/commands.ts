@@ -2,8 +2,9 @@ import {
   commandUsage,
   connectionAction,
   connectionId,
+  findMcpPreset,
   mcpActor,
-  mcpPreset,
+  mcpPresetWords,
   toolAccess,
 } from "@carl/core";
 import type { InboundMessage } from "@carl/core";
@@ -16,7 +17,7 @@ const target = z
   .max(2_048)
   .refine(
     (value) =>
-      mcpPreset.safeParse(value.toLowerCase()).success ||
+      findMcpPreset(value) !== undefined ||
       (/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?=[:/]|$))/i.test(value) &&
         URL.canParse(value)),
   );
@@ -42,7 +43,7 @@ export const commandRequest = z.object({
 export const commandHelp = `Use \`${commandUsage.connect}\` to set up a connection. Use \`${commandUsage.connections}\` to find an ID for \`${commandUsage.manageConnection}\`. For custom tools, use \`${commandUsage.toolAccess}\`.`;
 
 const reserved = new Set([
-  ...mcpPreset.options,
+  ...mcpPresetWords,
   "github",
   "api",
   "app",

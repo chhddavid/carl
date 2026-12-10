@@ -1,10 +1,16 @@
 import type { LanguageModelUsage } from "ai";
-import type { BillingGate, DeferredStoppedCharge, Reservation } from "../billing.js";
+import type { BillingGate, DeferredStoppedCharge, Reservation, TokenCount } from "../billing.js";
 import type { Logger } from "../log.js";
 import type { ModelSpec, PriceQuote, StoppedUsageResolver } from "../model.js";
 import { upstreamFields } from "./task-helpers.js";
 
 const encoder = new TextEncoder();
+
+/** The tokens a provider reported, when it reported both counts. */
+export function tokenCount(usage: LanguageModelUsage | undefined): TokenCount | undefined {
+  if (usage?.inputTokens === undefined || usage.outputTokens === undefined) return;
+  return { input: usage.inputTokens, output: usage.outputTokens };
+}
 
 export interface StoppedBilling {
   readonly billing: BillingGate;
@@ -53,7 +59,7 @@ export class StoppedSpend {
       }
     };
     const complete = quoteUsage(usage);
-    if (complete !== undefined) return billing.settle(id, complete);
+    if (complete !== undefined) return billing.settle(id, complete, tokenCount(usage));
 
     const reported = await this.resolver?.resolve();
     if (reported && "usage" in reported) {
@@ -65,7 +71,7 @@ export class StoppedSpend {
             carlQuoteMicroUsd: actual,
           });
         }
-        return billing.settle(id, actual);
+        return billing.settle(id, actual, tokenCount(reported.usage));
       }
     }
 

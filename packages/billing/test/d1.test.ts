@@ -19,6 +19,7 @@ import {
   D1LedgerRepository,
   HostedBillingGate,
   handleStripeWebhook,
+  orgActivity,
   orgLedger,
   orgSpendSinceTopUp,
 } from "../src/index.js";
@@ -317,4 +318,297 @@ it("measures spend since the latest top-up for one organization only", async () 
     open: 33,
     base: 1_089,
   });
+});
+
+const cycleEntry = (kind: "topup" | "grant", amount: number, key: string): LedgerEntry => ({
+  kind,
+  amount: microUsd(amount),
+  idempotencyKey: key,
+  createdAt: 1,
+});
+const reserveEntry = (id: string, amount: number) => ({
+  kind: "reserve" as const,
+  reservationId: reservationId.parse(id),
+  memberId: request.memberId,
+  taskId: request.taskId,
+  spendKind: "model" as const,
+  priceTableVersion: "test",
+  amount: microUsd(amount),
+  idempotencyKey: `reserve:${id}`,
+  createdAt: 2,
+});
+const closeEntry = (kind: "settle" | "release", id: string, amount: number): LedgerEntry => ({
+  ...reserveEntry(id, amount),
+  kind,
+  idempotencyKey: `terminal:${id}`,
+});
+const buckets = async (account: OrgId) => {
+  const { included, purchased, total } = await ledger.balances(account);
+  return [included, purchased, total];
+};
+
+it("spends included credits first and returns unused credits to the bucket they came from", async () => {
+  const account = await seed("buckets-order", 50);
+  await ledger.append(account, cycleEntry("grant", 30, "grant:1"));
+  expect(await buckets(account)).toEqual([30, 50, 80]);
+  expect(await ledger.balance(account)).toBe(80);
+
+  await ledger.append(account, reserveEntry("a", 40));
+  expect(await buckets(account)).toEqual([0, 40, 40]);
+  await ledger.append(account, closeEntry("settle", "a", 25));
+  // 25 charged from the included credits; 5 included and 10 purchased go back.
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+
+  await ledger.append(account, reserveEntry("b", 55));
+  expect(await buckets(account)).toEqual([0, 0, 0]);
+  await ledger.append(account, closeEntry("release", "b", 0));
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+  await expect(ledger.append(account, reserveEntry("c", 56))).rejects.toThrow(
+    InsufficientFundsError,
+  );
+  expect(await buckets(account)).toEqual([5, 50, 55]);
+});
+
+it("takes refunds from purchased credits only and rejects expire through append", async () => {
+  const account = await seed("buckets-refund", 10);
+  await ledger.append(account, cycleEntry("grant", 5, "grant:1"));
+  const refund = (amount: number, key: string): LedgerEntry => ({
+    kind: "refund",
+    amount: microUsd(amount),
+    idempotencyKey: key,
+    createdAt: 3,
+  });
+  await expect(ledger.append(account, refund(11, "r1"))).rejects.toThrow(InsufficientFundsError);
+  await ledger.append(account, refund(10, "r2"));
+  expect(await buckets(account)).toEqual([5, 0, 5]);
+  await expect(ledger.append(account, { ...refund(5, "e1"), kind: "expire" })).rejects.toThrow(
+    ValidationError,
+  );
+});
+
+it("renews included credits once per invoice: wipes what is left, then grants", async () => {
+  const account = await seed("buckets-renew", 20);
+  const renewal = { eventId: "evt_i1", invoiceId: "in_1", amount: microUsd(39), createdAt: 5 };
+  await ledger.renewIncluded(account, renewal);
+  expect(await buckets(account)).toEqual([39, 20, 59]);
+  await ledger.append(account, reserveEntry("r", 10));
+  await ledger.append(account, closeEntry("settle", "r", 4));
+  expect(await buckets(account)).toEqual([35, 20, 55]);
+
+  // The same event, or the same invoice under another event, changes nothing.
+  await ledger.renewIncluded(account, renewal);
+  await ledger.renewIncluded(account, { ...renewal, eventId: "evt_i1_again" });
+  expect(await buckets(account)).toEqual([35, 20, 55]);
+
+  await ledger.renewIncluded(account, {
+    ...renewal,
+    eventId: "evt_i2",
+    invoiceId: "in_2",
+    createdAt: 6,
+  });
+  expect(await buckets(account)).toEqual([39, 20, 59]);
+  const rows = await ledger.entries(account, {});
+  expect(rows.filter(({ kind }) => kind === "expire").map(({ amount }) => amount)).toEqual([0, 35]);
+  expect(rows.filter(({ kind }) => kind === "grant").map(({ amount }) => amount)).toEqual([39, 39]);
+});
+
+it("forfeits the unused included credits of a hold that outlives its cycle", async () => {
+  const account = await seed("buckets-forfeit", 10);
+  await ledger.append(account, cycleEntry("grant", 30, "grant:1"));
+  await ledger.append(account, reserveEntry("slow", 35));
+  expect(await buckets(account)).toEqual([0, 5, 5]);
+  await ledger.renewIncluded(account, {
+    eventId: "evt_f",
+    invoiceId: "in_f",
+    amount: microUsd(39),
+    createdAt: 6,
+  });
+  expect(await buckets(account)).toEqual([39, 5, 44]);
+  // 10 is charged (included first). The 20 unused included credits expired; purchased returns.
+  await ledger.append(account, closeEntry("settle", "slow", 10));
+  expect(await buckets(account)).toEqual([39, 10, 49]);
+});
+
+it("keeps both bucket CHECK constraints in the database", async () => {
+  const account = await seed("buckets-check", 10);
+  await expect(
+    env.DB.prepare("UPDATE balances SET included_micro_usd = -1 WHERE org_id = ?")
+      .bind(account)
+      .run(),
+  ).rejects.toThrow(/balances_included_non_negative/);
+  await expect(
+    env.DB.prepare("UPDATE balances SET purchased_micro_usd = -1 WHERE org_id = ?")
+      .bind(account)
+      .run(),
+  ).rejects.toThrow(/balances_non_negative/);
+});
+
+it("reads empty buckets for an org with no balance row", async () => {
+  const account = await seed("buckets-empty");
+  expect(await buckets(account)).toEqual([0, 0, 0]);
+});
+
+const usageRow = (
+  account: OrgId,
+  suffix: string,
+  kind: "reserve" | "settle",
+  spendKind: "model" | "sandbox" | "tool",
+  amount: number,
+  taskName: string,
+  at: number,
+  who = "member",
+): LedgerEntry => ({
+  kind,
+  reservationId: reservationId.parse(`res-${account}-${suffix}`),
+  memberId: memberId.parse(who),
+  taskId: taskId.parse(taskName),
+  spendKind,
+  priceTableVersion: "test",
+  amount: microUsd(amount),
+  idempotencyKey: `${kind}:${account}:${suffix}`,
+  createdAt: at,
+});
+
+it("shows one receipt per task beside top-ups, never repeating a task across pages", async () => {
+  const account = await seed("activity", 1_000_000);
+  const rows = [
+    usageRow(account, "a", "reserve", "model", 130_000, "task-a", 1_000),
+    usageRow(account, "a", "settle", "model", 120_000, "task-a", 1_001),
+    usageRow(account, "b", "reserve", "sandbox", 70_000, "task-a", 1_002),
+    usageRow(account, "b", "settle", "sandbox", 60_000, "task-a", 1_003),
+    usageRow(account, "c", "reserve", "model", 50_000, "task-open", 2_000),
+  ];
+  for (const row of rows) await ledger.append(account, row);
+  for (const kind of ["grant", "refund"] as const) {
+    await ledger.append(account, {
+      kind,
+      amount: microUsd(100),
+      idempotencyKey: `${kind}-activity`,
+      createdAt: 500,
+    });
+  }
+  const db = createDb(env.DB);
+  const first = await orgActivity(db, account, { limit: 3, feeBps: 2000 });
+  expect(first.items.map(({ type }) => type)).toEqual(["task"]);
+  const cursor = first.older;
+  if (!cursor) throw new Error("Expected an older page");
+  const second = await orgActivity(db, account, { limit: 10, before: cursor, feeBps: 2000 });
+  expect(second.items.map(({ type }) => type)).toEqual(expect.arrayContaining(["grant", "refund"]));
+  expect(second.items.map(({ type }) => type)).not.toContain("task");
+  const [task] = first.items;
+  expect(task).toMatchObject({
+    type: "task",
+    receipt: { model: 100_000, sandbox: 50_000, fee: 30_000, total: 180_000 },
+  });
+  expect(first.items.concat(second.items).filter(({ type }) => type === "task")).toHaveLength(1);
+});
+
+it("counts coding server jobs since a time and reads one task's rows or a member's latest tasks", async () => {
+  const account = await seed("receipts", 1_000_000);
+  const other = await seed("receipts-other", 1_000_000);
+  const rows = [
+    usageRow(account, "a", "reserve", "model", 120, "task-a", 1_000),
+    usageRow(account, "a", "settle", "model", 100, "task-a", 1_001),
+    usageRow(account, "b", "reserve", "sandbox", 60, "task-a", 1_002),
+    usageRow(account, "b", "settle", "sandbox", 60, "task-a", 1_003),
+    usageRow(account, "c", "reserve", "model", 50, "task-b", 2_000),
+    usageRow(account, "c", "settle", "model", 40, "task-b", 2_001),
+    usageRow(account, "d", "reserve", "model", 50, "task-c", 3_000, "someone"),
+    usageRow(account, "d", "settle", "model", 40, "task-c", 3_001, "someone"),
+    // Channel learning is spend no member asked for.
+    usageRow(account, "e", "reserve", "model", 50, "knowledge:learn", 4_000),
+    usageRow(account, "e", "settle", "model", 40, "knowledge:learn", 4_001),
+    // Reserved but not settled yet.
+    usageRow(account, "f", "reserve", "model", 50, "task-open", 5_000),
+  ];
+  for (const row of rows) await ledger.append(account, row);
+  await ledger.append(other, usageRow(other, "x", "reserve", "sandbox", 60, "task-a", 1_500));
+
+  expect(await ledger.spendCountSince(account, "sandbox", 0)).toBe(1);
+  expect(await ledger.spendCountSince(account, "sandbox", 1_003)).toBe(0);
+  expect(await ledger.spendCountSince(other, "sandbox", 0)).toBe(1);
+  expect(await ledger.spendCountSince(orgId.parse("nobody"), "sandbox", 0)).toBe(0);
+
+  const task = await ledger.taskEntries(account, taskId.parse("task-a"));
+  expect(task.map(({ idempotencyKey }) => idempotencyKey)).toEqual([
+    `reserve:${account}:a`,
+    `settle:${account}:a`,
+    `reserve:${account}:b`,
+    `settle:${account}:b`,
+  ]);
+
+  const recent = await ledger.recentTaskEntries(account, memberId.parse("member"), 10);
+  const tasks = [...new Set(recent.map((row) => ("taskId" in row ? row.taskId : "")))];
+  expect(tasks.toSorted()).toEqual(["task-a", "task-b"]);
+  const latest = await ledger.recentTaskEntries(account, memberId.parse("member"), 1);
+  expect(new Set(latest.map((row) => ("taskId" in row ? row.taskId : "")))).toEqual(
+    new Set(["task-b"]),
+  );
+  expect(await ledger.recentTaskEntries(account, memberId.parse("nobody"), 5)).toEqual([]);
+});
+
+it("holds and settles at zero on the workspace's own key, with no balance", async () => {
+  const account = await seed("own-key-zero");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 1, toolDailyCap: 1, serverTimeFree: true },
+  });
+  const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
+  await gate.settle(model.id, microUsd(4_000));
+  const sandbox = await gate.reserve({ ...request, kind: "sandbox", maxCost: microUsd(900) });
+  await gate.release(sandbox.id);
+  expect(await ledger.balance(account)).toBe(0);
+  // One job was reserved today, and the cap is one.
+  await expect(gate.reserve({ ...request, kind: "sandbox" })).rejects.toThrow("Daily limit");
+  expect(await ledger.taskEntries(account, request.taskId)).toHaveLength(4);
+});
+
+it("keeps the tokens of each own-key model call for the task's receipt", async () => {
+  const account = await seed("own-key-tokens");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 1, toolDailyCap: 1, serverTimeFree: true },
+  });
+  const call = { ...request, taskId: taskId.parse("task-tokens"), maxCost: microUsd(5_000) };
+  const first = await gate.reserve(call);
+  await gate.settle(first.id, microUsd(4_000), { input: 1_200, output: 340 });
+  const second = await gate.reserve(call);
+  await gate.settle(second.id, microUsd(1_000), { input: 800, output: 60 });
+  // A call whose provider reported no usage keeps no tokens.
+  const third = await gate.reserve(call);
+  await gate.settle(third.id, microUsd(1_000));
+
+  const rows = await ledger.taskEntries(account, call.taskId);
+  const tokens = (kind: string) =>
+    rows.filter((row) => row.kind === kind).map((row) => ("tokens" in row ? row.tokens : "none"));
+  expect(tokens("reserve")).toEqual(["none", "none", "none"]);
+  expect(tokens("settle")).toEqual(
+    expect.arrayContaining([{ input: 1_200, output: 340 }, { input: 800, output: 60 }, "none"]),
+  );
+  const { items } = await orgActivity(createDb(env.DB), account, { limit: 10, feeBps: 2_000 });
+  expect(items).toMatchObject([
+    { type: "task", receipt: { ownKey: true, total: 0, tokens: { input: 2_000, output: 400 } } },
+  ]);
+});
+
+it("lets only the capped number of parallel coding jobs through on the workspace's own key", async () => {
+  const account = await seed("own-key-parallel");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 2, toolDailyCap: 2, serverTimeFree: true },
+  });
+  const starts = await Promise.allSettled(
+    Array.from({ length: 6 }, () => gate.reserve({ ...request, kind: "sandbox" })),
+  );
+  expect(starts.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+  expect(starts.filter(({ status }) => status === "rejected")).toHaveLength(4);
 });

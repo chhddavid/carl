@@ -63,6 +63,21 @@ it("reads the visitor country from Cloudflare and blocks only the UAE", () => {
   expect(isBlockedCheckoutCountry(null)).toBe(false);
 });
 
+it("ignores a visitor-set country header when Cloudflare reports an unknown country", () => {
+  for (const unknown of ["T1", "XX"]) {
+    const request = new Request("https://example.test", {
+      cf: { country: unknown },
+      headers: { "cf-ipcountry": "US" },
+    });
+    expect(requestCountry(request)).toBeNull();
+  }
+  const known = new Request("https://example.test", {
+    cf: { country: "AE" },
+    headers: { "cf-ipcountry": "US" },
+  });
+  expect(requestCountry(known)).toBe("AE");
+});
+
 it("creates a tagged credit pack session with a fresh request key and records it", async () => {
   const retrieve = customerWith(null);
   let count = 0;
@@ -85,6 +100,7 @@ it("creates a tagged credit pack session with a fresh request key and records it
       customer: checkout.customerId,
       metadata,
       client_reference_id: org,
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       payment_intent_data: {
@@ -303,24 +319,25 @@ it("takes the visitor IP from the edge only with the shared secret", () => {
   expect(forged.headers.get("cf-connecting-ip")).toBe("198.51.100.1");
 });
 
-it("refuses an unknown country before any session and records it", async () => {
-  const create = vi.spyOn(stripe.checkout.sessions, "create");
+it("lets an unknown country check out and records it as null", async () => {
   const retrieve = customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(() =>
+    Promise.resolve({
+      id: "cs_unknown",
+      url: "https://checkout.stripe.com/c/pay/unknown",
+    } as Stripe.Response<Stripe.Checkout.Session>),
+  );
   try {
     expect(
       await createCreditCheckout(stripe, db(), { ...checkout, ipCountry: null }, () => 1),
-    ).toEqual({
-      kind: "blocked",
-      reason: "unknown_country",
-    });
-    expect(create).not.toHaveBeenCalled();
-    expect(retrieve).not.toHaveBeenCalled();
+    ).toEqual({ kind: "created", url: "https://checkout.stripe.com/c/pay/unknown" });
+    expect(create).toHaveBeenCalledTimes(1);
     expect(await attempts()).toEqual([
       {
-        outcome: "blocked_unknown_country",
+        outcome: "created",
         ip_country: null,
         billing_country: null,
-        stripe_session_id: null,
+        stripe_session_id: "cs_unknown",
       },
     ]);
   } finally {
@@ -378,5 +395,43 @@ it("reuses the customer another checkout saved when Stripe reports an idempotenc
     );
   } finally {
     create.mockRestore();
+  }
+});
+
+it("refuses a declared UAE billing country before Stripe, and records a declared one otherwise", async () => {
+  const retrieve = customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(() =>
+    Promise.resolve({
+      id: "cs_declared",
+      url: "https://checkout.stripe.com/c/pay/declared",
+    } as Stripe.Response<Stripe.Checkout.Session>),
+  );
+  try {
+    expect(
+      await createCreditCheckout(stripe, db(), { ...checkout, billingCountry: "ae" }, () => 1),
+    ).toEqual({ kind: "blocked", reason: "billing_country" });
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(
+      (await createCreditCheckout(stripe, db(), { ...checkout, billingCountry: "de" }, () => 2))
+        .kind,
+    ).toBe("created");
+    expect(await attempts()).toEqual([
+      {
+        outcome: "blocked_billing_country",
+        ip_country: "US",
+        billing_country: "AE",
+        stripe_session_id: null,
+      },
+      {
+        outcome: "created",
+        ip_country: "US",
+        billing_country: "DE",
+        stripe_session_id: "cs_declared",
+      },
+    ]);
+  } finally {
+    create.mockRestore();
+    retrieve.mockRestore();
   }
 });

@@ -1,20 +1,32 @@
 import type { ModelMessage } from "ai";
 import { replyPrivately } from "../chat.js";
-import type { ChatFile, ChatPlatform, ReplyStream } from "../chat.js";
+import type { ChatPlatform, ReplyStream } from "../chat.js";
 import { commandInstruction } from "../commands.js";
-import { ModelPriceUnavailableError, NotInstalledError, ValidationError } from "../errors.js";
+import {
+  ModelPriceUnavailableError,
+  NotInstalledError,
+  ProviderBusyError,
+  ValidationError,
+} from "../errors.js";
 import type { MemberId, TaskId } from "../ids.js";
 import type { Logger } from "../log.js";
 import { ToolGate, requestApproval, resumedMessages } from "./approval.js";
+import { taskAnalysis } from "./analysis-tools.js";
 import { carlTools, carlToolsEstimate } from "./carl-tools.js";
-import { csvInstruction, deliverFiles, fileToolEstimate, fileTools } from "./file-tools.js";
+import {
+  Attachments,
+  csvInstruction,
+  deliverFiles,
+  fileToolEstimate,
+  fileTools,
+} from "./file-tools.js";
 import {
   scheduleNotesLimit,
   scheduleTools,
   scheduleToolsEstimate,
   scheduleWebhookBodyLimit,
 } from "./schedule-tools.js";
-import { estimateInput, isMemberLimit, limitMessage } from "./task-helpers.js";
+import { estimateInput, isPrivateLimit, limitMessage } from "./task-helpers.js";
 import type { ScheduledRun, TaskDependencies, TaskInput, TaskOutcome } from "./task.js";
 import { runToolLoop } from "./tool-loop.js";
 
@@ -155,6 +167,32 @@ export async function startingMessages(
 }
 
 export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<TaskOutcome> {
+  const timeout = AbortSignal.timeout(maxTime);
+  const signal = task.signal ? AbortSignal.any([timeout, task.signal]) : timeout;
+  const attachments = new Attachments();
+  const deadline = deps.clock() + maxTime;
+  const analysis = taskAnalysis(deps, { attachments, task, deadline, signal });
+  try {
+    return await runChatTask(task, deps, { signal, attachments, analysis });
+  } finally {
+    // The container goes away with the reply, so no data outlives the task that brought it.
+    await analysis.dispose();
+  }
+}
+
+async function runChatTask(
+  task: TaskInput,
+  deps: TaskDependencies,
+  {
+    signal,
+    attachments,
+    analysis,
+  }: {
+    signal: AbortSignal;
+    attachments: Attachments;
+    analysis: ReturnType<typeof taskAnalysis>;
+  },
+): Promise<TaskOutcome> {
   const { chat, logger, telemetry, clock } = deps;
   const { ref, memberId, signal: stop, commands } = task;
   // Filled in by the tool loop's callbacks.
@@ -163,15 +201,14 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     written: false,
     lastAppend: clock(),
   };
-  const timeout = AbortSignal.timeout(maxTime);
-  const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
-  const pending: ChatFile[] = [];
+  const pending = attachments.files;
   const { resume } = task;
   const gate = new ToolGate(deps.approvals !== undefined, resume?.state.readUntrusted);
   const tools = {
     ...(commands ? carlTools(commands, gate) : {}),
     ...(task.schedule ? scheduleTools(task.schedule) : {}),
-    ...fileTools(pending),
+    ...fileTools(attachments),
+    ...analysis.tools,
   };
   const progress = { stepsUsed: resume?.state.stepsUsed ?? 0 };
 
@@ -191,14 +228,18 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     stop?.throwIfAborted();
     const startedAt = clock();
     await runToolLoop(task, deps, messages, {
-      instructions: [instructions, csvInstruction, ...(commands ? [commandInstruction] : [])].join(
-        " ",
-      ),
+      instructions: [
+        instructions,
+        csvInstruction,
+        ...analysis.instructions,
+        ...(commands ? [commandInstruction] : []),
+      ].join(" "),
       tools,
       toolEstimate: [
         commands ? carlToolsEstimate : "",
         task.schedule ? scheduleToolsEstimate : "",
         fileToolEstimate,
+        analysis.estimate,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -216,7 +257,10 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
       },
       onTextDelta: append,
       // The step that asked is already settled; the task waits without a reservation.
-      complete: () => (gate.pending ? "waiting" : undefined),
+      complete: () => {
+        analysis.throwIfStopped();
+        return gate.pending ? "waiting" : undefined;
+      },
     });
     if (gate.pending) {
       // Keep what streamed and deliver the files already prepared; the approval message is next.
@@ -257,6 +301,7 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     const reason =
       message ??
       (error instanceof ModelPriceUnavailableError ||
+      error instanceof ProviderBusyError ||
       (error instanceof ValidationError && error.message === stepLimitMessage)
         ? error.message
         : failureMessage);
@@ -265,7 +310,7 @@ export async function runTask(task: TaskInput, deps: TaskDependencies): Promise<
     else if (
       message &&
       task.prompt === undefined &&
-      isMemberLimit(error) &&
+      isPrivateLimit(error) &&
       chat.postPrivateMessage
     )
       cleanup.push(replyPrivately(chat, ref, task.memberId, message, privateLimitAck));

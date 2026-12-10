@@ -59,3 +59,22 @@ export function safeFilename(name: string): string {
     .replace(/[. ]+$/, "");
   return `${stem || "table"}.csv`;
 }
+
+/**
+ * A filename safe to show and upload: ASCII letters, digits, spaces, dots, dashes and
+ * underscores, at most 80 characters, keeping a short extension. Empty names become `fallback`.
+ */
+export function safeName(name: string, fallback: string): string {
+  const cleaned = name
+    .replaceAll(/[\\/\p{Cc}]/gu, "")
+    .replaceAll(/[^A-Za-z0-9 ._-]/gu, "-")
+    .replaceAll(/-+/g, "-")
+    .replace(/^[. ]+|[. ]+$/g, "");
+  const dot = cleaned.lastIndexOf(".");
+  const extension = dot > 0 && cleaned.length - dot <= 6 ? cleaned.slice(dot) : "";
+  const stem = cleaned
+    .slice(0, cleaned.length - extension.length)
+    .slice(0, 80 - extension.length)
+    .replace(/[. ]+$/, "");
+  return stem ? `${stem}${extension}` : fallback;
+}

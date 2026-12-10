@@ -25,20 +25,49 @@ export const fileToolEstimate = JSON.stringify({
   schema: z.toJSONSchema(inputSchema),
 });
 
-export function fileTools(pending: ChatFile[]) {
+const mib = 1024 * 1024;
+/** Slack uploads are capped at 1 MiB per file in `@carl/slack`. */
+const attachmentLimits = { files: 5, fileBytes: mib, totalBytes: 4 * mib };
+
+/** The files one reply attaches, from any tool, within one set of limits. */
+export class Attachments {
+  private readonly pending: ChatFile[] = [];
+  private bytes = 0;
+
+  get files(): readonly ChatFile[] {
+    return this.pending;
+  }
+
+  /** Adds the file, or returns why Carl can't attach it. */
+  add(file: ChatFile): string | undefined {
+    const size = file.bytes.byteLength;
+    if (this.pending.length >= attachmentLimits.files)
+      return `Carl can attach up to ${String(attachmentLimits.files)} files per reply.`;
+    if (!size) return `${file.filename} is empty.`;
+    if (size > attachmentLimits.fileBytes) return `${file.filename} is larger than 1 MiB.`;
+    if (this.bytes + size > attachmentLimits.totalBytes)
+      return "Carl can attach up to 4 MiB of files per reply.";
+    this.pending.push(file);
+    this.bytes += size;
+  }
+}
+
+export function fileTools(attachments: Attachments) {
   return {
     attach_csv: tool({
       description,
       inputSchema,
       execute: ({ filename: name, columns, rows, title }) => {
-        if (pending.length >= 3) return "Carl can attach up to three CSV files per reply.";
         const filename = safeFilename(name);
+        let refused;
         try {
-          pending.push({ filename, title: title ?? filename, bytes: buildCsv(columns, rows) });
+          const bytes = buildCsv(columns, rows);
+          refused = attachments.add({ filename, title: title ?? filename, bytes });
         } catch (error) {
           if (error instanceof ValidationError) return error.message;
           throw error;
         }
+        if (refused) return refused;
         const rowCount = `${String(rows.length)} ${rows.length === 1 ? "row" : "rows"}`;
         return `Prepared ${filename} (${rowCount}). Carl attaches it to the reply. Cite your sources in the answer.`;
       },
@@ -47,8 +76,8 @@ export function fileTools(pending: ChatFile[]) {
 }
 
 const permissionNotice =
-  "I couldn't attach the CSV because Carl doesn't have permission to upload files here. Ask a workspace admin to reinstall Carl to grant file uploads.";
-const failureNotice = "I couldn't attach the CSV file.";
+  "I couldn't attach the file because Carl doesn't have permission to upload files here. Ask a workspace admin to reinstall Carl to grant file uploads.";
+const failureNotice = "I couldn't attach the file.";
 
 export async function deliverFiles(
   chat: ChatPlatform,

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import {
   InsufficientFundsError,
   ModelPriceUnavailableError,
+  ProviderBusyError,
   SpendLimitError,
   UpstreamError,
   createLogger,
@@ -14,6 +15,7 @@ import {
   taskId,
   workspaceId,
 } from "../index.js";
+import type { AnalysisSandbox } from "../analysis.js";
 import type { SpendRequest } from "../billing.js";
 import type { ChatMessage } from "../chat.js";
 import type { ModelKeyProvider, PriceQuote, StoppedUsageResolver } from "../model.js";
@@ -175,7 +177,7 @@ it("reserves before calling the model, batches deltas, and settles actual usage"
     },
   ]);
   expect(deps.billing.reserve).toHaveBeenCalledWith(expect.objectContaining({ maxCost: 30 }));
-  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10);
+  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10, { input: 9, output: 4 });
   expect(reply.append).toHaveBeenCalledExactlyOnceWith("a".repeat(2_000));
   expect(reply.finish).toHaveBeenCalledWith("done");
   expect(deps.chat.setStatus.mock.calls).toEqual([
@@ -521,18 +523,18 @@ it("logs the provider status, not the response body, when the model call fails",
   model.doStream = () =>
     Promise.reject(
       new APICallError({
-        message: "Rate limited",
+        message: "Bad request",
         url: "https://provider.test/v1/chat",
         requestBodyValues: {},
-        statusCode: 429,
+        statusCode: 400,
         responseBody: "secret prompt echo",
-        isRetryable: true,
+        isRetryable: false,
       }),
     );
   await expect(runTask(task, deps)).rejects.toThrow(UpstreamError);
   const logged = lines.join("\n");
   expect(logged).toContain('"event":"task.model.failed"');
-  expect(logged).toContain('"status":429');
+  expect(logged).toContain('"status":400');
   expect(logged).not.toContain("secret prompt echo");
 });
 
@@ -643,7 +645,11 @@ it.each(["pending", "unavailable", "reported"])(
         fallback: 10,
       });
     } else {
-      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(id, 10);
+      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(
+        id,
+        10,
+        ...(state === "reported" ? [{ input: 4, output: 2 }] : []),
+      );
       if (state === "reported")
         expect(deps.quote).toHaveBeenLastCalledWith(task.model, { usage: providerUsage });
       else expect(warn).toHaveBeenCalledWith("billing.stop_estimated", { taskId: task.id });
@@ -757,4 +763,158 @@ it("estimates a webhook schedule's input with room for a full payload", () => {
   const timer = estimateScheduledInput("check", member);
   const webhook = estimateScheduledInput("check", member, true);
   expect(webhook - timer).toBeGreaterThan(16 * 1024);
+});
+function analysisFixture() {
+  const sandbox = {
+    run: vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+      exitCode: 0,
+      stdout: "Revenue rose 12%.",
+      stderr: "",
+      truncated: false,
+      files: [{ name: "chart.png", bytes: new Uint8Array([137, 80, 78, 71]) }],
+      skipped: [],
+    }),
+    dispose: vi.fn<AnalysisSandbox["dispose"]>().mockResolvedValue(undefined),
+  };
+  return { sandbox, quote: (seconds: number) => microUsd(seconds) };
+}
+const pythonCall = ["run_python", JSON.stringify({ code: "print(1)" })] as const;
+
+it("runs Python, bills sandbox time and attaches the chart after the reply", async () => {
+  const { deps, reply } = setup();
+  const uploadFile = vi.fn().mockResolvedValue(undefined);
+  const analysis = analysisFixture();
+  const model = modelWithCommand(pythonCall);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+
+  await runTask(task, { ...deps, analysis, chat: { ...deps.chat, uploadFile } });
+
+  expect(analysis.sandbox.run).toHaveBeenCalledExactlyOnceWith(
+    { taskId: task.id, code: "print(1)", inputs: [], timeoutSec: 60 },
+    expect.any(AbortSignal),
+  );
+  expect(deps.billing.reserve).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "sandbox", maxCost: microUsd(90) }),
+  );
+  expect(JSON.stringify(model.doStreamCalls[1]?.prompt)).toContain(
+    "Attached to the reply: chart.png",
+  );
+  expect(uploadFile).toHaveBeenCalledExactlyOnceWith(
+    task.ref,
+    { filename: "chart.png", title: "chart.png", bytes: new Uint8Array([137, 80, 78, 71]) },
+    undefined,
+  );
+  expect(reply.finish.mock.invocationCallOrder[0]).toBeLessThan(
+    uploadFile.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(analysis.sandbox.dispose).toHaveBeenCalledOnce();
+});
+
+it("stops the reply with the limit message when sandbox time is over the member's limit", async () => {
+  const { deps, reply } = setup();
+  const analysis = analysisFixture();
+  const model = modelWithCommand(pythonCall);
+  deps.models.resolve.mockResolvedValue({ model, spec: task.model });
+  deps.billing.reserve.mockImplementation((request: SpendRequest) =>
+    request.kind === "sandbox"
+      ? Promise.reject(new SpendLimitError("member"))
+      : Promise.resolve({ id, request }),
+  );
+  const message = "You've reached your monthly spend limit. Ask a workspace admin to raise it.";
+
+  expect(await runTask(task, { ...deps, analysis })).toEqual({ outcome: "limit", message });
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(message);
+  expect(analysis.sandbox.run).not.toHaveBeenCalled();
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(analysis.sandbox.dispose).not.toHaveBeenCalled();
+});
+
+it("offers no run_python without a sandbox and tells the model how to enable it", async () => {
+  const { deps, model } = setup();
+  await runTask(task, { ...deps, analysisUnavailable: "Running code is off here." });
+  const call = model.doStreamCalls[0];
+  expect(call?.tools ?? []).not.toContainEqual(expect.objectContaining({ name: "run_python" }));
+  expect(JSON.stringify(call?.prompt)).toContain("Running code is off here.");
+});
+
+function busyError(headers?: Record<string, string>) {
+  return new APICallError({
+    message: "Resource has been exhausted (e.g. check quota).",
+    url: "https://provider.test/v1/chat",
+    requestBodyValues: {},
+    statusCode: 429,
+    ...(headers && { responseHeaders: headers }),
+    responseBody: "secret prompt echo",
+    isRetryable: true,
+  });
+}
+
+function busySetup(failures: number, headers?: Record<string, string>) {
+  const context = setup();
+  const { model, deps } = context;
+  const answer = model.doStream.bind(model);
+  let calls = 0;
+  model.doStream = (options) => {
+    calls++;
+    return calls <= failures ? Promise.reject(busyError(headers)) : answer(options);
+  };
+  const waits: number[] = [];
+  const lines: string[] = [];
+  const busyDeps = {
+    ...deps,
+    logger: createLogger((line) => lines.push(line)),
+    sleep: vi.fn((ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    }),
+  };
+  return { ...context, deps: busyDeps, waits, lines };
+}
+
+it("retries a busy provider with growing, jittered waits and answers", async () => {
+  const { deps, reply, waits } = busySetup(2);
+  await expect(runTask(task, deps)).resolves.toEqual({ outcome: "done" });
+  expect(waits).toHaveLength(2);
+  expect(waits[0]).toBeGreaterThanOrEqual(500);
+  expect(waits[0]).toBeLessThanOrEqual(1_000);
+  expect(waits[1]).toBeGreaterThanOrEqual(1_000);
+  expect(waits[1]).toBeLessThanOrEqual(2_000);
+  // The two turned-away calls are released; only the answer is charged.
+  expect(deps.billing.release).toHaveBeenCalledTimes(2);
+  expect(deps.billing.settle).toHaveBeenCalledOnce();
+  expect(reply.finish).toHaveBeenCalledOnce();
+  expect(reply.fail).not.toHaveBeenCalled();
+});
+
+it("says Carl is busy after a few tries, within a bounded wait, and charges nothing", async () => {
+  const { deps, reply, waits, lines } = busySetup(Infinity);
+  await expect(runTask(task, deps)).rejects.toThrow(ProviderBusyError);
+  expect(waits).toHaveLength(3);
+  expect(waits.reduce((total, ms) => total + ms, 0)).toBeLessThanOrEqual(20_000);
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(deps.billing.release).toHaveBeenCalledTimes(4);
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(
+    "Carl is busy right now, try again in a minute.",
+  );
+  const logged = lines.join("\n");
+  expect(logged).toContain('"event":"task.model.busy"');
+  expect(logged).not.toContain("secret prompt echo");
+});
+
+it("waits as long as the provider's Retry-After asks", async () => {
+  const { deps, waits } = busySetup(1, { "retry-after": "3" });
+  await expect(runTask(task, deps)).resolves.toEqual({ outcome: "done" });
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThanOrEqual(3_000);
+  expect(waits[0]).toBeLessThanOrEqual(3_250);
+});
+
+it("gives up at once when the provider asks for a longer wait than a reply can take", async () => {
+  const { deps, waits, reply } = busySetup(1, { "retry-after": "60" });
+  await expect(runTask(task, deps)).rejects.toThrow(ProviderBusyError);
+  expect(waits).toHaveLength(0);
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(
+    "Carl is busy right now, try again in a minute.",
+  );
 });

@@ -3,6 +3,7 @@ import {
   compactInput,
   connectionId,
   decideToolPolicy,
+  findMcpPreset,
   isKnownRead,
   mcpActor,
   mcpInputSchema,
@@ -50,6 +51,8 @@ import type { McpCrypto } from "./crypto.js";
 import { mcpCallbackState } from "./oauth.js";
 import { newConnectionId, toolAnnotations } from "./store.js";
 import type { McpConnection, McpStore, McpToolRow } from "./store.js";
+
+const presetList = mcpPreset.options.map((preset) => "`" + preset + "`").join(", ");
 
 type Command = z.input<typeof commandRequest>;
 type ConnectAction = Extract<Command["action"], { kind: "connect" }>;
@@ -371,7 +374,7 @@ export class WorkspaceMcp {
     });
     const text = output.length
       ? truncateUtf8(output.join("\n"), 12_000)
-      : "You have no connections. Ask an admin to use `connect linear` or `connect tavily`.";
+      : `You have no connections. Ask an admin to use \`connect <preset>\` with one of: ${presetList}.`;
     return privateDetails
       ? { text, acknowledgment: "I sent your connection list in a direct message." }
       : { text };
@@ -382,7 +385,7 @@ export class WorkspaceMcp {
     actor: McpActor,
     ref: Pick<ThreadRef, "channelId" | "threadTs">,
   ): Promise<CommandReply> {
-    const preset = mcpPreset.safeParse(target.toLowerCase()).data;
+    const preset = findMcpPreset(target);
     const candidate = preset ? mcpPresets[preset].url : target;
     let url: URL;
     try {
@@ -392,7 +395,7 @@ export class WorkspaceMcp {
           text: "Use an endpoint URL without a query or fragment. Enter API keys in the browser.",
         };
     } catch {
-      return { text: "Use a public HTTPS MCP endpoint or the Linear or Tavily preset." };
+      return { text: `Use a public HTTPS MCP endpoint or one of these presets: ${presetList}.` };
     }
     // The official endpoint and its preset use the same verified policy.
     const matching =
@@ -844,17 +847,19 @@ export class WorkspaceMcp {
         !this.store.checkLink(row.id, claims.nonce, false)
       )
         return connectLinkExpired();
-      if (row.auth === "bearer" && request.method === "GET") return bearerForm(token);
+      const form = row.preset ? mcpPresets[row.preset] : { name: row.name };
+      if (row.auth === "bearer" && request.method === "GET") return bearerForm(token, form);
       if ((request.method === "POST") !== (row.auth === "bearer")) return connectLinkExpired();
 
-      const key = row.auth === "bearer" ? await readBearerKey(request, token) : undefined;
-      if (row.auth === "bearer" && !key) return bearerForm(token, true);
+      const secret = row.auth === "bearer" ? await readBearerKey(request, token) : undefined;
+      if (row.auth === "bearer" && !secret) return bearerForm(token, form, true);
       if (claims.expires <= Date.now() || !this.store.checkLink(row.id, claims.nonce, true))
         return connectLinkExpired();
       let reason = "authorization";
       try {
         await this.services.client.close(row);
-        if (key) this.store.saveBearer(row.id, await cipher.seal(workspace, row.id, "bearer", key));
+        if (secret)
+          this.store.saveBearer(row.id, await cipher.seal(workspace, row.id, "bearer", secret));
         const result = await this.services.client.connect(row);
         if (result.state === "ready") return await this.connected(row);
         if (result.state === "failed") reason = result.phase;

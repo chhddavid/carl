@@ -1,10 +1,11 @@
 import { isStepCount, streamText } from "ai";
 import type { ModelMessage, StepResult, ToolCallRepairFunction, ToolSet } from "ai";
 import { withAbort } from "../abort.js";
-import { UpstreamError, ValidationError } from "../errors.js";
+import { ProviderBusyError, UpstreamError, ValidationError } from "../errors.js";
 import type { TaskDependencies, TaskInput } from "./task.js";
 import { cachedRequest, promptCache, threadSessionId } from "./prompt-cache.js";
-import { StoppedSpend } from "./stopped-spend.js";
+import { BusyRetry, isProviderBusy, sleep } from "./provider-busy.js";
+import { StoppedSpend, tokenCount } from "./stopped-spend.js";
 import { estimateInput, upstreamFields } from "./task-helpers.js";
 
 interface ToolLoopOptions<Result> {
@@ -40,10 +41,17 @@ export async function runToolLoop<Result>(
   const { billing, models, quote, clock, logger } = deps;
   const { maxOutputTokens, memberId, ref, id, signal: stop } = task;
   let retriesLeft = options.providerRetries;
+  const busy = new BusyRetry();
+  let busyWait = 0;
   const sessionId = await threadSessionId(ref);
   const progress = options.progress ?? { stepsUsed: 0 };
   for (let step = progress.stepsUsed; step < options.maxSteps && clock() < deadline; step++) {
     signal.throwIfAborted();
+    if (busyWait) {
+      // After the failed step's hold was released, so a waiting task holds no credits.
+      await (deps.sleep ?? sleep)(busyWait, signal);
+      busyWait = 0;
+    }
     progress.stepsUsed = step + 1;
     const { model, spec, stoppedUsage } = await models.resolve(ref.workspaceId, task.model);
     const { tools, toolEstimate } = options;
@@ -59,6 +67,7 @@ export async function runToolLoop<Result>(
     });
     const invocation = new StoppedSpend(spec, inputTokensEstimate, stoppedUsage);
     const stepAbort = new AbortController();
+    let busyFailure = false;
     let final;
     try {
       await options.onStepReserved?.();
@@ -113,6 +122,22 @@ export async function runToolLoop<Result>(
         return result.finalStep;
       });
     } catch (error) {
+      // A busy provider (rate limit, quota, overload) gets a few tries with backoff. The retry
+      // doesn't use up a step, and a call that produced nothing is released, not charged.
+      if (!signal.aborted && !invocation.hasOutput && isProviderBusy(error)) {
+        busyFailure = true;
+        const wait = busy.next(error, deadline - clock());
+        logger.warn(`${options.logPrefix}.model.busy`, {
+          taskId: id,
+          waitMs: wait ?? null,
+          ...upstreamFields(error instanceof UpstreamError ? error.cause : error),
+        });
+        if (wait === undefined) throw new ProviderBusyError({ cause: error });
+        busyWait = wait;
+        progress.stepsUsed = step;
+        step--;
+        continue;
+      }
       // Provider hiccups (timeouts, 5xx) are common; retry the step instead of ending the task.
       if (!(error instanceof UpstreamError) || retriesLeft === 0 || signal.aborted) throw error;
       retriesLeft--;
@@ -123,7 +148,7 @@ export async function runToolLoop<Result>(
       if (
         !invocation.started ||
         // A provider error before any output or usage was never billed. An abort may have been.
-        (options.releaseFailedSteps &&
+        ((options.releaseFailedSteps || busyFailure) &&
           !final &&
           invocation.usage === undefined &&
           !invocation.hasOutput &&
@@ -146,7 +171,7 @@ export async function runToolLoop<Result>(
             });
           }
         }
-        await billing.settle(reservation.id, actual);
+        await billing.settle(reservation.id, actual, tokenCount(usage));
       }
     }
     signal.throwIfAborted();

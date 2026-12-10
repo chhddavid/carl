@@ -22,7 +22,7 @@ const mail = <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>;
 export default function Terms() {
   return (
     <DocPage
-      eyebrow="last updated 8 december 2026"
+      eyebrow="last updated 9 december 2026"
       title="terms of service."
       lede="These terms cover the hosted Carl service and this website. Please read them before you add Carl to your Slack workspace."
     >
@@ -40,8 +40,8 @@ export default function Terms() {
 
       <h2>2. The open-source software</h2>
       <p>
-        Carl’s code is published at <a href={REPO_URL}>github.com/chhddavid/carl</a> under the{" "}
-        <a href={`${REPO_URL}/blob/main/LICENSE`}>Apache License 2.0</a>. If you run Carl yourself,
+        Carl’s code is published at <a href={REPO_URL}>github.com/hirecarl/carl</a> under an{" "}
+        <a href={`${REPO_URL}/blob/main/LICENSE`}>open source licence</a>. If you run Carl yourself,
         your use of the code is governed by that licence, not by these terms, and you are
         responsible for your own deployment, keys and data. These terms apply only to the hosted
         Service we run.
@@ -64,20 +64,33 @@ export default function Terms() {
         </li>
       </ul>
 
-      <h2>4. Prepaid credits and payment</h2>
+      <h2>4. Plan, credits and payment</h2>
       <ul>
         <li>
-          Hosted Carl with managed AI is paid for with prepaid credits. Each task is charged at the
-          model provider’s cost plus 20%, and the cost is shown on every task. There are no seats or
-          subscriptions.
+          Hosted Carl costs $39 a month per Slack workspace. The plan renews each month until you
+          cancel.
         </li>
         <li>
-          If you use your own AI provider key, your provider bills you directly for model usage and
-          we don’t charge you for it.
+          On Carl’s AI, the plan includes $39 of credits each month. Monthly credits reset at each
+          billing date and don’t carry over. Each task is charged at what the AI model and coding
+          server cost us, plus 20%, and the cost is shown on every task.
         </li>
         <li>
-          Credits are bought in advance through Stripe. Prices are in US dollars and may not include
-          taxes, which are added where required.
+          If you use your own AI provider key, no monthly credits are added. Your provider bills you
+          directly for model usage, and we add nothing on top.
+        </li>
+        <li>
+          You can buy extra credits at any time. Bought credits don’t expire and are used after the
+          monthly credits.
+        </li>
+        <li>
+          Payments go through Stripe. Prices are in US dollars and may not include taxes, which are
+          added where required.
+        </li>
+        <li>
+          You can cancel at any time from the billing page. Cancelling stops the next renewal, and
+          Carl keeps working until the end of the month you paid for. The plan fee isn’t refunded
+          for part months, except where the law requires a refund or as stated in section 9.
         </li>
         <li>
           Carl stops working when your balance or a spend limit set by an admin is reached. You are
@@ -143,7 +156,10 @@ export default function Terms() {
 
       <h2>9. Suspension and termination</h2>
       <ul>
-        <li>You can stop using Carl at any time by uninstalling it from your Slack workspace.</li>
+        <li>
+          You can stop using Carl at any time by uninstalling it from your Slack workspace.
+          Uninstalling doesn’t cancel the plan: you cancel it from the billing page.
+        </li>
         <li>
           We may suspend or end your access if you break these terms, don’t pay, or if we need to in
           order to protect the Service, other customers or the law. Where it is reasonable, we will
@@ -165,9 +181,9 @@ export default function Terms() {
         To the fullest extent the law allows, we are not liable for indirect, incidental, special,
         consequential or punitive damages, or for lost profits, revenue, data or goodwill, arising
         from your use of the Service. Our total liability for any claims about the Service is
-        limited to the amount you paid us for credits in the 12 months before the claim arose.
-        Nothing in these terms limits liability that can’t be limited by law, such as liability for
-        fraud.
+        limited to the amount you paid us for the plan and credits in the 12 months before the claim
+        arose. Nothing in these terms limits liability that can’t be limited by law, such as
+        liability for fraud.
       </p>
 
       <h2>11. Governing law</h2>

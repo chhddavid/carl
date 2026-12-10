@@ -1,15 +1,15 @@
 <div align="center">
-  <img src="apps/web/public/assets/brand/og-v1.png" alt="Pixel Carl, the open-source Viktor alternative: Apache 2.0, self-host free, your own AI key" width="720" />
+  <img src="apps/web/public/assets/brand/og-v1.png" alt="Pixel Carl, the open-source Viktor alternative: open source, self-host free, your own AI key" width="720" />
   <h1>Carl</h1>
-  <p><strong>An AI coworker that lives in your Slack.</strong><br />
+  <p><strong>An AI employee that lives in your Slack.</strong><br />
   The free, open-source alternative to <a href="https://viktor.com">Viktor</a> (viktor.com).</p>
   <p>
-    <a href="https://github.com/chhddavid/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/chhddavid/carl?style=flat&logo=github" /></a>
-    <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue" /></a>
-    <a href="https://hirecarl.com"><img alt="Hosted version coming soon at hirecarl.com" src="https://img.shields.io/badge/hosted-coming%20soon-orange" /></a>
+    <a href="https://github.com/hirecarl/carl/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/hirecarl/carl?style=flat&logo=github" /></a>
+    <a href="LICENSE"><img alt="License: open source" src="https://img.shields.io/badge/license-open%20source-blue" /></a>
+    <a href="https://hirecarl.com"><img alt="Hosted version live at hirecarl.com" src="https://img.shields.io/badge/hosted-live-brightgreen" /></a>
   </p>
   <p>
-    <a href="https://hirecarl.com">Hosted: coming soon</a> ·
+    <a href="https://hirecarl.com">Hosted</a> ·
     <a href="#quick-start">Quick start</a> ·
     <a href="#carl-vs-viktor">Carl vs Viktor</a> ·
     <a href="#contribute">Contribute</a>
@@ -28,7 +28,7 @@ If Carl is useful, please star the repo. It helps other teams find it.
 
 ## Why Carl
 
-- **Open source.** Apache 2.0. Read the code, change it, run it yourself.
+- **Open source.** Read the code, change it, run it yourself.
 - **Self-host for free.** Deploy to your own Cloudflare account and pay only for what you use.
 - **Predictable cost.** Bring your own AI key, or use the hosted version with managed AI billed at cost plus 20%.
 
@@ -38,7 +38,7 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 
 | | Carl | Viktor |
 | --- | --- | --- |
-| Source code | Open source, Apache 2.0 | Not public |
+| Source code | Open source | Not public |
 | Self-hosting | Yes, on Cloudflare | Not public |
 | Bring your own AI key | Yes | Not public |
 | Managed AI pricing | At cost plus 20% | Credit plans, listed on viktor.com/pricing |
@@ -50,12 +50,12 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 
 ## Quick start
 
-**Hosted:** coming soon at [hirecarl.com](https://hirecarl.com).
+**Hosted:** live at [hirecarl.com](https://hirecarl.com).
 
 **Self-host on Cloudflare:** create your Slack app first (see the [agent setup guide](apps/agent/README.md)), then run:
 
 ```sh
-git clone https://github.com/chhddavid/carl.git && cd carl
+git clone https://github.com/hirecarl/carl.git && cd carl
 pnpm install
 npx wrangler login
 npx wrangler secret put SLACK_SIGNING_SECRET
@@ -77,7 +77,7 @@ You can also [schedule a reminder or recurring task](apps/agent/README.md#schedu
 
 These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the parts in `<angle brackets>`.
 
-**1. Fix a bug.** Needs the [coding add-on](apps/agent/README.md#4-enable-coding-on-workers-paid) (Workers Paid, GitHub App).
+**1. Fix a bug.** Needs the [coding add-on](apps/agent/README.md#4-enable-coding-and-analysis-on-workers-paid) (Workers Paid, GitHub App).
 
 ```text
 @Carl fix this bug: https://github.com/<owner>/<repo>/issues/<number>
@@ -85,7 +85,7 @@ These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the
 
 Carl makes the change on a new branch, opens a pull request, and posts the link and test result in the thread.
 
-**2. Linear summary.** Needs a [Linear connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server).
+**2. Linear summary.** Needs a [Linear connection](apps/agent/README.md#connect-services-with-mcp).
 
 ```text
 @Carl summarize this week's Linear issues: what shipped, what is in progress, what is blocked
@@ -114,16 +114,16 @@ Reply `confirm` in the thread to create it. Scheduled tasks can also read your c
 @Carl use tavily to research <topic> and give me a table with sources, attached as a CSV
 ```
 
-Needs a [Tavily connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server) with your own API key. Carl searches the web, answers with source links, and attaches the table as a CSV file.
+Needs a [Tavily connection](apps/agent/README.md#connect-services-with-mcp) with your own API key. Carl searches the web, answers with source links, and attaches the table as a CSV file.
 
 ## Set up Carl
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chhddavid/carl)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hirecarl/carl)
 
 - **Self-host on Cloudflare.** Use your own model key. Follow the [agent setup guide](apps/agent/README.md) to create your Slack app, deploy Carl, and optionally enable coding.
 - **Develop the hosted version.** Run the [web control plane](apps/web/README.md) alongside the [Slack agent](apps/agent/README.md) to work on sign-in, prepaid credits, or usage history.
 
-Slack workspace admins can also connect Linear or Tavily for read-only requests. [Set up MCP connections](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server).
+Slack workspace admins can also connect Linear, Notion, GitHub, Stripe, Atlassian or Tavily for read-only requests. [Set up MCP connections](apps/agent/README.md#connect-services-with-mcp).
 
 ## Contribute
 
@@ -150,10 +150,10 @@ See the [contribution guide](CONTRIBUTING.md) for pull requests and the [archite
 
 ## Built in the open
 
-Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/chhddavid/carl/issues) and pull requests. Carl is Apache 2.0 and stays that way. Hosted version: coming soon at [hirecarl.com](https://hirecarl.com).
+Every design decision is written down in the [architecture decisions](docs/adr/README.md), the [v0.1 scope](docs/SCOPE.md) says what is and is not built, and work happens in public [issues](https://github.com/hirecarl/carl/issues) and pull requests. Carl is open source and stays that way. Hosted version: live at [hirecarl.com](https://hirecarl.com).
 
-[![Star history chart](https://api.star-history.com/svg?repos=chhddavid/carl&type=Date)](https://star-history.com/#chhddavid/carl&Date)
+[![Star history chart](https://api.star-history.com/svg?repos=hirecarl/carl&type=Date)](https://star-history.com/#hirecarl/carl&Date)
 
 ## License
 
-[Apache-2.0](LICENSE). Copyright 2026 David Ch.
+Open source. See [LICENSE](LICENSE). Copyright 2026 David Ch.
