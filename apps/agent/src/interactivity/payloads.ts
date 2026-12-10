@@ -10,6 +10,7 @@ const action = z.object({
   action_id: z.string().min(1).max(255),
   value: z.string().max(2_000).optional(),
   selected_option: z.object({ value: z.string().max(150) }).optional(),
+  selected_conversations: z.array(z.string().max(32)).max(100).optional(),
 });
 
 const stateValue = z.object({

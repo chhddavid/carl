@@ -1,6 +1,6 @@
-import { memberId } from "@carl/core";
+import { mcpPreset, memberId } from "@carl/core";
 import { afterEach, expect, it, vi } from "vitest";
-import { sendWelcomeDm } from "./index.js";
+import { ONBOARDING_ACTIONS, sendWelcomeDm, welcomeMessage } from "./index.js";
 
 const welcome = {
   botToken: "xoxb-fixture",
@@ -35,4 +35,24 @@ it("opens the installer's DM and posts a welcome as a top-level message", async 
   const message = requests[1]?.form.get("text");
   expect(message).toContain("Hi <@UINSTALLER>! Carl is set up in *Design &amp; &lt;Friends&gt;*.");
   expect(message).toContain(`<${welcome.dashboardUrl}|Add credits in your dashboard>`);
+  expect(requests[1]?.form.get("blocks")).toContain(ONBOARDING_ACTIONS.skip);
+});
+
+it("offers a public channel picker, one button per preset connection and a skip", () => {
+  const { blocks } = welcomeMessage(welcome);
+  const json = JSON.stringify(blocks);
+  expect(json).toContain('"action_id":"onboarding:channels"');
+  expect(json).toContain('"include":["public"]');
+  expect(json).toContain('"exclude_external_shared_channels":true');
+  const buttons = blocks.flatMap((block) =>
+    block.type === "actions" ? block.elements.map((element) => element.action_id) : [],
+  );
+  expect(buttons).toEqual([
+    ...mcpPreset.options.map((preset) => `${ONBOARDING_ACTIONS.connect}${preset}`),
+    ONBOARDING_ACTIONS.skip,
+  ]);
+
+  const without = JSON.stringify(welcomeMessage({ ...welcome, channelLearning: false }));
+  expect(without).not.toContain("onboarding:channels");
+  expect(without).toContain(ONBOARDING_ACTIONS.skip);
 });

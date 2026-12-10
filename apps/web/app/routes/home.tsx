@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { servicesContext } from "../context.js";
 import { authForm } from "../../src/auth-form.js";
-import { DEPLOY_URL, REPO_URL, SUPPORT_URL as ISSUES_URL } from "../site.js";
+import { REPO_URL, SUPPORT_URL as ISSUES_URL } from "../site.js";
 import { AddToSlack } from "../site/add-to-slack.js";
 import { pageMeta } from "../site/head.js";
 import { useRepoStats } from "../site/repo-stats.js";
@@ -43,7 +43,7 @@ function loadReceiptScript(): () => void {
   const page: unknown = Reflect.get(globalThis, "document");
   if (!isPage(page)) return () => undefined;
   const script = page.createElement("script");
-  script.src = "/assets/receipt/receipt.js";
+  script.src = "/assets/receipt/receipt.js?v=1";
   page.body.append(script);
   return () => {
     script.remove();
@@ -51,7 +51,7 @@ function loadReceiptScript(): () => void {
 }
 
 const AGENT_PROMPT =
-  "set up carl, the open-source ai coworker for slack, on my cloudflare account. follow the steps in https://hirecarl.com/start.md";
+  "set up carl, the open-source ai employee for slack, on my cloudflare account. follow the steps in https://hirecarl.com/start.md";
 
 // The models tape scrolls, so its names render twice back to back.
 const MODEL_LOGOS = [
@@ -68,7 +68,7 @@ function ModelNames() {
     <>
       {MODEL_LOGOS.map(([logo, name]) => (
         <span key={name}>
-          <img src={`/assets/logos/${logo}.svg`} alt="" />
+          <img src={`/assets/logos/${logo}.svg?v=1`} alt="" />
           {name}
         </span>
       ))}
@@ -82,7 +82,7 @@ function RafaAsks({ children }: { readonly children?: ReactNode }) {
   return (
     <div className="sk-msg">
       <span className="sk-av">
-        <img src="/assets/avatars/rafa.jpg" alt="" />
+        <img src="/assets/avatars/rafa.jpg?v=1" alt="" />
       </span>
       <div>
         <p className="sk-who">
@@ -102,7 +102,7 @@ function CarlSays({ time, children }: { readonly time: string; readonly children
   return (
     <div className="sk-msg">
       <span className="sk-av a-c">
-        <img className="px" src="/assets/px/carl-open.png" alt="" width="24" height="26" />
+        <img className="px" src="/assets/px/carl-open.png?v=1" alt="" width="24" height="26" />
       </span>
       <div className="grow">
         <p className="sk-who">
@@ -134,8 +134,8 @@ export const meta: Route.MetaFunction = () =>
     path: "/",
     title: "carl: the free, open-source viktor alternative for slack",
     description:
-      "Carl is an AI coworker in your Slack and the free, open-source Viktor alternative. He fixes bugs, opens pull requests and runs scheduled tasks. Each task costs what the AI costs us + a flat 20%. Or self-host it free, it is open source.",
-    ogTitle: "carl: an ai coworker in your slack",
+      "Carl is an AI employee in your Slack and the free, open-source Viktor alternative. He fixes bugs, opens pull requests and runs scheduled tasks. Each task costs what the AI costs us + a flat 20%. Or self-host it free, it is open source.",
+    ogTitle: "carl: an ai employee in your slack",
     ogDescription:
       "the free, open-source viktor alternative. each task costs what the ai costs us + a flat 20%. or self-host free, it is open source.",
   });
@@ -172,6 +172,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 
   // Copy button for the agent prompt
   const [copied, setCopied] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  const closeTip = () => {
+    setTipOpen(false);
+  };
   const copyPrompt = () => {
     const clipboard = browserClipboard();
     if (!clipboard) return;
@@ -186,7 +190,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       .catch(() => undefined);
   };
 
-  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js). It mounts on
+  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=1). It mounts on
   // every [data-receipt] element when the script runs, so load it once the page has rendered.
   useEffect(() => loadReceiptScript(), []);
 
@@ -208,7 +212,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             />
           </svg>
         </a>
-        <h1>an ai coworker in your slack.</h1>
+        <h1>an ai employee in your slack.</h1>
         <p className="lede">
           {"tag "}
           <b className="at-l">@carl</b>
@@ -216,36 +220,70 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <br className="lb" />
           {"runs on "}
           <span className="chip-in">
-            <img src="/assets/logos/claude.svg" alt="" width="15" height="15" />
+            <img src="/assets/logos/claude.svg?v=1" alt="" width="15" height="15" />
             claude
           </span>
           {", "}
           <span className="chip-in">
-            <img src="/assets/logos/openai.svg" alt="" width="15" height="15" />
+            <img src="/assets/logos/openai.svg?v=1" alt="" width="15" height="15" />
             chatgpt
           </span>
           {", "}
           <span className="chip-in">
-            <img src="/assets/logos/gemini.svg" alt="" width="15" height="15" />
+            <img src="/assets/logos/gemini.svg?v=1" alt="" width="15" height="15" />
             gemini
           </span>
           {" or "}
-          <span className="chip-in chip-more" tabIndex={0} aria-describedby="more-tip">
+          <span
+            className={tipOpen ? "chip-in chip-more is-open" : "chip-in chip-more"}
+            role="button"
+            tabIndex={0}
+            aria-expanded={tipOpen}
+            aria-describedby="more-tip"
+            onClick={() => {
+              setTipOpen((open) => !open);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setTipOpen((open) => !open);
+              } else if (event.key === "Escape") {
+                setTipOpen(false);
+              }
+            }}
+          >
             many others
             <span className="tip" id="more-tip" role="tooltip">
-              <img src="/assets/logos/openrouter.svg" alt="" width="14" height="14" />
+              <img src="/assets/logos/openrouter.svg?v=1" alt="" width="14" height="14" />
               through openrouter: deepseek, llama, mistral, qwen, grok, kimi and hundreds more.
             </span>
           </span>
+          {tipOpen && (
+            <button
+              type="button"
+              className="tip-scrim"
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={closeTip}
+              onTouchMove={closeTip}
+              onWheel={closeTip}
+            />
+          )}
           . bring your own key, or use prepaid credits.
         </p>
         <div className="cta">
           <AddToSlack className="btn btn-dark">
-            <img className="slack" src="/assets/logos/slack.svg" alt="" width="17" height="17" />
+            <img
+              className="slack"
+              src="/assets/logos/slack.svg?v=1"
+              alt=""
+              width="17"
+              height="17"
+            />
             {" add to slack "}
           </AddToSlack>
           <a className="btn btn-light" href={REPO_URL}>
-            <img src="/assets/logos/github.svg" alt="" width="17" height="17" />
+            <img src="/assets/logos/github.svg?v=1" alt="" width="17" height="17" />
             star on github
             <b className="cnt" hidden={!stats.stars}>
               {stats.stars}
@@ -462,13 +500,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 </p>
                 <p className="sk-i">
                   <span className="sk-mini sk-pres">
-                    <img src="/assets/avatars/rafa.jpg" alt="" />
+                    <img src="/assets/avatars/rafa.jpg?v=1" alt="" />
                   </span>
                   rafa
                 </p>
                 <p className="sk-i">
                   <span className="sk-mini sk-pres">
-                    <img src="/assets/avatars/maya.jpg" alt="" />
+                    <img src="/assets/avatars/maya.jpg?v=1" alt="" />
                   </span>
                   maya
                 </p>
@@ -482,7 +520,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   <span className="sk-mini a-c">
                     <img
                       className="px"
-                      src="/assets/px/carl-open.png"
+                      src="/assets/px/carl-open.png?v=1"
                       alt=""
                       width="14"
                       height="15"
@@ -507,15 +545,15 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   </p>
                   <span className="sk-members">
                     <i>
-                      <img src="/assets/avatars/rafa.jpg" alt="" />
+                      <img src="/assets/avatars/rafa.jpg?v=1" alt="" />
                     </i>
                     <i>
-                      <img src="/assets/avatars/maya.jpg" alt="" />
+                      <img src="/assets/avatars/maya.jpg?v=1" alt="" />
                     </i>
                     <i className="a-c">
                       <img
                         className="px"
-                        src="/assets/px/carl-open.png"
+                        src="/assets/px/carl-open.png?v=1"
                         alt=""
                         width="12"
                         height="13"
@@ -569,7 +607,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   </p>
                   <div className="sk-msg">
                     <span className="sk-av">
-                      <img src="/assets/avatars/maya.jpg" alt="" />
+                      <img src="/assets/avatars/maya.jpg?v=1" alt="" />
                     </span>
                     <div>
                       <p className="sk-who">
@@ -590,7 +628,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                       <i className="a-c">
                         <img
                           className="px"
-                          src="/assets/px/carl-open.png"
+                          src="/assets/px/carl-open.png?v=1"
                           alt=""
                           width="12"
                           height="13"
@@ -643,7 +681,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                     </p>
                     <div className="sk-unfurl">
                       <p className="sk-u-src">
-                        <img src="/assets/logos/github.svg" alt="" width="14" height="14" />
+                        <img src="/assets/logos/github.svg?v=1" alt="" width="14" height="14" />
                         github
                       </p>
                       <p className="sk-u-t">fix safari checkout click handler #482</p>
@@ -731,7 +769,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           does. and the last line of every task is what it cost.
         </p>
         <p className="star-cta">
-          <img className="px" src="/assets/px/coin.png" alt="" width="18" height="18" />
+          <img className="px" src="/assets/px/coin.png?v=1" alt="" width="18" height="18" />
           {" if carl is useful, "}
           <a href={REPO_URL}>star the repo</a>. it helps other teams find him.
         </p>
@@ -751,6 +789,34 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           20%, in dollars. admins can cap each member's monthly spend.
         </p>
         <div className="cost-receipt" data-receipt></div>
+        <div className="cost-vs">
+          <article className="cost-vs-c cost-vs-carl">
+            <p className="cost-vs-k">carl, this task</p>
+            <p className="cost-vs-n">$0.102</p>
+            <p className="cost-vs-d">the exact dollars, on the receipt above.</p>
+          </article>
+          <article className="cost-vs-c">
+            <p className="cost-vs-k">viktor, a quick task</p>
+            <p className="cost-vs-n">$0.25 to $0.75</p>
+            <p className="cost-vs-d">100 to 300 credits, their estimate.</p>
+          </article>
+          <article className="cost-vs-c">
+            <p className="cost-vs-k">viktor, a complex workflow</p>
+            <p className="cost-vs-n">$1.25 to $3.75</p>
+            <p className="cost-vs-d">
+              500 to 1,500 credits, their estimate. their example is a website change, ready to
+              review.
+            </p>
+          </article>
+        </div>
+        <p className="vs-src cost-vs-src">
+          viktor does not publish an exact cost per task, so these are their own estimates at $2.50
+          per 1,000 credits. from <a href="https://viktor.com/pricing">viktor.com/pricing</a> and{" "}
+          <a href="https://viktor.com/academy/credits-and-billing">
+            viktor.com/academy/credits-and-billing
+          </a>
+          , checked 9 december 2026.
+        </p>
       </section>
       {/* credits: what the bill does not tell you */}
       <section className="sec" id="credits">
@@ -801,7 +867,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           </article>
         </div>
         <div className="vs-carl-bill">
-          <img className="px" src="/assets/px/coin.png" alt="" width="32" height="32" />
+          <img className="px" src="/assets/px/coin.png?v=1" alt="" width="32" height="32" />
           <p>
             <b>on carl, every task has a receipt.</b>
             {
@@ -826,7 +892,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         <div className="split">
           <h2>carl and viktor, line by line.</h2>
           <p>
-            same idea: an ai coworker you tag in a thread. the difference is how the bill works, who
+            same idea: an ai employee you tag in a thread. the difference is how the bill works, who
             owns the code, and where it runs.
           </p>
         </div>
@@ -834,7 +900,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <div className="vs-row vs-head" role="row">
             <span role="columnheader"></span>
             <span role="columnheader" className="vs-carl">
-              <img className="px" src="/assets/px/carl-open.png" alt="" width="20" height="21" />
+              <img
+                className="px"
+                src="/assets/px/carl-open.png?v=1"
+                alt=""
+                width="20"
+                height="21"
+              />
               {" carl"}
             </span>
             <span role="columnheader">viktor</span>
@@ -905,7 +977,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <span role="rowheader">where it works</span>
             <span role="cell">
               <span className="in-logo">
-                <img src="/assets/logos/slack.svg" alt="" width="15" height="15" />
+                <img src="/assets/logos/slack.svg?v=1" alt="" width="15" height="15" />
                 slack
               </span>
             </span>
@@ -915,7 +987,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <span role="rowheader">tools</span>
             <span role="cell">
               <span className="in-logo">
-                <img src="/assets/logos/github.svg" alt="" width="15" height="15" />
+                <img src="/assets/logos/github.svg?v=1" alt="" width="15" height="15" />
                 github
               </span>
               {" and any mcp server"}
@@ -939,39 +1011,39 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       <div className="works">
         <span className="works-l">works with</span>
         <span className="logo">
-          <img src="/assets/logos/claude.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/claude.svg?v=1" alt="" width="20" height="20" />
           claude
         </span>
         <span className="logo">
-          <img src="/assets/logos/openai.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/openai.svg?v=1" alt="" width="20" height="20" />
           chatgpt
         </span>
         <span className="logo">
-          <img src="/assets/logos/gemini.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/gemini.svg?v=1" alt="" width="20" height="20" />
           gemini
         </span>
         <span className="logo">
-          <img src="/assets/logos/openrouter.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/openrouter.svg?v=1" alt="" width="20" height="20" />
           openrouter
         </span>
         <span className="logo">
-          <img src="/assets/logos/slack.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/slack.svg?v=1" alt="" width="20" height="20" />
           slack
         </span>
         <span className="logo">
-          <img src="/assets/logos/github.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/github.svg?v=1" alt="" width="20" height="20" />
           github
         </span>
         <span className="logo">
-          <img src="/assets/logos/linear.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/linear.svg?v=1" alt="" width="20" height="20" />
           linear
         </span>
         <span className="logo">
-          <img src="/assets/logos/tavily.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/tavily.svg?v=1" alt="" width="20" height="20" />
           tavily
         </span>
         <span className="logo">
-          <img src="/assets/logos/mcp.svg" alt="" width="20" height="20" />
+          <img src="/assets/logos/mcp.svg?v=1" alt="" width="20" height="20" />
           any mcp tool
         </span>
         <span className="logo muted">more coming</span>
@@ -993,8 +1065,8 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   video.current = isMedia(node) ? node : null;
                 }}
                 className="demo-v"
-                src="/assets/video/carl-demo.mp4"
-                poster="/assets/video/carl-demo-poster.jpg"
+                src="/assets/video/carl-demo.mp4?v=1"
+                poster="/assets/video/carl-demo-poster.jpg?v=1"
                 autoPlay
                 muted
                 loop
@@ -1008,7 +1080,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             </div>
             <img
               className="px stage-carl"
-              src="/assets/px/carl-open.png"
+              src="/assets/px/carl-open.png?v=1"
               alt=""
               width="72"
               height="77"
@@ -1020,16 +1092,16 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       <section className="statement">
         <p>
           {"@ carl "}
-          <img className="px ic" src="/assets/px/chart.png" alt="" width="46" height="27" />
+          <img className="px ic" src="/assets/px/chart.png?v=1" alt="" width="46" height="27" />
           {" with what you need. he does the work with your "}
           <span className="nw">
             {"tools "}
-            <img className="px ic" src="/assets/px/mail.png" alt="" width="40" height="28" />
+            <img className="px ic" src="/assets/px/mail.png?v=1" alt="" width="40" height="28" />
           </span>
           {" and asks before the scary "}
           <span className="nw">
             {"stuff "}
-            <img className="px ic" src="/assets/px/bug.png" alt="" width="34" height="34" />.
+            <img className="px ic" src="/assets/px/bug.png?v=1" alt="" width="34" height="34" />.
           </span>
         </p>
       </section>
@@ -1044,42 +1116,54 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             </div>
             <ul className="jobs">
               <li>
-                <img className="px" src="/assets/px/bug.png" alt="" width="26" height="26" />
+                <img className="px" src="/assets/px/bug.png?v=1" alt="" width="26" height="26" />
                 <div>
                   <b>bugs</b>
                   <span>give him a github issue, get back a pull request</span>
                 </div>
               </li>
               <li>
-                <img className="px" src="/assets/px/calendar.png" alt="" width="26" height="26" />
+                <img
+                  className="px"
+                  src="/assets/px/calendar.png?v=1"
+                  alt=""
+                  width="26"
+                  height="26"
+                />
                 <div>
                   <b>routines</b>
                   <span>reminders and recurring posts, on your schedule</span>
                 </div>
               </li>
               <li>
-                <img className="px" src="/assets/px/chart.png" alt="" width="34" height="20" />
+                <img className="px" src="/assets/px/chart.png?v=1" alt="" width="34" height="20" />
                 <div>
                   <b>linear summaries</b>
                   <span>what happened this week, in plain text</span>
                 </div>
               </li>
               <li>
-                <img className="px" src="/assets/px/mail.png" alt="" width="30" height="21" />
+                <img className="px" src="/assets/px/mail.png?v=1" alt="" width="30" height="21" />
                 <div>
                   <b>notes to action items</b>
                   <span>paste your notes, get owners and due dates</span>
                 </div>
               </li>
               <li>
-                <img className="px" src="/assets/px/carl-open.png" alt="" width="24" height="26" />
+                <img
+                  className="px"
+                  src="/assets/px/carl-open.png?v=1"
+                  alt=""
+                  width="24"
+                  height="26"
+                />
                 <div>
                   <b>research</b>
                   <span>web research with sources, as a csv table</span>
                 </div>
               </li>
               <li>
-                <img className="px" src="/assets/px/coin.png" alt="" width="22" height="22" />
+                <img className="px" src="/assets/px/coin.png?v=1" alt="" width="22" height="22" />
                 <div>
                   <b>approvals and limits</b>
                   <span>asks before writing to your tools, stops at your spend cap</span>
@@ -1092,7 +1176,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       {/* features grid */}
       <section className="sec">
         <div className="split">
-          <h2>one coworker. all your tools.</h2>
+          <h2>one employee. all your tools.</h2>
           <p>
             carl lives in your slack, works in his own sandbox, remembers how your team does things,
             and never spends more than you allow.
@@ -1140,7 +1224,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 every monday at 9, post a reminder to share last week's wins
               </div>
               <div className="rt">
-                <img className="px" src="/assets/px/chart.png" alt="" width="22" height="13" />
+                <img className="px" src="/assets/px/chart.png?v=1" alt="" width="22" height="13" />
                 <div>
                   <b>monday wins and priorities</b>
                   <span>every monday at 9:00</span>
@@ -1148,7 +1232,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 <i className="tog on"></i>
               </div>
               <div className="rt">
-                <img src="/assets/logos/linear.svg" alt="" width="16" height="16" />
+                <img src="/assets/logos/linear.svg?v=1" alt="" width="16" height="16" />
                 <div>
                   <b>weekly linear summary</b>
                   <span>every friday at 16:00</span>
@@ -1156,7 +1240,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 <i className="tog on"></i>
               </div>
               <div className="rt">
-                <img className="px" src="/assets/px/mail.png" alt="" width="20" height="14" />
+                <img className="px" src="/assets/px/mail.png?v=1" alt="" width="20" height="14" />
                 <div>
                   <b>standup reminder</b>
                   <span>paused</span>
@@ -1196,7 +1280,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <div className="ui">
               <div className="ask ask-card">
                 <p>
-                  <img className="px" src="/assets/px/calendar.png" alt="" width="16" height="16" />
+                  <img
+                    className="px"
+                    src="/assets/px/calendar.png?v=1"
+                    alt=""
+                    width="16"
+                    height="16"
+                  />
                   {" carl wants to "}
                   <b>create a scheduled task</b>
                 </p>
@@ -1273,24 +1363,24 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       </section>
       {/* tools row */}
       <section className="tools">
-        <img className="px" src="/assets/px/carl-open.png" alt="" width="64" height="68" />
+        <img className="px" src="/assets/px/carl-open.png?v=1" alt="" width="64" height="68" />
         <div>
           <p className="tools-h">and he plugs into your stack through mcp.</p>
           <div className="tool-chips">
             <span>
-              <img src="/assets/logos/github.svg" alt="" width="16" height="16" />
+              <img src="/assets/logos/github.svg?v=1" alt="" width="16" height="16" />
               github
             </span>
             <span>
-              <img src="/assets/logos/linear.svg" alt="" width="16" height="16" />
+              <img src="/assets/logos/linear.svg?v=1" alt="" width="16" height="16" />
               linear
             </span>
             <span>
-              <img src="/assets/logos/tavily.svg" alt="" width="16" height="16" />
+              <img src="/assets/logos/tavily.svg?v=1" alt="" width="16" height="16" />
               tavily
             </span>
             <span className="muted">
-              <img src="/assets/logos/mcp.svg" alt="" width="16" height="16" />+ any mcp server
+              <img src="/assets/logos/mcp.svg?v=1" alt="" width="16" height="16" />+ any mcp server
             </span>
           </div>
         </div>
@@ -1351,11 +1441,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             </div>
           </div>
           <div className="open-start">
-            <p className="open-h">self-host in 1 step</p>
-            <a className="btn btn-dark" href={DEPLOY_URL}>
-              deploy to cloudflare
-            </a>
-            <p className="open-h open-h2">or paste this into your ai agent</p>
+            <p className="open-h">paste this into your ai agent to self-host</p>
             <div className="prompt">
               <code id="agent-prompt">{AGENT_PROMPT}</code>
               <button className="copy" type="button" onClick={copyPrompt}>
@@ -1452,7 +1538,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       </section>
       {/* steps */}
       <section className="sec">
-        <h2 className="h-left">from slack to a working coworker in a few minutes.</h2>
+        <h2 className="h-left">from slack to a working employee in a few minutes.</h2>
         <ol className="steps">
           <li className="st st-b">
             <span className="n">1</span>
@@ -1484,7 +1570,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             {"stuck on something else? open an issue on "}
             <a href={REPO_URL}>github</a>.
           </p>
-          <img className="px" src="/assets/px/carl-open.png" alt="" width="64" height="68" />
+          <img className="px" src="/assets/px/carl-open.png?v=1" alt="" width="64" height="68" />
         </div>
         <div className="faq">
           <details>
@@ -1497,7 +1583,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <details>
             <summary>how is carl different from viktor?</summary>
             <p>
-              same idea, an ai coworker you tag in slack. viktor sells credits and doesn't show the
+              same idea, an ai employee you tag in slack. viktor sells credits and doesn't show the
               model cost behind them. carl shows what every task costs in dollars and adds a flat
               20%, with spend limits per member. and carl is open source, so you can run him on your
               own servers for free.
@@ -1555,25 +1641,31 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <h2>
             {"meet your next "}
             <span className="nw">(open-source)</span>
-            {" coworker."}
+            {" employee."}
           </h2>
           <p>add carl to slack today, or run him yourself for free.</p>
           <div className="cta">
             <AddToSlack className="btn btn-dark">
-              <img className="slack" src="/assets/logos/slack.svg" alt="" width="17" height="17" />
+              <img
+                className="slack"
+                src="/assets/logos/slack.svg?v=1"
+                alt=""
+                width="17"
+                height="17"
+              />
               add to slack
             </AddToSlack>
             <a className="btn btn-white" href={REPO_URL}>
-              <img src="/assets/logos/github.svg" alt="" width="17" height="17" />
+              <img src="/assets/logos/github.svg?v=1" alt="" width="17" height="17" />
               star on github
             </a>
           </div>
           <div className="sea-sprites" aria-hidden="true">
-            <img className="px" src="/assets/px/coin.png" alt="" width="32" height="32" />
-            <img className="px" src="/assets/px/calendar.png" alt="" width="40" height="40" />
-            <img className="px" src="/assets/px/carl-open.png" alt="" width="80" height="85" />
-            <img className="px" src="/assets/px/bug.png" alt="" width="40" height="40" />
-            <img className="px" src="/assets/px/chart.png" alt="" width="56" height="33" />
+            <img className="px" src="/assets/px/coin.png?v=1" alt="" width="32" height="32" />
+            <img className="px" src="/assets/px/calendar.png?v=1" alt="" width="40" height="40" />
+            <img className="px" src="/assets/px/carl-open.png?v=1" alt="" width="80" height="85" />
+            <img className="px" src="/assets/px/bug.png?v=1" alt="" width="40" height="40" />
+            <img className="px" src="/assets/px/chart.png?v=1" alt="" width="56" height="33" />
           </div>
         </div>
       </section>

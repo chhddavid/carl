@@ -10,7 +10,7 @@ You need a Slack workspace where you can install apps, a Cloudflare account with
 
 ## 2. Deploy the Worker
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chhddavid/carl)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/hirecarl/carl)
 
 Enter the Slack signing secret, bot token, and `ANTHROPIC_API_KEY` from the Claude Console. Leave `OPENROUTER_API_KEY` blank unless you plan to use OpenRouter.
 
@@ -36,7 +36,7 @@ npx wrangler queues create carl-jobs-dlq
 
 Open `https://<worker>.workers.dev/setup` and replace your Slack app manifest with the prefilled JSON. If you prefer to set it up by hand, enable **Event Subscriptions** and **Interactivity & Shortcuts**, paste the two request URLs into those settings, and add the bot events listed in the prefilled manifest. Verify the Events API URL in Slack, then save the settings.
 
-The manifest requests `channels:read` and `channels:join` and subscribes to `channel_created` and `member_joined_channel`. Reinstall the app after updating an existing manifest, and update `SLACK_BOT_TOKEN` if Slack issues a new token. By installing with learning enabled, you authorize Carl to join public channels, process recent and new messages with your model provider, and keep short notes with Slack links. Tell your team before enabling it.
+The manifest requests `channels:read` and `channels:join` and subscribes to `channel_created` and `member_joined_channel`. Reinstall the app after updating an existing manifest, and update `SLACK_BOT_TOKEN` if Slack issues a new token. By installing with learning enabled, you authorize Carl to join the public channels an admin picks in App Home, process recent and new messages with your model provider, and keep short notes with Slack links. Tell your team before enabling it.
 
 Send Carl a DM or invite `@Carl` to a channel and mention it. Carl replies in the thread.
 
@@ -63,13 +63,13 @@ Set `MONTHLY_CAP_USD` for the workspace and `DEFAULT_MEMBER_LIMIT_USD` for each 
 
 To switch providers, add an [OpenRouter API key](https://openrouter.ai/keys) as `OPENROUTER_API_KEY`. For a CLI deployment, run `npx wrangler secret put OPENROUTER_API_KEY` from the root. Set `MODEL_PROVIDER=openrouter` and `MODEL_ID` to a [model Carl can price](../../packages/metering/src/prices.ts). Put these settings in the `vars` block of the Wrangler config that deploys your Worker. Keep the root config and both self-host var blocks in `apps/agent/wrangler.jsonc` in sync. For a Deploy button install, edit the configs in the repository Workers Builds uses.
 
-Workspace admins can also change these from Carl's **Home** tab in Slack. They can pick the default model from priced models that have a key, set member limits and the default member limit, and save an Anthropic or OpenRouter key. A saved key is encrypted with `MCP_TOKEN_ENCRYPTION_KEY` and takes precedence over the environment key for that provider. Without that secret, Home shows key status only. Home choices override `MODEL_PROVIDER` and `MODEL_ID`. Members see a read-only Home with their own spend.
+Workspace admins can also change these from Carl's **Home** tab in Slack. They can pick the default model from priced models that have a key, set member limits and the default member limit, and save, replace or remove an Anthropic, OpenAI, Google Gemini or OpenRouter key. Carl checks a key with its provider (a free call that lists models) before saving it. A saved key is encrypted with `MCP_TOKEN_ENCRYPTION_KEY` and takes precedence over the environment key for that provider. Without that secret, Home shows key status only. Home choices override `MODEL_PROVIDER` and `MODEL_ID`. Members see a read-only Home with their own spend.
 
 For local development, put the key and model settings in `apps/agent/.dev.vars` and restart Wrangler. A metered free model for development is `google/gemma-4-31b-it:free`. Free endpoints may log prompts or use them for training. Use non-sensitive Slack messages with those endpoints. [OpenRouter privacy policy](https://openrouter.ai/privacy)
 
 ## Slack context and memory
 
-Carl learns from public channels and links back to the Slack messages that support each note. In a channel, tag Carl with `knowledge` to see recent facts or `forget <ID>` to remove a fact from future replies. Use `ideas off` or `ideas on` in a DM or tag Carl with the command in a channel. The setting applies to that DM recipient or channel.
+Carl learns from the public channels an admin picks in App Home (**Channel learning**) and from public channels someone invites him to. Until an admin picks channels, he learns only where he was invited. He joins quietly and never posts in a channel he joins. Removing a channel from the picker does not make him leave: use `/remove @Carl` in that channel. Carl links back to the Slack messages that support each note. In a channel, tag Carl with `knowledge` to see recent facts or `forget <ID>` to remove a fact from future replies. Use `ideas off` or `ideas on` in a DM or tag Carl with the command in a channel. The setting applies to that DM recipient or channel.
 
 | Setting                    | Default    | What it controls                                                                                                                          |
 | -------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

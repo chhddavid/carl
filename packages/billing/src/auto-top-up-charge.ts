@@ -164,7 +164,7 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
       SELECT a.org_id AS orgId FROM auto_top_ups AS a
       JOIN saved_cards AS c ON c.org_id = a.org_id
       LEFT JOIN balances AS b ON b.org_id = a.org_id
-      WHERE a.enabled = 1 AND COALESCE(b.available_micro_usd, 0) < a.threshold_micro_usd
+      WHERE a.enabled = 1 AND COALESCE(b.included_micro_usd + b.purchased_micro_usd, 0) < a.threshold_micro_usd
         AND EXISTS (SELECT 1 FROM slack_installations AS s WHERE s.org_id = a.org_id)
         AND NOT EXISTS (
           SELECT 1 FROM auto_top_up_charges AS open
@@ -429,7 +429,16 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
       }
       const customerId = await this.customerId(row.orgId);
       if (customerId) {
-        const { email } = await stripeCustomerDetails(this.deps.stripe, customerId);
+        const { country, email } = await stripeCustomerDetails(this.deps.stripe, customerId);
+        if (isBlockedCheckoutCountry(country) || isBlockedCheckoutCountry(card.billingCountry)) {
+          await this.db
+            .update(autoTopUpCharges)
+            .set({ status: "blocked", billingCountry: "AE", updatedAt: now })
+            .where(and(eq(autoTopUpCharges.id, row.id), eq(autoTopUpCharges.status, "pending")))
+            .run();
+          await this.stop(row.orgId, "blocked_region");
+          return;
+        }
         await this.attempt(row, customerId, email);
         return;
       }
@@ -496,7 +505,9 @@ export class AutoTopUpCharger implements AutoTopUpEvents {
 
   private async balance(orgId: OrgId): Promise<MicroUsd> {
     const row = await this.deps.d1
-      .prepare("SELECT available_micro_usd AS available FROM balances WHERE org_id = ?")
+      .prepare(
+        "SELECT included_micro_usd + purchased_micro_usd AS available FROM balances WHERE org_id = ?",
+      )
       .bind(orgId)
       .first<{ available: number }>();
     return microUsd(row?.available ?? 0);

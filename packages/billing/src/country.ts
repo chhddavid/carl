@@ -53,10 +53,10 @@ export function requestCountry(request: Request, edgeSecret?: string): string | 
     const code = normalizeCountryCode(request.headers.get("x-visitor-country"));
     return code && code !== "XX" && code !== "T1" ? code : null;
   }
+  // When Cloudflare reports a country for the request, only that value counts. An unknown or
+  // Tor result must not fall back to the CF-IPCountry header a visitor can set themselves.
   const cf = cfCountry.safeParse(request);
-  for (const value of [cf.data?.cf.country, request.headers.get("cf-ipcountry")]) {
-    const code = normalizeCountryCode(value);
-    if (code && code !== "XX" && code !== "T1") return code;
-  }
-  return null;
+  const source = cf.success ? cf.data.cf.country : request.headers.get("cf-ipcountry");
+  const code = normalizeCountryCode(source);
+  return code && code !== "XX" && code !== "T1" ? code : null;
 }

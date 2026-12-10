@@ -19,7 +19,12 @@ export async function syncKnowledge(
     const scanAt = install.list_cursor ? install.scan_at : now;
     if (cursor && cursor === install.list_cursor)
       throw new UpstreamError("Slack repeated the channel list cursor");
+    const toJoin = store.toJoin();
     for (const channel of channels) {
+      // Carl learns where he is a member and joins only the channels an admin chose. Channels
+      // left out here are marked as not learned when the scan finishes.
+      if (!channel.is_member && !toJoin.has(channel.id)) continue;
+      if (channel.is_member) store.joined(channel.id, now);
       store.channel(channel.id, channel.is_member ? 2 : 1, Boolean(channel.is_ext_shared), scanAt);
     }
     store.scanned(cursor, scanAt, now);
@@ -39,14 +44,15 @@ export async function syncKnowledge(
     }
     const shared = Boolean(info.is_ext_shared);
     if (!info.is_member) {
+      if (!store.toJoin().has(id)) {
+        store.restrict(id, now);
+        return;
+      }
+      // Joining is silent: Carl never announces himself in a channel.
       await client.join(id);
       if (!active()) return;
-      store.channel(id, 2, shared, now);
-      await client.post(
-        id,
-        ":books: I joined to learn how this team works. I keep short notes with Slack links and may share ideas here. Tag me with `knowledge`, `forget <ID>`, or `ideas off`.",
-      );
     }
+    store.joined(id, now);
     if (!active()) return;
     store.channel(id, 2, shared, now);
     const requestAt = Date.now();

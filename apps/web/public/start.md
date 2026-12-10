@@ -1,8 +1,8 @@
 # Set up Carl on your own Cloudflare account
 
-Carl is an open-source AI coworker for Slack. Code: https://github.com/chhddavid/carl
+Carl is an open-source AI employee for Slack. Code: https://github.com/hirecarl/carl
 
-These steps are for an AI agent or a person setting Carl up. The full guide, kept up to date with the code, is https://github.com/chhddavid/carl/blob/main/apps/agent/README.md. If anything here disagrees with it, follow that guide.
+These steps are for an AI agent or a person setting Carl up. The full guide, kept up to date with the code, is https://github.com/hirecarl/carl/blob/main/apps/agent/README.md. If anything here disagrees with it, follow that guide.
 
 ## What you need
 
@@ -13,7 +13,7 @@ These steps are for an AI agent or a person setting Carl up. The full guide, kep
 ## Steps
 
 1. Create the Slack app. In https://api.slack.com/apps choose Create New App, then From a manifest, and paste `apps/agent/slack-manifest.selfhost.json` from the repo. Install it, then copy the signing secret and the Bot User OAuth Token.
-2. Deploy the Worker with the button: https://deploy.workers.cloudflare.com/?url=https://github.com/chhddavid/carl
+2. Deploy the Worker with the button: https://deploy.workers.cloudflare.com/?url=https://github.com/hirecarl/carl
    Enter `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN` and `ANTHROPIC_API_KEY` when asked.
 3. Open `https://<your-worker>.workers.dev/setup` and replace the Slack app manifest with the prefilled one. Verify the Events API URL in Slack and save.
 4. Invite `@Carl` to a channel and mention him. He replies in the thread.

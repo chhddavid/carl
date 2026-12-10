@@ -238,7 +238,7 @@ it("parses whole-dollar settings and explains every invalid field", () => {
   });
   expect(
     parseAutoTopUpInput({ enabled: false, threshold: 10, amount: "$1,000", monthlyCap: "2000" }),
-  ).toEqual({ amount: "Each top-up must be whole dollars from $5 to $500." });
+  ).toEqual({ amount: "Each top-up must be whole dollars from $10 to $500." });
   expect(
     parseAutoTopUpInput({ enabled: "", threshold: "50", amount: "25", monthlyCap: "20" }),
   ).toEqual({
@@ -249,8 +249,8 @@ it("parses whole-dollar settings and explains every invalid field", () => {
     parseAutoTopUpInput({ enabled: "off", threshold: "0", amount: "2.50", monthlyCap: "x" }),
   ).toEqual({
     threshold: "The balance threshold must be whole dollars from $1 to $500.",
-    amount: "Each top-up must be whole dollars from $5 to $500.",
-    monthlyCap: "The monthly limit must be whole dollars from $5 to $5000.",
+    amount: "Each top-up must be whole dollars from $10 to $500.",
+    monthlyCap: "The monthly limit must be whole dollars from $10 to $5000.",
   });
   expect(() => parseAutoTopUpInput({ ...defaults, enabled: "maybe" })).toThrow(ValidationError);
 });
@@ -298,10 +298,7 @@ it("needs a saved card outside a blocked region to switch on, and records consen
   expect(await store.save(org, defaults, { by: "user_1", ipCountry: "ae" }, 3)).toEqual({
     kind: "blocked_region",
   });
-  // Slack alone cannot turn it on: no IP country is known to check against the UAE block.
-  expect(await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 3)).toEqual({
-    kind: "needs_web",
-  });
+  // An unknown IP country (Slack, Tor) is not refused: only a known AE country is.
   await store.save(org, defaults, { by: "user_1", ipCountry: "us" }, 3);
   const saved = await store.save(org, defaults, { by: "slack:U1", ipCountry: null }, 4);
   expect(saved).toMatchObject({
@@ -577,6 +574,23 @@ it("keeps a charge open on a network error and replays it with the same key", as
   });
 });
 
+it("does not retry a charge after the billing address changes to AE", async () => {
+  const org = await seed("replay-ae", { balance: 1 });
+  const retrieve = customerIn("US");
+  const create = vi
+    .spyOn(stripe.paymentIntents, "create")
+    .mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ message: "offline" }));
+  await expect(charger.consider(org)).rejects.toThrow(Stripe.errors.StripeConnectionError);
+  retrieve.mockResolvedValue({ id: "cus", address: { country: "AE" } } as never);
+  clock = may + 10 * 60 * 1_000 + 1;
+  await charger.sweep();
+  expect(create).toHaveBeenCalledOnce();
+  expect(await charges(org)).toEqual([
+    expect.objectContaining({ status: "blocked", billing_country: "AE" }),
+  ]);
+  expect((await store.view(org, clock)).enabled).toBe(false);
+});
+
 it("does not replay an unsent charge after auto top-up was turned off", async () => {
   const org = await seed("replay-off", { balance: 1 });
   customerIn("US");
@@ -601,7 +615,7 @@ it("claims atomically: a run that lost the race cannot charge inside the cooldow
   const [row] = await charges(org);
   await deliver(intentEvent("evt_claim", org, row));
   // Credited a moment ago: a second claim is refused by the same statement, cooldown included.
-  await env.DB.prepare("UPDATE balances SET available_micro_usd = 0 WHERE org_id = ?")
+  await env.DB.prepare("UPDATE balances SET purchased_micro_usd = 0 WHERE org_id = ?")
     .bind(org)
     .run();
   expect(await charger.consider(org)).toBe("cooldown");
@@ -708,6 +722,24 @@ it("sweeps every organization below its threshold and isolates failures", async 
     orgId: broken,
     code: "Error",
   });
+});
+
+it("watches the total of the included and purchased buckets", async () => {
+  const grant = (key: string, amount: number) => ({
+    kind: "grant" as const,
+    amount: usd(amount),
+    idempotencyKey: key,
+    createdAt: 0,
+  });
+  const covered = await seed("total-covered", { balance: 1 });
+  await ledger.append(covered, grant("grant:1", 10));
+  const short = await seed("total-short", { balance: 0 });
+  await ledger.append(short, grant("grant:1", 3));
+  vi.spyOn(stripe.customers, "retrieve").mockResolvedValue({ id: "cus", address: null } as never);
+  intentsReturn();
+  await charger.sweep();
+  expect(await charges(covered)).toEqual([]);
+  expect(await charges(short)).toHaveLength(1);
 });
 
 it("never lets a run start that the balance cannot cover, auto top-up or not", async () => {

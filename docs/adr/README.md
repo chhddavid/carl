@@ -6,7 +6,7 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 
 | # | Decision | Status |
 |---|---|---|
-| [0001](0001-license.md) | Apache-2.0 license | Proposed |
+| [0001](0001-license.md) | FSL-1.1-ALv2 license | Accepted |
 | [0002](0002-runtime-cloudflare.md) | Run everything on Cloudflare Workers | Proposed |
 | [0003](0003-repo-layout-and-tooling.md) | One TypeScript Worker package, pnpm, Biome, Vitest | Superseded by 0015, 0021 |
 | [0004](0004-agent-architecture.md) | Agents SDK with a Durable Object per workspace and per thread | Proposed |
@@ -39,3 +39,6 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 | [0032](0032-hosted-domain-app-hirecarl.md) | Serve hosted Carl on app.hirecarl.com | Superseded by 0033 |
 | [0033](0033-one-site-hirecarl.md) | One site: the landing page and the app on hirecarl.com | Accepted |
 | [0035](0035-auto-top-up.md) | Optional auto top-up for hosted credits | Proposed |
+| [0036](0036-hosted-plan.md) | The hosted plan: $39 a month per workspace | Proposed |
+| [0037](0037-plan-gate-and-own-key.md) | The plan gate and the workspace's own AI key | Proposed |
+| [0038](0038-task-receipts.md) | Private task receipts | Proposed |
