@@ -1,7 +1,10 @@
 import {
   InsufficientFundsError,
   NotInstalledError,
+  PlanInactiveError,
+  SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   ValidationError,
   noopTelemetry,
 } from "@carl/core";
@@ -36,19 +39,24 @@ import { modeServices } from "./mode.js";
 
 function workspaceBilling(
   workspace: () => Promise<ReturnType<Env["WORKSPACE_AGENT"]["get"]>>,
-  orgId?: OrgId,
+  orgId: OrgId | undefined,
+  /** Whether this task runs on the workspace's own key, fixed when the task was wired. */
+  ownKey: boolean,
 ): BillingGate {
   return {
     async reserve(request) {
-      const result = await (await workspace()).reserve(request, orgId);
+      const result = await (await workspace()).reserve(request, orgId, undefined, ownKey);
       // Durable Object RPC preserves the values of this union, not custom error classes.
       if (result.kind === "spend_limit") throw new SpendLimitError(result.scope);
       if (result.kind === "insufficient_funds") throw new InsufficientFundsError();
+      if (result.kind === "plan_inactive") throw new PlanInactiveError();
+      if (result.kind === "sandbox_limit") throw new SandboxLimitError(result.limit);
+      if (result.kind === "tool_limit") throw new ToolLimitError(result.limit);
       if (result.kind === "not_installed") throw new NotInstalledError();
       return result.reservation;
     },
-    async settle(id, actual) {
-      await (await workspace()).settle(id, actual);
+    async settle(id, actual, tokens) {
+      await (await workspace()).settle(id, actual, undefined, tokens);
     },
     async release(id) {
       await (await workspace()).release(id);
@@ -79,7 +87,8 @@ export async function wireThread(
   const connect = () => getAgentByName(env.WORKSPACE_AGENT, workspaceId);
   let stub: ReturnType<typeof connect> | undefined;
   const workspace = () => (stub ??= connect());
-  // The admin's App Home choice, else MODEL_PROVIDER/MODEL_ID, plus self-host keys saved there.
+  // The admin's App Home choice, else MODEL_PROVIDER/MODEL_ID, plus the keys saved there: they
+  // run self-host Carl, and a hosted workspace that switched to its own key.
   const chosen = await (await workspace()).threadModel(workspaceId);
   const model: ModelSpec = chosen.model
     ? { provider: chosen.model.provider, id: chosen.model.id }
@@ -111,8 +120,8 @@ export async function wireThread(
   );
   const deps: TaskDependencies = {
     chat,
-    models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys),
-    billing: workspaceBilling(workspace, orgId),
+    models: overrides?.models ?? services.models(overrides?.modelFetch, chosen.keys, chosen.ownKey),
+    billing: workspaceBilling(workspace, orgId, chosen.ownKey),
     deferStoppedCharge: async (charge) => (await workspace()).deferStoppedCharge(charge),
     quote: quoteModelCost,
     telemetry: noopTelemetry,

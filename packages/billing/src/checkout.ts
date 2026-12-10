@@ -15,6 +15,7 @@ interface Checkout {
   readonly successUrl: string;
   readonly cancelUrl: string;
   readonly ipCountry: string | null;
+  readonly billingCountry?: string;
   /** Told when the audit row could not be written after the session was created. */
   readonly onAuditError?: (error: unknown) => void;
   /** Only an owner or admin may replace the card that auto top-up charges. */
@@ -23,10 +24,7 @@ interface Checkout {
 
 export type CheckoutResult =
   | { readonly kind: "created"; readonly url: string }
-  | {
-      readonly kind: "blocked";
-      readonly reason: "ip_country" | "billing_country" | "unknown_country";
-    };
+  | { readonly kind: "blocked"; readonly reason: "ip_country" | "billing_country" };
 
 const checkoutUrl = z.url({ protocol: /^https$/ });
 const customerId = z.string().min(1);
@@ -56,15 +54,38 @@ export async function stripeCustomerDetails(
   };
 }
 
+interface Screening {
+  readonly orgId: OrgId;
+  readonly customerId: string;
+  readonly ipCountry: string | null;
+  readonly billingCountry?: string;
+  readonly kind: "credits" | "plan";
+  /** What the visitor is about to pay. */
+  readonly amount: MicroUsd;
+}
+
+export type ScreenedCheckout =
+  | Extract<CheckoutResult, { readonly kind: "blocked" }>
+  | {
+      readonly kind: "clear";
+      /** The visitor's IP country, for the Checkout metadata. */
+      readonly country: string | null;
+      /** Saves the created session in the attempts log. The session already exists, so a
+       * failed audit row is reported instead of turned into an error page. */
+      readonly created: (
+        stripeSessionId: string,
+        onAuditError?: (error: unknown) => void,
+      ) => Promise<void>;
+    };
+
 // Refuses blocked countries before any Checkout Session exists, and records every
-// attempt with the visitor's IP country.
-export async function createCreditCheckout(
+// attempt with the visitor's IP country. Credit packs and the plan share it.
+export async function screenCheckout(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
-  { orgId, customerId, pack, successUrl, cancelUrl, ipCountry, onAuditError, saveCard }: Checkout,
-  now: () => number = Date.now,
-): Promise<CheckoutResult> {
-  if (!isValidTopUp(pack)) throw new ValidationError("Invalid credit amount");
+  { orgId, customerId, ipCountry, billingCountry, kind, amount }: Screening,
+  now: () => number,
+): Promise<ScreenedCheckout> {
   const country = normalizeCountryCode(ipCountry);
   const record = (
     outcome: (typeof checkoutAttempts.$inferInsert)["outcome"],
@@ -76,7 +97,8 @@ export async function createCreditCheckout(
       .values({
         id: crypto.randomUUID(),
         orgId,
-        pack: Number(pack),
+        pack: Number(amount),
+        kind,
         ipCountry: country,
         billingCountry: billing,
         outcome,
@@ -89,18 +111,66 @@ export async function createCreditCheckout(
     await record("blocked_ip_country", null);
     return { kind: "blocked", reason: "ip_country" };
   }
-  // No country (missing, XX, or Tor) cannot be shown to be outside the blocked list.
-  if (country === null) {
-    await record("blocked_unknown_country", null);
-    return { kind: "blocked", reason: "unknown_country" };
+  if (isBlockedCheckoutCountry(billingCountry)) {
+    await record("blocked_billing_country", normalizeCountryCode(billingCountry));
+    return { kind: "blocked", reason: "billing_country" };
   }
   const { country: billing } = await stripeCustomerDetails(stripe, customerId);
   if (isBlockedCheckoutCountry(billing)) {
     await record("blocked_billing_country", billing);
     return { kind: "blocked", reason: "billing_country" };
   }
+  return {
+    kind: "clear",
+    country,
+    created: async (stripeSessionId, onAuditError) => {
+      try {
+        await record("created", billing ?? normalizeCountryCode(billingCountry), stripeSessionId);
+      } catch (error) {
+        onAuditError?.(error);
+      }
+    },
+  };
+}
 
-  const metadata = { org_id: orgId, product: STRIPE_PRODUCT_TAG, ip_country: country };
+export async function createCreditCheckout(
+  stripe: Stripe,
+  db: ReturnType<typeof createDb>,
+  {
+    orgId,
+    customerId,
+    pack,
+    successUrl,
+    cancelUrl,
+    ipCountry,
+    billingCountry,
+    onAuditError,
+    saveCard,
+  }: Checkout,
+  now: () => number = Date.now,
+): Promise<CheckoutResult> {
+  if (!isValidTopUp(pack)) throw new ValidationError("Invalid credit amount");
+  const screened = await screenCheckout(
+    stripe,
+    db,
+    {
+      orgId,
+      customerId,
+      ipCountry,
+      ...(billingCountry === undefined ? {} : { billingCountry }),
+      kind: "credits",
+      amount: pack,
+    },
+    now,
+  );
+  if (screened.kind === "blocked") return screened;
+
+  const country = screened.country;
+  const metadata = {
+    org_id: orgId,
+    product: STRIPE_PRODUCT_TAG,
+    ...(country === null ? {} : { ip_country: country }),
+  };
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
@@ -119,6 +189,8 @@ export async function createCreditCheckout(
       ],
       client_reference_id: orgId,
       customer: customerId,
+      // Prices are in USD whatever the account setting says: every USD check downstream relies on it.
+      adaptive_pricing: { enabled: false },
       billing_address_collection: "required",
       customer_update: { address: "auto" },
       payment_intent_data: {
@@ -132,17 +204,21 @@ export async function createCreditCheckout(
     },
     { idempotencyKey: crypto.randomUUID() },
   );
+  return recordSession(session, screened, onAuditError);
+}
+
+/** Checks Stripe's session, logs it as created and returns the URL to send the visitor to. */
+export async function recordSession(
+  session: { readonly id: string; readonly url?: string | null },
+  screened: Extract<ScreenedCheckout, { kind: "clear" }>,
+  onAuditError?: (error: unknown) => void,
+): Promise<{ readonly kind: "created"; readonly url: string }> {
   const url = checkoutUrl.safeParse(session.url);
   const id = sessionId.safeParse(session.id);
   if (!url.success || !id.success) {
     throw new UpstreamError("Stripe did not return a Checkout URL");
   }
-  // The session already exists, so a failed audit row must not turn into an error page.
-  try {
-    await record("created", billing, id.data);
-  } catch (error) {
-    onAuditError?.(error);
-  }
+  await screened.created(id.data, onAuditError);
   return { kind: "created", url: url.data };
 }
 
@@ -164,18 +240,26 @@ async function customerExists(stripe: Stripe, id: string): Promise<boolean> {
   }
 }
 
+/** Which Stripe account a customer lives on: credits, or the plan's own account when split. */
+export type CustomerAccount = "credits" | "plan";
+
 export async function ensureStripeCustomer(
   stripe: Stripe,
   db: ReturnType<typeof createDb>,
   orgId: OrgId,
   email: string,
+  account: CustomerAccount = "credits",
 ): Promise<string> {
-  const findCustomer = () =>
-    db
-      .select({ stripeCustomerId: orgs.stripeCustomerId })
+  const column = account === "plan" ? orgs.planStripeCustomerId : orgs.stripeCustomerId;
+  const prefix = account === "plan" ? "carl-plan-customer" : "carl-customer";
+  const findCustomer = async () => {
+    const row = await db
+      .select({ stripeCustomerId: column })
       .from(orgs)
       .where(eq(orgs.id, orgId))
       .get();
+    return row;
+  };
 
   const existing = customerRow.safeParse(await findCustomer());
   if (!existing.success) throw new ValidationError("Billing organization was not found");
@@ -187,9 +271,7 @@ export async function ensureStripeCustomer(
     const customer = await stripe.customers.create(
       { email, metadata: { org_id: orgId, product: STRIPE_PRODUCT_TAG } },
       {
-        idempotencyKey: stale
-          ? `carl-customer:${orgId}:replaces:${stale}`
-          : `carl-customer:${orgId}`,
+        idempotencyKey: stale ? `${prefix}:${orgId}:replaces:${stale}` : `${prefix}:${orgId}`,
       },
     );
     created = customer.id;
@@ -207,13 +289,8 @@ export async function ensureStripeCustomer(
 
   await db
     .update(orgs)
-    .set({ stripeCustomerId: id.data })
-    .where(
-      and(
-        eq(orgs.id, orgId),
-        stale ? eq(orgs.stripeCustomerId, stale) : isNull(orgs.stripeCustomerId),
-      ),
-    )
+    .set(account === "plan" ? { planStripeCustomerId: id.data } : { stripeCustomerId: id.data })
+    .where(and(eq(orgs.id, orgId), stale ? eq(column, stale) : isNull(column)))
     .run();
   const saved = customerRow.safeParse(await findCustomer());
   if (!saved.success || !saved.data.stripeCustomerId) {

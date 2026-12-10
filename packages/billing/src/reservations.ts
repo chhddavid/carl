@@ -7,6 +7,7 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TokenCount,
 } from "@carl/core";
 import { PRICE_TABLE_VERSION, clampSettlement } from "@carl/metering";
 
@@ -36,7 +37,12 @@ export async function closeReservation(
   id: ReservationId,
   now: number,
   close:
-    | { kind: "settle"; actual: MicroUsd; onOverrun?: (amount: MicroUsd) => void }
+    | {
+        kind: "settle";
+        actual: MicroUsd;
+        tokens?: TokenCount | undefined;
+        onOverrun?: (amount: MicroUsd) => void;
+      }
     | { kind: "release" },
 ): Promise<void> {
   const entries = await ledger.entries(account, { reservationId: id });
@@ -49,6 +55,8 @@ export async function closeReservation(
     held.amount,
     close.kind === "settle" ? close.actual : microUsd(0),
   );
+  // A hold of zero is a charge waived on purpose (the workspace's own key paid): nothing to log.
+  const waived = held.amount === 0;
 
   await ledger.append(account, {
     ...held,
@@ -56,6 +64,7 @@ export async function closeReservation(
     amount: charged,
     idempotencyKey: `terminal:${id}`,
     createdAt: now,
+    tokens: close.kind === "settle" ? close.tokens : undefined,
   });
-  if (close.kind === "settle" && overrun > 0) close.onOverrun?.(overrun);
+  if (close.kind === "settle" && overrun > 0 && !waived) close.onOverrun?.(overrun);
 }

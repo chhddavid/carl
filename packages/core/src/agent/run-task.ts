@@ -2,7 +2,12 @@ import type { ModelMessage } from "ai";
 import { replyPrivately } from "../chat.js";
 import type { ChatPlatform, ReplyStream } from "../chat.js";
 import { commandInstruction } from "../commands.js";
-import { ModelPriceUnavailableError, NotInstalledError, ValidationError } from "../errors.js";
+import {
+  ModelPriceUnavailableError,
+  NotInstalledError,
+  ProviderBusyError,
+  ValidationError,
+} from "../errors.js";
 import type { MemberId, TaskId } from "../ids.js";
 import type { Logger } from "../log.js";
 import { ToolGate, requestApproval, resumedMessages } from "./approval.js";
@@ -15,7 +20,7 @@ import {
   fileToolEstimate,
   fileTools,
 } from "./file-tools.js";
-import { estimateInput, isMemberLimit, limitMessage } from "./task-helpers.js";
+import { estimateInput, isPrivateLimit, limitMessage } from "./task-helpers.js";
 import type { TaskDependencies, TaskInput, TaskOutcome } from "./task.js";
 import { runToolLoop } from "./tool-loop.js";
 
@@ -246,6 +251,7 @@ async function runChatTask(
     const reason =
       message ??
       (error instanceof ModelPriceUnavailableError ||
+      error instanceof ProviderBusyError ||
       (error instanceof ValidationError && error.message === stepLimitMessage)
         ? error.message
         : failureMessage);
@@ -254,7 +260,7 @@ async function runChatTask(
     else if (
       message &&
       task.prompt === undefined &&
-      isMemberLimit(error) &&
+      isPrivateLimit(error) &&
       chat.postPrivateMessage
     )
       cleanup.push(replyPrivately(chat, ref, task.memberId, message, privateLimitAck));

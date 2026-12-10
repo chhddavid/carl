@@ -26,6 +26,11 @@ export function logAuthError() {
   log.error("auth_request_failed", { code: "better_auth" });
 }
 
+/** A warning: the edge's secret did not match, so sign-in ran without its rate limit. */
+export function logAuthRateLimitSkipped() {
+  log.error("auth_rate_limit_skipped_unverified_edge", {});
+}
+
 export function logSlackWelcomeError(code: string) {
   log.error("slack_welcome_failed", { code });
 }

@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { z } from "zod";
 import worker from "../src/index.js";
 import { threadAgentName } from "../src/job.js";
-import { parseMcpCommand } from "../src/mcp/commands.js";
+import { customConnectionName, parseMcpCommand } from "../src/mcp/commands.js";
 import { McpCrypto } from "../src/mcp/crypto.js";
 import { wireThread } from "../src/wiring/thread.js";
 import type { WorkspaceAgent } from "../src/workspace-agent.js";
@@ -778,14 +778,15 @@ it("rejects disabled and private grants, reconnects an expired grant, and remove
   expect(storage).toEqual([[], [], []]);
 });
 
-it("saves encrypted OAuth tokens and client information after restoring the callback transport", async () => {
-  const issuer = "https://issuer.example.test";
-  const resource = "https://mcp.linear.app/.well-known/oauth-protected-resource/mcp";
-  let expectedChallenge: string | null = null;
+const issuer = "https://issuer.example.test";
+
+/** An OAuth server with dynamic registration and PKCE in front of a fixture MCP server. */
+function mockOAuthMcp(url: string, offered: readonly FixtureTool[]) {
+  const { origin, pathname } = new URL(url);
+  const resource = `${origin}/.well-known/oauth-protected-resource${pathname}`;
+  const pkce = { challenge: null as string | null };
   network.use(
-    http.get(resource, () =>
-      HttpResponse.json({ resource: linearUrl, authorization_servers: [issuer] }),
-    ),
+    http.get(resource, () => HttpResponse.json({ resource: url, authorization_servers: [issuer] })),
     http.get(`${issuer}/.well-known/oauth-authorization-server`, () =>
       HttpResponse.json({
         issuer,
@@ -802,7 +803,7 @@ it("saves encrypted OAuth tokens and client information after restoring the call
       const meta = z.object({ redirect_uris: z.url().array() }).parse(await request.json());
       return HttpResponse.json({
         ...meta,
-        client_id: "linear-fixture",
+        client_id: "oauth-fixture",
         client_secret: clientSecret,
         token_endpoint_auth_method: "none",
       });
@@ -815,7 +816,7 @@ it("saves encrypted OAuth tokens and client information after restoring the call
         .regex(/^[A-Za-z0-9._~-]{43,128}$/)
         .parse(data.get("code_verifier"));
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-      expect(encodeBase64Url(new Uint8Array(digest))).toBe(expectedChallenge);
+      expect(encodeBase64Url(new Uint8Array(digest))).toBe(pkce.challenge);
       return HttpResponse.json({
         access_token: oauthToken,
         token_type: "Bearer",
@@ -824,25 +825,41 @@ it("saves encrypted OAuth tokens and client information after restoring the call
     }),
   );
   mockMcp(
-    linearUrl,
+    url,
     (request) => {
       if (request.headers.get("authorization") !== `Bearer ${oauthToken}`) {
         return new HttpResponse(null, {
           status: 401,
-          headers: {
-            "www-authenticate": `Bearer resource_metadata="${resource}"`,
-          },
+          headers: { "www-authenticate": `Bearer resource_metadata="${resource}"` },
         });
       }
     },
-    [
-      {
-        name: "list_issues",
-        description: "Read issues",
-        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: [] },
-      },
-    ],
+    offered,
   );
+  return pkce;
+}
+
+/** Follows the OAuth redirect from a connect page and returns the approved callback URL. */
+function approve(begin: Response, pkce: { challenge: string | null }) {
+  expect(begin.status).toBe(302);
+  const authorize = new URL(z.url().parse(begin.headers.get("location")));
+  expect(authorize.origin).toBe(issuer);
+  expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
+  pkce.challenge = authorize.searchParams.get("code_challenge");
+  const callback = new URL(z.url().parse(authorize.searchParams.get("redirect_uri")));
+  callback.searchParams.set("state", z.string().parse(authorize.searchParams.get("state")));
+  callback.searchParams.set("code", "fixture-authorization-code");
+  return callback;
+}
+
+it("saves encrypted OAuth tokens and client information after restoring the callback transport", async () => {
+  const pkce = mockOAuthMcp(linearUrl, [
+    {
+      name: "list_issues",
+      description: "Read issues",
+      inputSchema: { type: "object", properties: { query: { type: "string" } }, required: [] },
+    },
+  ]);
   const team = workspaceId.parse("T_MCP_OAUTH");
   const stub = await getAgentByName(env.WORKSPACE_AGENT, team);
   const start = await stub.mcpCommand({
@@ -852,16 +869,8 @@ it("saves encrypted OAuth tokens and client information after restoring the call
   });
   const link = connectUrl(start.text);
   expect((await browser(link, { method: "HEAD" })).status).toBe(200);
-  const begin = await browser(link);
-  expect(begin.status).toBe(302);
+  const callback = approve(await browser(link), pkce);
   expect((await browser(link)).status).toBe(400);
-  const authorize = new URL(z.url().parse(begin.headers.get("location")));
-  expect(authorize.origin).toBe(issuer);
-  expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
-  expectedChallenge = authorize.searchParams.get("code_challenge");
-  const callback = new URL(z.url().parse(authorize.searchParams.get("redirect_uri")));
-  callback.searchParams.set("state", z.string().parse(authorize.searchParams.get("state")));
-  callback.searchParams.set("code", "fixture-authorization-code");
   await runInDurableObject(stub, (_agent, state) => {
     state.storage.sql.exec("UPDATE mcp_connections SET status = 'needs_auth'");
   });
@@ -1035,4 +1044,101 @@ it("lists usable connections without server text, whether or not a request names
 
   await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disable", id } });
   expect((await stub.mcpTools({ actor: member, text: "find notes" })).catalog).toEqual([]);
+});
+
+it("connects the Notion preset with OAuth and runs only its curated reads unattended", async () => {
+  const notionUrl = "https://mcp.notion.com/mcp";
+  const read: JSONSchema7 = { type: "object", properties: { query: { type: "string" } } };
+  const pkce = mockOAuthMcp(notionUrl, [
+    { name: "notion-search", description: "Search", inputSchema: read },
+    { name: "notion-update-page", inputSchema: { type: "object" } },
+    { name: "notion-query-meeting-notes", inputSchema: read, annotations: { readOnlyHint: true } },
+  ]);
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_OAUTH");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "Notion", private: false },
+  });
+  const callback = approve(await browser(connectUrl(start.text)), pkce);
+  expect((await browser(callback.href)).status).toBe(200);
+  expect(messages.find(({ text }) => text.includes("Notion is connected"))?.text).toContain(
+    "Carl can search and read pages",
+  );
+  const chosen = await stub.mcpTools({ actor: member, text: "what does Notion say about launch?" });
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["notion-search", "auto"],
+    ["notion-query-meeting-notes", "ask"],
+    ["notion-update-page", "ask"],
+  ]);
+  const id = z.string().parse(chosen.tools[0]?.connectionId);
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
+}, 25_000);
+
+it("connects the Stripe preset with an agent key and asks before writes", async () => {
+  let accepted = true;
+  mockMcp(
+    "https://mcp.stripe.com",
+    (request) => {
+      expect(request.headers.get("authorization")).toBe(`Bearer ${accessToken}`);
+      if (!accepted) return HttpResponse.json({ message: "Unauthorized" }, { status: 401 });
+    },
+    [
+      {
+        name: "stripe_api_read",
+        description: "Read with a GET method",
+        inputSchema: { type: "object", properties: { path: { type: "string" } } },
+      },
+      { name: "stripe_api_write", inputSchema: { type: "object" } },
+      { name: "send_money", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    ],
+  );
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_STRIPE");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "stripe", private: false },
+  });
+  const url = connectUrl(start.text);
+  const form = await (await browser(url)).text();
+  expect(form).toContain("Connect Stripe");
+  expect(form).toContain("Stripe agent API key");
+  expect(form).toContain("read permissions only");
+  expect((await submit(url)).status).toBe(200);
+  const chosen = await stub.mcpTools({ actor: member, text: "show Stripe refunds this week" });
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["stripe_api_read", "auto"],
+    ["send_money", "ask"],
+    ["stripe_api_write", "ask"],
+  ]);
+  const id = z.string().parse(chosen.tools[0]?.connectionId);
+  const work = {
+    taskId: taskId.parse("stripe-fixture"),
+    actor: member,
+    connectionId: id,
+    args: {},
+  };
+  await expect(stub.callMcpTool({ ...work, tool: "stripe_api_write" })).resolves.toMatchObject({
+    ok: false,
+    code: "approval_required",
+  });
+  accepted = false;
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disable", id } });
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "enable", id } });
+  await expect(stub.callMcpTool({ ...work, tool: "stripe_api_read" })).resolves.toMatchObject({
+    code: "needs_auth",
+  });
+});
+
+it("accepts preset aliases in connect and keeps them out of custom names", () => {
+  const command = (text: string) =>
+    parseMcpCommand(makeJob("T_MCP", `<@U_CARL> ${text}`, "alias").message);
+  expect(command("connect jira")).toEqual({ kind: "connect", target: "jira", private: false });
+  expect(command("connect atlassian private")).toEqual({
+    kind: "connect",
+    target: "atlassian",
+    private: true,
+  });
+  expect(customConnectionName("confluence")).toBeUndefined();
+  expect(customConnectionName("reports")).toBe("reports");
 });

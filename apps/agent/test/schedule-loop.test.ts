@@ -2,7 +2,7 @@ import { D1LedgerRepository } from "@carl/billing";
 import { memberId, microUsd, orgId, taskId, workspaceId } from "@carl/core";
 import type { WorkspaceId } from "@carl/core";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
-import { FakeLanguageModel, signSlackRequest, slackMention } from "@carl/testing";
+import { FakeLanguageModel, seedActivePlan, signSlackRequest, slackMention } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
 import { simulateReadableStream } from "ai";
@@ -105,6 +105,7 @@ async function fixture(name: string, funded = true) {
   const org = env.DB ? orgId.parse(`schedule-${name}`) : undefined;
   if (env.DB && org) {
     await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, 0)").bind(org).run();
+    await seedActivePlan(env.DB, org);
     await installations.link(
       {
         teamId: team,

@@ -1,6 +1,7 @@
 export * from "./agent/code-task.js";
 export * from "./agent/run-task.js";
 export * from "./analysis.js";
+export { graceNudge, planMessage } from "./agent/task-helpers.js";
 export * from "./billing.js";
 export * from "./chat.js";
 export * from "./code-host.js";
@@ -57,3 +58,4 @@ export {
 export type { CarlToolName } from "./commands.js";
 export { Attachments, deliverFiles, fileTools } from "./agent/file-tools.js";
 export { buildCsv, safeFilename, safeName } from "./files/csv.js";
+export { isProviderBusy, providerRetryAfterMs } from "./agent/provider-busy.js";

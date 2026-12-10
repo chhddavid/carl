@@ -1,7 +1,7 @@
 import { D1LedgerRepository } from "@carl/billing";
 import { inboundMessage, mcpPresets, memberId, microUsd, orgId, workspaceId } from "@carl/core";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
-import { FakeLanguageModel } from "@carl/testing";
+import { FakeLanguageModel, seedActivePlan } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
 import { simulateReadableStream } from "ai";
@@ -130,6 +130,7 @@ async function fixture(name: string, visibility: "workspace" | "private" = "work
   const hostedLedger = env.DB && new D1LedgerRepository(env.DB);
   if (env.DB && org && hostedLedger) {
     await env.DB.prepare("INSERT INTO orgs (id, created_at) VALUES (?, 0)").bind(org).run();
+    await seedActivePlan(env.DB, org);
     const installations = new D1SlackInstallations(
       env.DB,
       await importTokenKey(env.SLACK_TOKEN_ENCRYPTION_KEY),

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import {
   InsufficientFundsError,
   ModelPriceUnavailableError,
+  ProviderBusyError,
   SpendLimitError,
   UpstreamError,
   createLogger,
@@ -174,7 +175,7 @@ it("reserves before calling the model, batches deltas, and settles actual usage"
     },
   ]);
   expect(deps.billing.reserve).toHaveBeenCalledWith(expect.objectContaining({ maxCost: 30 }));
-  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10);
+  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10, { input: 9, output: 4 });
   expect(reply.append).toHaveBeenCalledExactlyOnceWith("a".repeat(2_000));
   expect(reply.finish).toHaveBeenCalledWith("done");
   expect(deps.chat.setStatus.mock.calls).toEqual([
@@ -520,18 +521,18 @@ it("logs the provider status, not the response body, when the model call fails",
   model.doStream = () =>
     Promise.reject(
       new APICallError({
-        message: "Rate limited",
+        message: "Bad request",
         url: "https://provider.test/v1/chat",
         requestBodyValues: {},
-        statusCode: 429,
+        statusCode: 400,
         responseBody: "secret prompt echo",
-        isRetryable: true,
+        isRetryable: false,
       }),
     );
   await expect(runTask(task, deps)).rejects.toThrow(UpstreamError);
   const logged = lines.join("\n");
   expect(logged).toContain('"event":"task.model.failed"');
-  expect(logged).toContain('"status":429');
+  expect(logged).toContain('"status":400');
   expect(logged).not.toContain("secret prompt echo");
 });
 
@@ -642,7 +643,11 @@ it.each(["pending", "unavailable", "reported"])(
         fallback: 10,
       });
     } else {
-      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(id, 10);
+      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(
+        id,
+        10,
+        ...(state === "reported" ? [{ input: 4, output: 2 }] : []),
+      );
       if (state === "reported")
         expect(deps.quote).toHaveBeenLastCalledWith(task.model, { usage: providerUsage });
       else expect(warn).toHaveBeenCalledWith("billing.stop_estimated", { taskId: task.id });
@@ -744,4 +749,86 @@ it("offers no run_python without a sandbox and tells the model how to enable it"
   const call = model.doStreamCalls[0];
   expect(call?.tools ?? []).not.toContainEqual(expect.objectContaining({ name: "run_python" }));
   expect(JSON.stringify(call?.prompt)).toContain("Running code is off here.");
+});
+
+function busyError(headers?: Record<string, string>) {
+  return new APICallError({
+    message: "Resource has been exhausted (e.g. check quota).",
+    url: "https://provider.test/v1/chat",
+    requestBodyValues: {},
+    statusCode: 429,
+    ...(headers && { responseHeaders: headers }),
+    responseBody: "secret prompt echo",
+    isRetryable: true,
+  });
+}
+
+function busySetup(failures: number, headers?: Record<string, string>) {
+  const context = setup();
+  const { model, deps } = context;
+  const answer = model.doStream.bind(model);
+  let calls = 0;
+  model.doStream = (options) => {
+    calls++;
+    return calls <= failures ? Promise.reject(busyError(headers)) : answer(options);
+  };
+  const waits: number[] = [];
+  const lines: string[] = [];
+  const busyDeps = {
+    ...deps,
+    logger: createLogger((line) => lines.push(line)),
+    sleep: vi.fn((ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    }),
+  };
+  return { ...context, deps: busyDeps, waits, lines };
+}
+
+it("retries a busy provider with growing, jittered waits and answers", async () => {
+  const { deps, reply, waits } = busySetup(2);
+  await expect(runTask(task, deps)).resolves.toEqual({ outcome: "done" });
+  expect(waits).toHaveLength(2);
+  expect(waits[0]).toBeGreaterThanOrEqual(500);
+  expect(waits[0]).toBeLessThanOrEqual(1_000);
+  expect(waits[1]).toBeGreaterThanOrEqual(1_000);
+  expect(waits[1]).toBeLessThanOrEqual(2_000);
+  // The two turned-away calls are released; only the answer is charged.
+  expect(deps.billing.release).toHaveBeenCalledTimes(2);
+  expect(deps.billing.settle).toHaveBeenCalledOnce();
+  expect(reply.finish).toHaveBeenCalledOnce();
+  expect(reply.fail).not.toHaveBeenCalled();
+});
+
+it("says Carl is busy after a few tries, within a bounded wait, and charges nothing", async () => {
+  const { deps, reply, waits, lines } = busySetup(Infinity);
+  await expect(runTask(task, deps)).rejects.toThrow(ProviderBusyError);
+  expect(waits).toHaveLength(3);
+  expect(waits.reduce((total, ms) => total + ms, 0)).toBeLessThanOrEqual(20_000);
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(deps.billing.release).toHaveBeenCalledTimes(4);
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(
+    "Carl is busy right now, try again in a minute.",
+  );
+  const logged = lines.join("\n");
+  expect(logged).toContain('"event":"task.model.busy"');
+  expect(logged).not.toContain("secret prompt echo");
+});
+
+it("waits as long as the provider's Retry-After asks", async () => {
+  const { deps, waits } = busySetup(1, { "retry-after": "3" });
+  await expect(runTask(task, deps)).resolves.toEqual({ outcome: "done" });
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThanOrEqual(3_000);
+  expect(waits[0]).toBeLessThanOrEqual(3_250);
+});
+
+it("gives up at once when the provider asks for a longer wait than a reply can take", async () => {
+  const { deps, waits, reply } = busySetup(1, { "retry-after": "60" });
+  await expect(runTask(task, deps)).rejects.toThrow(ProviderBusyError);
+  expect(waits).toHaveLength(0);
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(reply.fail).toHaveBeenCalledExactlyOnceWith(
+    "Carl is busy right now, try again in a minute.",
+  );
 });

@@ -113,6 +113,11 @@ export function createKnowledgeTables(sql: SqlStorage) {
     status TEXT NOT NULL, created_at INTEGER NOT NULL, sent_at INTEGER,
     PRIMARY KEY (account, batch, slot)
   );
+  CREATE TABLE IF NOT EXISTS knowledge_choice (
+    account TEXT NOT NULL, channel TEXT NOT NULL, chosen_by TEXT NOT NULL, chosen_at INTEGER NOT NULL,
+    joined_at INTEGER,
+    PRIMARY KEY (account, channel)
+  );
   CREATE TABLE IF NOT EXISTS knowledge_mute (
     account TEXT NOT NULL, audience TEXT NOT NULL, destination TEXT NOT NULL,
     PRIMARY KEY (account, audience, destination)

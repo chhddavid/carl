@@ -131,13 +131,13 @@ button.btn:focus-visible {
 
 /* Inline styles moved to classes: the app's content security policy blocks style attributes. */
 .plan-art-sky {
-  background-image: url(/assets/scenes/plan-sky.svg);
+  background-image: url(/assets/scenes/plan-spring.png?v=1);
 }
 .plan-art-hills {
-  background-image: url(/assets/scenes/plan-hills.svg);
+  background-image: url(/assets/scenes/plan-summer.png?v=1);
 }
 .plan-art-mountains {
-  background-image: url(/assets/scenes/plan-mountains.svg);
+  background-image: url(/assets/scenes/plan-autumn.png?v=1);
 }
 .bar .w-18 {
   width: 18%;

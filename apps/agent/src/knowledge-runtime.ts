@@ -1,6 +1,12 @@
-import { NotInstalledError, memberId } from "@carl/core";
+import {
+  NotInstalledError,
+  isProviderBusy,
+  memberId,
+  providerRetryAfterMs,
+  workspaceId,
+} from "@carl/core";
 import type { Logger, MemberId, OrgId, WorkspaceId } from "@carl/core";
-import { SlackChannels, retryAfterMs, slackErrorCode } from "@carl/slack";
+import { MAX_LEARNING_CHANNELS, SlackChannels, retryAfterMs, slackErrorCode } from "@carl/slack";
 import type { ChannelObservation } from "@carl/slack";
 import { z } from "zod";
 import { deliverIdeas, generateIdeas, muteIdeas } from "./ideas.js";
@@ -30,6 +36,8 @@ not current truth. Skip duplicates of previous ideas. Use the channel ID only if
 channel and the idea is appropriate for everyone there. Rate usefulness from 0 to 1.`;
 
 const userCacheTtl = 6 * hour;
+/** Learning waits 15 to 30 minutes after the AI provider turns it away for load. */
+const busyBackoffMs = 15 * 60_000;
 const userFailureTtl = 5 * 60_000;
 
 interface RuntimeOptions {
@@ -100,6 +108,19 @@ export class KnowledgeRuntime {
     return { install, store };
   }
 
+  /** Saves the channels an admin chose. False when learning is off for this install. */
+  async choose(channels: readonly string[], chosenBy: MemberId) {
+    const session = await this.begin();
+    if (!session) return false;
+    session.store.choose(channels, chosenBy, Date.now());
+    return true;
+  }
+
+  /** The chosen channels, or undefined when learning is off for this install. */
+  async chosen() {
+    return (await this.begin())?.store.chosen();
+  }
+
   observe(store: KnowledgeStore, observation: ChannelObservation, botUser: MemberId) {
     const { event } = observation;
     const now = Date.now();
@@ -139,6 +160,7 @@ export class KnowledgeRuntime {
         occurredAt,
       );
       store.clear();
+      store.forgetChoice();
     });
     this.users.clear();
   }
@@ -206,6 +228,17 @@ export class KnowledgeRuntime {
       if (active())
         await deliverIdeas(store, client, active, (user) => this.fullMember(client, user), now);
     } catch (error) {
+      if (isProviderBusy(error)) {
+        // A busy AI provider: defer learning well clear of members' tasks, spread out so many
+        // workspaces don't come back at once.
+        const wait = Math.max(
+          providerRetryAfterMs(error) ?? 0,
+          busyBackoffMs * (1 + Math.random()),
+        );
+        backOff?.(Date.now() + wait);
+        logger.warn("knowledge.tick.busy", { workspaceId: workspace, waitMs: Math.round(wait) });
+        return;
+      }
       const wait = retryAfterMs(error);
       if (wait !== undefined) backOff?.(Date.now() + wait);
       logger.warn("knowledge.tick.failed", { workspaceId: workspace, code: slackErrorCode(error) });
@@ -384,6 +417,17 @@ export class KnowledgeRuntime {
     }
   }
 }
+
+/** Public channel IDs from Slack's channel picker. */
+export const learningChannelIds = z
+  .array(z.string().regex(/^C[A-Z0-9]{1,31}$/))
+  .max(MAX_LEARNING_CHANNELS)
+  .transform((ids) => [...new Set(ids)]);
+export const learningChannelsChange = z.object({
+  workspaceId,
+  setBy: memberId,
+  channels: learningChannelIds,
+});
 
 export const knowledgeCommandInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("list") }),

@@ -1,10 +1,12 @@
-import { memberId, workspaceId } from "@carl/core";
+import type { HostedAccess } from "@carl/billing";
+import { memberId, microUsd, workspaceId } from "@carl/core";
 import type { Logger, MemberId, ModelProvider, ModelSpec, OrgId, WorkspaceId } from "@carl/core";
+import { modelPrice } from "@carl/metering";
 import { MAX_HOME_FACTS, modelOptionValue } from "@carl/slack";
-import type { HomeState, KeyProvider } from "@carl/slack";
+import type { HomeState, KeyProvider, ModelOption } from "@carl/slack";
 import { z } from "zod";
 import type { McpCrypto } from "./mcp/crypto.js";
-import { modelChoices, sameModel } from "./model-choices.js";
+import { modelChoices, ownKeyDefault, sameModel } from "./model-choices.js";
 import { errorCode } from "./wiring/config.js";
 import type { WorkspaceMemory } from "./workspace-memory.js";
 import { keyProvider, modelKeyInput } from "./workspace-settings.js";
@@ -25,11 +27,22 @@ export const modelKeyChange = z.object({
   setBy: memberId,
   input: modelKeyInput,
 });
+export const modelKeyRemoval = z.object({
+  workspaceId,
+  removedBy: memberId,
+  provider: keyProvider,
+});
 export const memoryDeletion = z.object({
   workspaceId,
   deletedBy: memberId,
   channelId: z.string().min(1).max(32),
   id: z.int().positive(),
+});
+
+export const aiModeChange = z.object({
+  workspaceId,
+  setBy: memberId,
+  mode: z.enum(["credits", "own"]),
 });
 
 type ModelKeys = Partial<Record<KeyProvider, string>>;
@@ -49,8 +62,17 @@ interface HomeServices {
   readonly connections: (org: OrgId | undefined, member: MemberId, admin: boolean) => Connections;
   readonly github: boolean;
   readonly currentOrg: () => Promise<OrgId | undefined>;
+  /** Hosted only: the organization's own-key switch. */
+  readonly access?: HostedAccess | undefined;
+  /** Hosted only: coding server jobs a day on the workspace's own key. */
+  readonly sandboxDailyCap?: number | undefined;
+  /** Hosted only: Carl's fee in basis points, shown in model prices on Carl's AI. */
+  readonly feeBps?: number | undefined;
   readonly logger: Logger;
 }
+
+export type AiModeResult =
+  { readonly kind: "saved" } | { readonly kind: "no_key" } | { readonly kind: "unavailable" };
 
 const purpose = (provider: KeyProvider) => `model-key:${provider}`;
 
@@ -58,40 +80,82 @@ const purpose = (provider: KeyProvider) => `model-key:${provider}`;
 export class WorkspaceHome {
   constructor(private readonly services: HomeServices) {}
 
-  /** Hosted workspaces always use Carl's own keys, so stored keys are never read there. */
+  /** A key an admin saved in App Home. Hosted workspaces use it only on their own key. */
   private stored(provider: KeyProvider) {
-    const { hosted, crypto, settings } = this.services;
-    return !hosted && crypto !== undefined && settings.sealedKey(provider) !== undefined;
+    const { crypto, settings } = this.services;
+    return crypto !== undefined && settings.sealedKey(provider) !== undefined;
   }
 
   private keyStatus(provider: KeyProvider) {
     if (this.stored(provider)) return "stored" as const;
+    // Hosted environment keys are Carl's own, never shown as the workspace's.
+    if (this.services.hosted) return "unset" as const;
     return this.services.environmentKeys[provider] ? ("environment" as const) : ("unset" as const);
   }
 
-  private choices() {
-    return modelChoices(this.services.hosted, (provider) => {
-      const saved = keyProvider.safeParse(provider);
-      return saved.success
-        ? this.keyStatus(saved.data) !== "unset"
-        : this.services.environmentKeys[provider];
-    });
+  private hasKey(provider: ModelProvider, ownKey: boolean) {
+    const saved = keyProvider.safeParse(provider);
+    if (this.services.hosted && !ownKey) return this.services.environmentKeys[provider];
+    if (saved.success) return this.keyStatus(saved.data) !== "unset";
+    return !this.services.hosted && this.services.environmentKeys[provider];
   }
 
-  private model(): { current: ModelSpec; source: "workspace" | "environment" } {
+  private choices(ownKey: boolean) {
+    const hostedCredits = this.services.hosted && !ownKey;
+    return modelChoices(hostedCredits, (provider) => this.hasKey(provider, ownKey));
+  }
+
+  private model(ownKey: boolean): {
+    current: ModelSpec;
+    source: "workspace" | "environment" | "default";
+  } {
+    const options = this.choices(ownKey);
     const chosen = this.services.settings.model();
     // A choice whose key was removed falls back to configuration.
-    if (chosen && this.choices().some((spec) => sameModel(spec, chosen))) {
+    if (chosen && options.some((spec) => sameModel(spec, chosen))) {
       return { current: chosen, source: "workspace" };
     }
+    // Carl's configured model needs Carl's keys, so a workspace on its own key gets the
+    // everyday model of a provider it has a key for, never the priciest.
+    const fallback = ownKeyDefault(options);
+    if (ownKey && fallback) return { current: fallback, source: "default" };
     return { current: this.services.configuredModel, source: "environment" };
   }
 
-  /** For thread wiring only: the admin's model choice, if any, and stored keys, decrypted. */
-  async threadModel(): Promise<{ model: ModelSpec | undefined; keys: ModelKeys }> {
-    const { crypto, settings, workspace, logger } = this.services;
+  private async isOwnKey(org: OrgId | undefined) {
+    const { access } = this.services;
+    return org !== undefined && access !== undefined && (await access.ownKey(org));
+  }
+
+  /**
+   * Hosted, on Carl's AI: each model with its price per million tokens, Carl's fee included.
+   * Elsewhere the workspace pays its provider, so no price is shown.
+   */
+  private priced(options: readonly ModelSpec[], ownKey: boolean): ModelOption[] {
+    const { hosted, feeBps } = this.services;
+    if (!hosted || ownKey || feeBps === undefined) return [...options];
+    const withFee = (amount: number) => microUsd(Math.round((amount * (10_000 + feeBps)) / 10_000));
+    return options.map((spec) => {
+      const { input, output } = modelPrice(spec);
+      return { ...spec, price: { input: withFee(input), output: withFee(output) } };
+    });
+  }
+
+  /** Whether any provider has a saved key. */
+  hasStoredKey() {
+    return keyProvider.options.some((provider) => this.stored(provider));
+  }
+
+  /**
+   * For thread wiring only: the model to use, saved keys decrypted and whether the workspace is
+   * on its own key. Keys are decrypted only for self-host and for a hosted workspace on its own
+   * key; in credits mode they stay sealed.
+   */
+  async threadModel(): Promise<{ model: ModelSpec | undefined; keys: ModelKeys; ownKey: boolean }> {
+    const { crypto, settings, workspace, logger, hosted } = this.services;
+    const ownKey = hosted && (await this.isOwnKey(await this.services.currentOrg()));
     const keys: ModelKeys = {};
-    for (const provider of providers) {
+    for (const provider of hosted && !ownKey ? [] : providers) {
       const sealed = settings.sealedKey(provider);
       if (!crypto || sealed === undefined || !this.stored(provider)) continue;
       try {
@@ -100,33 +164,43 @@ export class WorkspaceHome {
         logger.warn("model_key.open_failed", { provider, code: errorCode(error) });
       }
     }
-    const { current, source } = this.model();
-    return { model: source === "workspace" ? current : undefined, keys };
+    const { current, source } = this.model(ownKey);
+    return { model: source === "environment" ? undefined : current, keys, ownKey };
   }
 
   async state(member: MemberId, isAdmin: boolean, spend: HomeState["spend"]): Promise<HomeState> {
-    const { hosted, crypto, memory, connections, github, currentOrg } = this.services;
+    const { crypto, memory, connections, github, currentOrg, access, sandboxDailyCap } =
+      this.services;
     const org = await currentOrg();
+    const ownKey = await this.isOwnKey(org);
     return {
       isAdmin,
-      model: { ...this.model(), options: isAdmin ? this.choices() : [] },
-      modelKeys: hosted
-        ? undefined
-        : {
-            storage: crypto !== undefined,
-            providers: providers.map((provider) => ({
-              provider,
-              status: this.keyStatus(provider),
-            })),
-          },
+      model: {
+        ...this.model(ownKey),
+        options: isAdmin ? this.priced(this.choices(ownKey), ownKey) : [],
+        ...(this.services.hosted && !ownKey && this.services.feeBps !== undefined
+          ? { feeBps: this.services.feeBps }
+          : {}),
+      },
+      modelKeys: {
+        storage: crypto !== undefined,
+        providers: providers.map((provider) => ({
+          provider,
+          status: this.keyStatus(provider),
+        })),
+      },
+      ...(access && sandboxDailyCap !== undefined
+        ? { aiMode: { mode: ownKey ? ("own" as const) : ("credits" as const), sandboxDailyCap } }
+        : {}),
       connections: { mcp: connections(org, member, isAdmin), github },
       spend,
       memory: memory.listAll(org, MAX_HOME_FACTS),
     };
   }
 
-  setModel({ value, setBy }: z.output<typeof modelChange>) {
-    const chosen = this.choices().find((spec) => modelOptionValue(spec) === value);
+  async setModel({ value, setBy }: z.output<typeof modelChange>) {
+    const ownKey = await this.isOwnKey(await this.services.currentOrg());
+    const chosen = this.choices(ownKey).find((spec) => modelOptionValue(spec) === value);
     if (!chosen) return false;
     this.services.settings.setModel(chosen, setBy, Date.now());
     this.services.logger.info("settings.model_changed", {
@@ -137,13 +211,47 @@ export class WorkspaceHome {
   }
 
   async saveKey({ input, setBy }: z.output<typeof modelKeyChange>) {
-    const { hosted, crypto, settings, workspace, logger } = this.services;
-    if (hosted || !crypto) return false;
+    const { crypto, settings, workspace, logger } = this.services;
+    if (!crypto) return false;
     const { provider, key } = input;
     const sealed = await crypto.seal(workspace, provider, purpose(provider), key);
     settings.setSealedKey(provider, sealed, setBy, Date.now());
     logger.info("settings.model_key_saved", { memberId: setBy, provider });
     return true;
+  }
+
+  /**
+   * Removes a saved key. A hosted workspace on its own key keeps its last key: it switches to
+   * Carl's AI first, so credits are never spent without an admin choosing it.
+   */
+  async removeKey({ provider, removedBy }: z.output<typeof modelKeyRemoval>) {
+    const { settings, logger } = this.services;
+    if (settings.sealedKey(provider) === undefined) return false;
+    const others = keyProvider.options.filter((each) => each !== provider && this.stored(each));
+    if (others.length === 0 && (await this.isOwnKey(await this.services.currentOrg()))) {
+      return false;
+    }
+    settings.removeSealedKey(provider);
+    logger.info("settings.model_key_removed", { memberId: removedBy, provider });
+    return true;
+  }
+
+  /** Hosted only: which AI the organization runs on. Undefined on self-host. */
+  async aiMode(): Promise<"credits" | "own" | undefined> {
+    if (!this.services.access) return undefined;
+    return (await this.isOwnKey(await this.services.currentOrg())) ? "own" : "credits";
+  }
+
+  /** Switches the organization between Carl's credits and its own key. Admins only. */
+  async setAiMode({ mode, setBy }: z.output<typeof aiModeChange>): Promise<AiModeResult> {
+    const { access, currentOrg, logger } = this.services;
+    const org = await currentOrg();
+    if (!access || !org) return { kind: "unavailable" };
+    // Own-key mode with no key saved would leave the workspace unable to run anything.
+    if (mode === "own" && !this.hasStoredKey()) return { kind: "no_key" };
+    await access.setOwnKey(org, mode === "own", setBy, Date.now());
+    logger.info("settings.ai_mode_changed", { memberId: setBy, mode });
+    return { kind: "saved" };
   }
 
   async deleteFact({ channelId, id, deletedBy }: z.output<typeof memoryDeletion>) {
