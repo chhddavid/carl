@@ -747,6 +747,20 @@ it("only returns balance and paginated ledger rows for the active organization",
   expect(older.items).toHaveLength(1);
   expect(older.older).toBeUndefined();
   expect(new Set([...page.items, ...older.items].map(({ id }) => id)).size).toBe(26);
+  expect(page.newer).toBeUndefined();
+  if (!older.newer) throw new Error("Expected a link back to newer usage");
+  const newer = await usagePage(
+    new Request(`${origin}/app/usage${older.newer}`, { headers }),
+    services,
+  );
+  if (newer instanceof Response) throw new Error("Expected the newer ledger page");
+  expect(newer.items).toEqual(page.items);
+  expect(newer.newer).toBeUndefined();
+  const both = await usagePage(
+    new Request(`${origin}/app/usage?before=1&after=1&id=x`, { headers }),
+    services,
+  );
+  expect(both instanceof Response && both.status).toBe(400);
   expect(
     [...page.items, ...older.items].every((item) => item.type === "topup" && item.amount === 123),
   ).toBe(true);

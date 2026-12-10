@@ -283,6 +283,37 @@ it("pages an organization ledger by time and ID without exposing another org", a
     10, 20, 30, 40,
   ]);
   expect(second.older).toBeUndefined();
+  expect(first.newer).toBeUndefined();
+  // Fewer than a page of newer rows: Newer goes back to the whole first page.
+  if (!second.newer) throw new Error("Expected a newer page");
+  const back = await orgLedger(db, local, { limit: 2, after: second.newer });
+  expect(back).toEqual(first);
+});
+
+it("pages forward through the ledger with an after cursor", async () => {
+  const local = await seed("paged-forward");
+  for (const timestamp of [1, 2, 3, 4, 5]) {
+    await ledger.append(local, {
+      kind: "topup",
+      amount: microUsd(timestamp),
+      idempotencyKey: `forward-${String(timestamp)}`,
+      createdAt: timestamp,
+    });
+  }
+  const db = createDb(env.DB);
+  const times = (page: { entries: readonly { createdAt: number }[] }) =>
+    page.entries.map(({ createdAt }) => createdAt);
+  const first = await orgLedger(db, local, { limit: 2 });
+  if (!first.older) throw new Error("Expected an older page");
+  const second = await orgLedger(db, local, { limit: 2, before: first.older });
+  if (!second.older) throw new Error("Expected a last page");
+  const last = await orgLedger(db, local, { limit: 2, before: second.older });
+  expect([times(first), times(second), times(last)]).toEqual([[5, 4], [3, 2], [1]]);
+  if (!last.newer) throw new Error("Expected a newer page");
+  const middle = await orgLedger(db, local, { limit: 2, after: last.newer });
+  expect(times(middle)).toEqual([3, 2]);
+  expect(middle.older).toEqual(second.older);
+  expect(middle.newer).toEqual(second.newer);
 });
 
 it("measures spend since the latest top-up for one organization only", async () => {
@@ -501,6 +532,15 @@ it("shows one receipt per task beside top-ups, never repeating a task across pag
     receipt: { model: 100_000, sandbox: 50_000, fee: 30_000, total: 180_000 },
   });
   expect(first.items.concat(second.items).filter(({ type }) => type === "task")).toHaveLength(1);
+
+  // Paging back up: a page cut through the task's rows leaves it to the page with its newest row.
+  const bottom = await orgActivity(db, account, { limit: 2, before: cursor, feeBps: 2000 });
+  expect(bottom.items).toEqual([]);
+  if (!bottom.newer) throw new Error("Expected a newer page");
+  // Just above: only the task's second-newest row, so the task stays on the page above.
+  const up = await orgActivity(db, account, { limit: 1, after: bottom.newer, feeBps: 2000 });
+  expect(up.items).toEqual([]);
+  expect(up.newer).toBeDefined();
 });
 
 it("counts coding server jobs since a time and reads one task's rows or a member's latest tasks", async () => {
