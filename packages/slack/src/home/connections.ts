@@ -1,23 +1,36 @@
 import { mcpPreset, mcpPresets } from "@carl/core";
 import { escapeSlack } from "../escape.js";
 import { context, divider, header, section } from "./blocks.js";
+import type { McpPreset } from "@carl/core";
 import type { ConnectionsHome } from "./types.js";
 import type { HomeSection } from "./view.js";
 
 const maxListed = 25;
 
-/** The presets that no connection is named after yet, with their `connect` commands. */
-function presetHint(connected: readonly { readonly name: string }[]) {
+/**
+ * The presets that no connection is named after yet, with their `connect` commands, then the
+ * ones this deployment can't sign in to.
+ */
+function presetHint(
+  connected: readonly { readonly name: string }[],
+  notSetUp: readonly McpPreset[],
+) {
   const names = new Set(connected.map(({ name }) => name.toLowerCase()));
   const open = mcpPreset.options.filter(
     (preset) => !names.has(mcpPresets[preset].name.toLowerCase()),
   );
-  if (!open.length) return "";
-  const listed = open.map((preset) => `${mcpPresets[preset].name} (\`connect ${preset}\`)`);
-  return ` Presets: ${listed.join(", ")}.`;
+  const ready = open.filter((preset) => !notSetUp.includes(preset));
+  const missing = open.filter((preset) => notSetUp.includes(preset));
+  const listed = ready.map((preset) => `${mcpPresets[preset].name} (\`connect ${preset}\`)`);
+  return (
+    (listed.length ? ` Presets: ${listed.join(", ")}.` : "") +
+    (missing.length
+      ? ` Not set up on this deployment: ${missing.map((preset) => mcpPresets[preset].name).join(", ")}.`
+      : "")
+  );
 }
 
-export function connectionsSection({ mcp, github }: ConnectionsHome): HomeSection {
+export function connectionsSection({ mcp, notSetUp, github }: ConnectionsHome): HomeSection {
   let mcpText = "*MCP:* not set up on this deployment.";
   if (mcp?.length === 0) mcpText = "*MCP:* no connections yet.";
   else if (mcp) {
@@ -34,7 +47,7 @@ export function connectionsSection({ mcp, github }: ConnectionsHome): HomeSectio
     section(`*GitHub:* ${github ? "configured" : "not configured"}`),
     context(
       "Manage MCP connections with `@Carl connect` and `@Carl connections`." +
-        (mcp ? presetHint(mcp) : ""),
+        (mcp ? presetHint(mcp, notSetUp ?? []) : ""),
     ),
   ];
 }

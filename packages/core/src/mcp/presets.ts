@@ -11,14 +11,73 @@ export const mcpPreset = z.enum([
   "posthog",
   "granola",
   "intercom",
+  "hubspot",
+  "asana",
+  "gmail",
+  "google-calendar",
+  "google-drive",
 ]);
 export type McpPreset = z.output<typeof mcpPreset>;
+
+/**
+ * Vendors whose sign-in needs an OAuth client registered with the vendor in advance, because
+ * they offer no dynamic client registration. Each vendor's client ID and secret come from this
+ * pair of Worker variables: hosted Carl registers one app per vendor, self-hosters their own.
+ */
+export const mcpOAuthVendor = z.enum(["hubspot", "asana", "google"]);
+export type McpOAuthVendor = z.output<typeof mcpOAuthVendor>;
+
+export const mcpOAuthClientVars: Readonly<
+  Record<McpOAuthVendor, { vendor: string; clientId: string; clientSecret: string }>
+> = {
+  hubspot: {
+    vendor: "HubSpot",
+    clientId: "MCP_HUBSPOT_CLIENT_ID",
+    clientSecret: "MCP_HUBSPOT_CLIENT_SECRET",
+  },
+  asana: {
+    vendor: "Asana",
+    clientId: "MCP_ASANA_CLIENT_ID",
+    clientSecret: "MCP_ASANA_CLIENT_SECRET",
+  },
+  google: {
+    vendor: "Google",
+    clientId: "MCP_GOOGLE_CLIENT_ID",
+    clientSecret: "MCP_GOOGLE_CLIENT_SECRET",
+  },
+};
+
+/** A pre-registered OAuth client, from the vendor's pair of variables. */
+export interface McpOAuthClient {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+/** The pre-registered clients this deployment has, by vendor. */
+export type McpOAuthClients = Readonly<Partial<Record<McpOAuthVendor, McpOAuthClient>>>;
+
+interface PreRegisteredClient {
+  readonly vendor: McpOAuthVendor;
+  /**
+   * The scopes to ask for, in place of every scope the server lists. Read and write scopes both,
+   * because write tools still run after a member approves them.
+   */
+  readonly scopes?: readonly string[];
+  /** Extra authorization request parameters, such as Google's offline access for refresh tokens. */
+  readonly params?: Readonly<Record<string, string>>;
+}
 
 interface McpPresetDefinition {
   readonly name: string;
   readonly url: string;
-  /** OAuth relies on the vendor's dynamic client registration or client metadata documents. */
+  /**
+   * OAuth relies on the vendor's dynamic client registration or client metadata documents,
+   * unless `oauthClient` names a pre-registered client.
+   */
   readonly auth: "oauth" | "bearer";
+  /** OAuth presets whose vendor has no dynamic client registration. */
+  readonly oauthClient?: PreRegisteredClient;
+  /** Personal data such as mail: the connection is private to the member who connects it. */
+  readonly private?: true;
   /**
    * Tools that run without approval (ADR 0028). Only tools the vendor documents as reads,
    * checked against its published tool list. Every other tool asks first.
@@ -302,7 +361,172 @@ export const mcpPresets: Record<McpPreset, McpPresetDefinition> = {
       "list_teams",
     ]),
   },
+  hubspot: {
+    name: "HubSpot",
+    // No dynamic registration: the operator creates an MCP connector (Development > MCP
+    // Connectors) with Carl's callback URL as its redirect URL. HubSpot derives the scopes from
+    // the server's tools and the member's choices at install, so Carl asks for none. Endpoints
+    // and PKCE checked against the server's OAuth metadata on 2026-12-10.
+    url: "https://mcp.hubspot.com/",
+    auth: "oauth",
+    oauthClient: { vendor: "hubspot" },
+    docs: "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server",
+    capabilities:
+      "search and read CRM contacts, companies, deals, tickets, owners, lists and conversations",
+    // The CRM and conversation reads from
+    // https://developers.hubspot.com/docs/apps/developer-platform/build-apps/remote-mcp-server-tools
+    // on 2026-12-10. Every `manage_*` tool writes and asks.
+    readOnly: new Set([
+      "get_user_details",
+      "get_organization_details",
+      "discover_hubspot_schema",
+      "search_crm_objects",
+      "get_crm_objects",
+      "query_crm_data",
+      "search_owners",
+      "search_properties",
+      "get_properties",
+      "query_segments",
+      "search_conversations",
+      "get_conversation_channel_metadata",
+      "search_communications",
+    ]),
+  },
+  asana: {
+    name: "Asana",
+    // MCP server V2. No dynamic registration: the operator creates an "MCP app" in the Asana
+    // developer console with Carl's callback URL and a distribution setting. The member picks one
+    // workspace at sign-in. https://developers.asana.com/docs/integrating-with-asanas-mcp-server
+    url: "https://mcp.asana.com/v2/mcp",
+    auth: "oauth",
+    oauthClient: { vendor: "asana" },
+    docs: "https://developers.asana.com/docs/using-asanas-mcp-server",
+    capabilities: "search and read tasks, projects, portfolios, status updates and teammates",
+    // Read tools from https://developers.asana.com/docs/mcp-tools-reference on 2026-12-10.
+    // Creates, updates, deletes and comments ask. `search_tasks` needs a paid Asana plan.
+    readOnly: new Set([
+      "search_objects",
+      "get_me",
+      "get_task",
+      "get_task_stories",
+      "get_tasks",
+      "get_my_tasks",
+      "search_tasks",
+      "get_attachments",
+      "get_project",
+      "get_projects",
+      "get_portfolio",
+      "get_portfolios",
+      "get_items_for_portfolio",
+      "get_status_overview",
+      "get_user",
+      "get_users",
+      "get_teams",
+    ]),
+  },
+  gmail: {
+    name: "Gmail",
+    // Google's endpoint for MCP clients without form elicitation, which Carl doesn't support;
+    // `/mcp/v1` keeps sending and sharing for clients that can show Google's approval form.
+    // https://developers.google.com/workspace/guides/configure-mcp-servers
+    url: "https://gmailmcp.googleapis.com/mcp/v1self",
+    auth: "oauth",
+    oauthClient: {
+      vendor: "google",
+      // The scopes Google's setup guide lists, without `gmail.settings.basic` (filters only).
+      // All three are restricted: a public app needs verification and a security assessment.
+      scopes: [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/gmail.modify",
+      ],
+      params: { access_type: "offline", prompt: "consent" },
+    },
+    private: true,
+    docs: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+    capabilities: "search and read your email threads, messages, drafts and labels",
+    // Tools annotated readOnlyHint in the live server's tool list on 2026-12-10. Drafts, labels,
+    // trash and spam ask.
+    readOnly: new Set([
+      "search_threads",
+      "get_thread",
+      "get_message",
+      "list_drafts",
+      "get_draft",
+      "list_labels",
+      "list_filters",
+    ]),
+  },
+  "google-calendar": {
+    name: "Google Calendar",
+    // Google's endpoint for MCP clients without form elicitation (see Gmail).
+    url: "https://calendarmcp.googleapis.com/mcp/v1self",
+    auth: "oauth",
+    oauthClient: {
+      vendor: "google",
+      // From Google's setup guide below.
+      scopes: [
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events.freebusy",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.events",
+      ],
+      params: { access_type: "offline", prompt: "consent" },
+    },
+    private: true,
+    aliases: ["gcal"],
+    docs: "https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server",
+    capabilities: "look up your calendars, events and free times",
+    // Tools annotated readOnlyHint in the live server's tool list on 2026-12-10. Creating,
+    // updating and answering events ask.
+    readOnly: new Set([
+      "list_calendars",
+      "list_events",
+      "get_event",
+      "search_events",
+      "suggest_time",
+    ]),
+  },
+  "google-drive": {
+    name: "Google Drive",
+    // Google's endpoint for MCP clients without form elicitation (see Gmail).
+    url: "https://drivemcp.googleapis.com/mcp/v1self",
+    auth: "oauth",
+    oauthClient: {
+      vendor: "google",
+      // From Google's setup guide below.
+      scopes: [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+      ],
+      params: { access_type: "offline", prompt: "consent" },
+    },
+    private: true,
+    aliases: ["gdrive"],
+    docs: "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server",
+    capabilities: "search and read your files, folders and shared drives",
+    // Tools annotated readOnlyHint in the live server's tool list on 2026-12-10, without
+    // `download_file_content`, which Google's guide lists among actions. Creating, copying,
+    // updating and trashing files ask.
+    readOnly: new Set([
+      "search_files",
+      "list_recent_files",
+      "get_file_metadata",
+      "read_file_content",
+      "get_file_permissions",
+      "get_shared_drive_metadata",
+      "list_file_revisions",
+    ]),
+  },
 };
+
+/** Why a preset can't connect on this deployment: its vendor's client variables aren't set. */
+export function presetNotSetUp(preset: McpPreset, clients: McpOAuthClients) {
+  const { name, oauthClient } = mcpPresets[preset];
+  if (!oauthClient || clients[oauthClient.vendor]) return;
+  const { vendor, clientId, clientSecret } = mcpOAuthClientVars[oauthClient.vendor];
+  return `${name} isn't set up on this deployment. Ask the operator to register an OAuth app with ${vendor} and set ${clientId} and ${clientSecret}.`;
+}
 
 /** Words that name each preset in requests: its key and aliases. */
 function presetWords(preset: McpPreset) {

@@ -27,6 +27,9 @@ async function page(title: string, body: ReturnType<typeof html>, status = 200) 
 
 export const connectLinkExpired = () =>
   page("Connection link expired", html`<p>Ask Carl for a new link in Slack.</p>`, 400);
+/** A preset this deployment can't sign in to: its vendor's OAuth client isn't configured. */
+export const notSetUpPage = (reason: string) =>
+  page("Not set up on this deployment", html`<p>${reason}</p>`, 400);
 export const connectedPage = () =>
   page("Connected", html`<p>Return to Slack for the tool list.</p>`);
 export const failedPage = () =>

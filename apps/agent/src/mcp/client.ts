@@ -2,6 +2,7 @@ import {
   checkOutboundUrl,
   guardedMcpFetch,
   mcpInputSchema,
+  mcpPresets,
   mcpResultLimit,
   truncateUtf8,
 } from "@carl/core";
@@ -49,6 +50,14 @@ export function argumentProblem(schema: string, args: McpArguments): string | un
   }
 }
 
+/** A request to the MCP endpoint itself that carries no token. */
+function unsignedServerCall(input: RequestInfo | URL, init: RequestInit | undefined, url: URL) {
+  const request = input instanceof Request ? input : undefined;
+  const target = new URL(input instanceof Request ? input.url : input);
+  const headers = new Headers(init?.headers ?? request?.headers);
+  return target.href === url.href && !headers.has("authorization");
+}
+
 export class WorkspaceMcpClient {
   private readonly guardedFetch;
 
@@ -56,7 +65,7 @@ export class WorkspaceMcpClient {
     private readonly manager: MCPClientManager,
     private readonly store: McpStore,
     private readonly allowPrivate: boolean,
-    private readonly provider: () => EncryptedMcpOAuthProvider,
+    private readonly provider: (row: McpConnection) => EncryptedMcpOAuthProvider,
     private readonly logger: Logger,
   ) {
     this.guardedFetch = guardedMcpFetch({ allowPrivate });
@@ -67,11 +76,14 @@ export class WorkspaceMcpClient {
     const existing = this.manager.mcpConnections[id];
     if (existing) return existing;
 
-    const provider = this.provider();
+    const provider = this.provider(row);
     const saved = this.manager.listServers().find(({ id: serverId }) => serverId === id);
     const authUrl = restoreFlow ? (saved?.auth_url ?? undefined) : undefined;
     const clientId = saved?.client_id ?? undefined;
     const url = checkOutboundUrl(row.url, { allowPrivate: this.allowPrivate });
+    // Google's servers answer `initialize` and `tools/list` without a token and refuse only tool
+    // calls. Treat that as a sign-in request, so a connection never becomes active unsigned.
+    const signInFirst = Boolean(row.preset && mcpPresets[row.preset].oauthClient);
     // The SDK also blocks private literals. For local development only, set the
     // live destination after its inert registration and before any handshake.
     let registrationUrl = url.href;
@@ -120,6 +132,10 @@ export class WorkspaceMcpClient {
           if (row.auth === "bearer" && [401, 403].includes(response.status)) {
             await response.body?.cancel();
             throw new BearerRejected(keyRejected);
+          }
+          if (signInFirst && response.ok && unsignedServerCall(input, init, url)) {
+            await response.body?.cancel();
+            return new Response(null, { status: 401 });
           }
           return safeMcpHttpResponse(response);
         },
