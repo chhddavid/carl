@@ -146,12 +146,11 @@ export default function Terms() {
 
       <h2>8. Disclaimers</h2>
       <p>
-        Carl is pre-release software. The Service is provided “as is” and “as available”, without
-        warranties of any kind, express or implied, including warranties of merchantability, fitness
-        for a particular purpose and non-infringement, to the fullest extent the law allows. We
-        don’t promise that the Service will be uninterrupted, error-free or available at any
-        particular time, or that third-party services such as Slack or AI model providers will keep
-        working with it.
+        The Service is provided “as is” and “as available”, without warranties of any kind, express
+        or implied, including warranties of merchantability, fitness for a particular purpose and
+        non-infringement, to the fullest extent the law allows. We don’t promise that the Service
+        will be uninterrupted, error-free or available at any particular time, or that third-party
+        services such as Slack or AI model providers will keep working with it.
       </p>
 
       <h2>9. Suspension and termination</h2>

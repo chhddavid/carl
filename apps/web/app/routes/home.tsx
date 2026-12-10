@@ -1414,7 +1414,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <h2>every line of carl is on github.</h2>
           <p>
             free and open source. read the code, fork it, run it on your own cloudflare account, or
-            send a pull request. carl is in pre-release, so it is a good time to shape him.
+            send a pull request.
           </p>
         </div>
         <div className="open">
