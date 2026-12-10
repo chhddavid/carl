@@ -43,7 +43,7 @@ function loadReceiptScript(): () => void {
   const page: unknown = Reflect.get(globalThis, "document");
   if (!isPage(page)) return () => undefined;
   const script = page.createElement("script");
-  script.src = "/assets/receipt/receipt.js?v=3";
+  script.src = "/assets/receipt/receipt.js?v=4";
   page.body.append(script);
   return () => {
     script.remove();
@@ -190,7 +190,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       .catch(() => undefined);
   };
 
-  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=3). It mounts on
+  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=4). It mounts on
   // every [data-receipt] element when the script runs, so load it once the page has rendered.
   useEffect(() => loadReceiptScript(), []);
 
@@ -800,35 +800,21 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <article className="cost-vs-c">
             <p className="cost-vs-k">viktor, a quick task</p>
             <p className="cost-vs-n">$0.25 to $0.75</p>
-            <p className="cost-vs-d">100 to 300 credits, their estimate.</p>
+            <p className="cost-vs-d">100 to 300 credits.</p>
           </article>
           <article className="cost-vs-c">
             <p className="cost-vs-k">viktor, a complex workflow</p>
             <p className="cost-vs-n">$1.25 to $3.75</p>
             <p className="cost-vs-d">
-              500 to 1,500 credits, their estimate. their example is a website change, ready to
-              review.
+              500 to 1,500 credits. their example is a website change, ready to review.
             </p>
           </article>
         </div>
-        <p className="vs-src cost-vs-src">
-          viktor does not publish an exact cost per task, so these are their own estimates at $2.50
-          per 1,000 credits. from <a href="https://viktor.com/pricing">viktor.com/pricing</a> and{" "}
-          <a href="https://viktor.com/academy/credits-and-billing">
-            viktor.com/academy/credits-and-billing
-          </a>
-          , checked 9 december 2026.
-        </p>
       </section>
       {/* credits: what the bill does not tell you */}
       <section className="sec" id="credits">
         <div className="split">
           <h2>credits tell you what you spent. not what it cost.</h2>
-          <p>
-            viktor sells credits. a credit covers the ai model + viktor's margin, and the split is
-            not shown. so you can't tell how much of your bill is the model and how much is the
-            markup.
-          </p>
         </div>
         <div className="pain">
           <article className="pain-c">
@@ -840,8 +826,8 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <p className="pain-k">100 to 1,500</p>
             <h3>credits per task, estimated</h3>
             <p>
-              their own guide: a quick task 100 to 300 credits, a complex workflow 500 to 1,500.
-              carl shows the exact dollars for each one.
+              a quick task 100 to 300 credits, a complex workflow 500 to 1,500. carl shows the exact
+              dollars for each one.
             </p>
           </article>
           <article className="pain-c">
@@ -877,17 +863,6 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             }
           </p>
         </div>
-        <p className="vs-src">
-          {"facts from "}
-          <a href="https://viktor.com/pricing">viktor.com/pricing</a>
-          {", "}
-          <a href="https://viktor.com/academy/credits-and-billing">
-            viktor.com/academy/credits-and-billing
-          </a>
-          {
-            " and public viktor reviews on product hunt, checked 9 december 2026. viktor's margin is not public, so we don't guess it."
-          }
-        </p>
       </section>
       {/* carl vs viktor */}
       <section className="sec" id="compare">
@@ -931,9 +906,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           <div className="vs-row" role="row">
             <span role="rowheader">cost of a task</span>
             <span role="cell">what the ai costs us + 20%. the exact dollars, on a receipt</span>
-            <span role="cell">
-              their estimate: quick tasks 100 to 300 credits, complex workflows 500 to 1,500
-            </span>
+            <span role="cell">quick tasks 100 to 300 credits, complex workflows 500 to 1,500</span>
           </div>
           <div className="vs-row" role="row">
             <span role="rowheader">top-ups</span>
@@ -997,17 +970,6 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <span role="cell">9,800+ tools listed</span>
           </div>
         </div>
-        <p className="vs-src">
-          {"viktor facts from "}
-          <a href="https://viktor.com">viktor.com</a>
-          {", "}
-          <a href="https://viktor.com/pricing">viktor.com/pricing</a>
-          {" and "}
-          <a href="https://viktor.com/academy/credits-and-billing">
-            viktor.com/academy/credits-and-billing
-          </a>
-          , checked 9 december 2026. "not listed" means we could not find it on those pages.
-        </p>
       </section>
       {/* works with */}
       <div className="works">
