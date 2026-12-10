@@ -35,6 +35,10 @@ describe("MCP presets", () => {
       notion: ["oauth", "https://mcp.notion.com/mcp"],
       stripe: ["bearer", "https://mcp.stripe.com"],
       atlassian: ["oauth", "https://mcp.atlassian.com/v2/mcp"],
+      sentry: ["oauth", "https://mcp.sentry.dev/mcp"],
+      posthog: ["oauth", "https://mcp.posthog.com/mcp"],
+      granola: ["oauth", "https://mcp.granola.ai/mcp"],
+      intercom: ["oauth", "https://mcp.intercom.com/mcp"],
     });
   });
 
@@ -58,6 +62,8 @@ describe("MCP presets", () => {
       connections[1],
     ]);
     expect(selectConnections("jiraffe notes", connections)).toEqual([]);
+    expect(couldSelectMcpConnection("what did we agree in Granola yesterday?")).toBe(true);
+    expect(couldSelectMcpConnection("top Sentry errors since the release")).toBe(true);
   });
 });
 
@@ -78,6 +84,20 @@ describe("preset tool policy defaults", () => {
     ["atlassian", "executeRead", "auto"],
     ["atlassian", "executeWrite", "ask"],
     ["atlassian", "createJiraIssue", "ask"],
+    ["sentry", "get_issue_details", "auto"],
+    ["sentry", "search_issues", "auto"],
+    ["sentry", "update_issue", "ask"],
+    ["sentry", "analyze_issue_with_seer", "ask"],
+    ["posthog", "query-trends", "auto"],
+    ["posthog", "execute-sql", "auto"],
+    ["posthog", "persons-list", "ask"],
+    ["posthog", "feature-flag-update", "ask"],
+    ["granola", "get_meeting_transcript", "auto"],
+    ["granola", "share_meeting", "ask"],
+    ["granola", "sign_out", "ask"],
+    ["intercom", "search_conversations", "auto"],
+    ["intercom", "add_internal_note", "ask"],
+    ["intercom", "update_conversation", "ask"],
   ] as const)("%s %s is %s", (preset, name, expected) => {
     expect(decideToolPolicy({ ...tool, name }, { preset }, clean)).toBe(expected);
   });

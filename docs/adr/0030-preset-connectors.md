@@ -40,3 +40,16 @@ Admins can connect four more services without a custom URL. Tool names come from
 - Stripe through OAuth: re-authorizing every 14 days breaks schedules.
 - GitHub on the default endpoint with a curated list: the read-only endpoint is enforced by GitHub, not by Carl.
 - Registered OAuth clients for Google and HubSpot: each self-hoster would create a cloud project or app and paste secrets into Carl, which needs its own design.
+
+## Addendum, 2026-12-09: Sentry, PostHog, Granola and Intercom
+
+Four more vendors' servers accept dynamic registration, checked against each server's OAuth metadata:
+
+| Vendor | Endpoint | Auto list source |
+| --- | --- | --- |
+| Sentry | `https://mcp.sentry.dev/mcp` | Tools annotated `readOnlyHint` in the open-source [sentry-mcp](https://github.com/getsentry/sentry-mcp) catalog, limited to issue triage. |
+| PostHog | `https://mcp.posthog.com/mcp` | Tools annotated `readOnlyHint` in PostHog's [MCP schema](https://github.com/PostHog/posthog/tree/master/services/mcp/schema), limited to product analytics. The server has over 1,300 tools. |
+| Granola | `https://mcp.granola.ai/mcp` | The tools Granola's [docs](https://docs.granola.ai/help-center/sharing/integrations/mcp) mark read-only. |
+| Intercom | `https://mcp.intercom.com/mcp` | The read tools in Intercom's [docs](https://developers.intercom.com/docs/guides/mcp). EU workspaces connect `https://mcp.eu.intercom.com/mcp` by URL. |
+
+All four use OAuth, and each tool outside its Auto list asks, as above.
