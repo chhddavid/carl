@@ -6,6 +6,7 @@ import {
   ensureStripeCustomer,
   isBlockedCheckoutCountry,
   isTrustedEdge,
+  planStatus,
   requestCountry,
   withTrustedVisitorIp,
 } from "@carl/billing";
@@ -232,6 +233,10 @@ export function createWebApp(deps: Dependencies) {
     const form = await adminForm(context, "Invalid plan form");
     if (form instanceof Response) return form;
     const { db, planStripe, config } = context.var.services();
+    // Only an org that has had a plan has anything to manage, and its customer exists.
+    if ((await planStatus(db, form.session.org.id)).state === "none") {
+      return context.redirect("/app", 303);
+    }
     const client = planStripe();
     const customerId = await ensureStripeCustomer(
       client,

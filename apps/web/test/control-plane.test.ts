@@ -1464,6 +1464,8 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
 
 it("keeps the plan routes owner-only and off when no price is configured", async () => {
   const { cookie } = await signIn("PlanOff");
+  // No plan yet: the portal sends the visitor back without creating a Stripe customer.
+  expect((await postForm("/billing/plan/portal", cookie)).headers.get("Location")).toBe("/app");
   const anonymous = await postForm("/billing/plan/checkout", "");
   expect(anonymous.headers.get("Location")).toBe("/");
   const off = { ...env, STRIPE_PLAN_PRICE_ID: "" };

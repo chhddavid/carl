@@ -166,7 +166,11 @@ function Plan({
   planAvailable,
   canInstall,
   ownKey,
-}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall" | "ownKey">) {
+  paying,
+}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall" | "ownKey"> & {
+  /** Back from a paid Checkout whose webhook has not arrived: no second Start button. */
+  readonly paying: boolean;
+}) {
   const { state, status, periodEnd, cancelsAtPeriodEnd } = plan;
   const date = periodEnd === null ? undefined : renewalDate(periodEnd);
   let summary = ownKey
@@ -204,7 +208,7 @@ function Plan({
           The last payment failed. Stripe is retrying it, and Carl keeps working meanwhile.
         </p>
       )}
-      {canInstall && state !== "active" && planAvailable && (
+      {canInstall && state !== "active" && planAvailable && !paying && (
         <form method="post" action="/billing/plan/checkout">
           <BillingCountry />
           <button className="btn accent" type="submit">
@@ -535,6 +539,7 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
             plan={active.plan}
             planAvailable={active.planAvailable}
             canInstall={active.canInstall}
+            paying={plan === "success"}
             ownKey={active.ownKey}
           />
           {active.ownKey ? (

@@ -1503,9 +1503,9 @@ hostedIt(
     await seed(team, org);
     await hostedDb()
       .prepare(
-        "INSERT INTO org_ai_settings (org_id, own_key, set_by, updated_at) VALUES (?, 1, ?, 0)",
+        "INSERT INTO workspace_ai_settings (team_id, org_id, own_key, set_by, updated_at) VALUES (?, ?, 1, ?, 0)",
       )
-      .bind(org, member)
+      .bind(team, org, member)
       .run();
     const before = await ledger.entries(org, {});
     ownCalls = 0;
@@ -1527,7 +1527,7 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
   const team = workspaceId.parse("T_own_cap");
   const org = orgId.parse("own-cap");
   await seed(team, org, 0);
-  await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+  await new HostedAccess(hostedDb()).setOwnKey(org, team, true, member, 0);
   const { deps } = await wireThread(env, team);
   const job = (id: string) => ({
     workspaceId: team,
@@ -1610,7 +1610,7 @@ hostedIt(
       private_metadata: "|own",
     });
     const access = new HostedAccess(hostedDb());
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
 
     // A typo is caught by the provider before anything is saved or switched.
     const typo = await interact(
@@ -1623,40 +1623,40 @@ hostedIt(
         key: "That key didn't work. Check it in the Anthropic console and paste it again.",
       },
     });
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
 
     // A working key saves and switches in one step.
     const saved = await interact(team, keySubmission("|own", ownKey, "anthropic"));
     expect(await saved.text()).toBe("");
     expect(checked).toEqual(["anthropic", "anthropic"]);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
 
     // A member who is not an admin changes nothing.
     expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     // On Carl's AI a newly saved key does nothing yet, so Carl asks whether to switch to it.
     const replaced = await interact(team, keySubmission("anthropic", ownKey));
     expect(await replaced.json()).toMatchObject({
       response_action: "update",
       view: { callback_id: "home:switch-own:submit", submit: { text: "Switch to my key" } },
     });
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     const confirmed = await interact(team, {
       type: "view_submission",
       view: { callback_id: "home:switch-own:submit", private_metadata: "", state: { values: {} } },
     });
     expect(await confirmed.text()).toBe("");
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     // On its own key a replaced key is used at once: no question.
     const onOwn = await interact(team, keySubmission("anthropic", ownKey));
     expect(await onOwn.text()).toBe("");
     expect((await switchTo("credits")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     // With a key saved, the switch just works.
     expect((await switchTo("own")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
   },
 );
 
@@ -1830,7 +1830,7 @@ hostedIt(
     await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
       request: { maxCost: 1_100 },
     });
-    await access.setOwnKey(org, true, member, Date.now());
+    await access.setOwnKey(org, team, true, member, Date.now());
     await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
       request: { maxCost: 1_100 },
     });
@@ -1844,7 +1844,7 @@ hostedIt(
       input: { provider: "anthropic", key: `sk-ant-${"s".repeat(30)}` },
     });
     const own = await wireThread(env, team);
-    await access.setOwnKey(org, false, member, Date.now());
+    await access.setOwnKey(org, team, false, member, Date.now());
     await expect(own.deps.billing.reserve(hold("snap-own-1"))).resolves.toMatchObject({
       request: { maxCost: 0 },
     });
@@ -1862,7 +1862,7 @@ hostedIt(
     const team = workspaceId.parse("T_own_unpaid");
     const org = orgId.parse("own-unpaid");
     await seed(team, org, 5_000, false, 0);
-    await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+    await new HostedAccess(hostedDb()).setOwnKey(org, team, true, member, 0);
     const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
     await workspace.saveModelKey({
       workspaceId: team,
