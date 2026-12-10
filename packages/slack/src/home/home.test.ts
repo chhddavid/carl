@@ -89,10 +89,15 @@ it("starts with the unchanged intro and lists every settings section for admins"
   ]);
   expect(controls(blocks)).toEqual(["static_select", "actions", "button", "actions", "button"]);
   const text = json(blocks);
-  // Auto top-up is hosted only, so a self-hosted view has none of its actions.
+  // Auto top-up is hosted only, so a self-hosted view has none of its actions,
+  // and the channel picker appears only when channel learning is on.
   for (const id of Object.values(HOME_ACTIONS)) {
     // Auto top-up and the own-key switch are hosted only.
-    if (id.startsWith("home:auto-top-up:") || id.startsWith("home:ai-mode:")) {
+    if (
+      id.startsWith("home:auto-top-up:") ||
+      id.startsWith("home:ai-mode:") ||
+      id === HOME_ACTIONS.learningChannels
+    ) {
       expect(text).not.toContain(id);
     } else expect(text).toContain(id);
   }
@@ -106,6 +111,19 @@ it("starts with the unchanged intro and lists every settings section for admins"
   expect(text).toContain("Monthly cap: $9.00 of $100.00 (9%).");
   expect(text).toContain('"value":"C123:7"');
   expect(text).toContain('"confirm":{');
+});
+
+it("shows admins the channel learning picker with their current choice", () => {
+  const learning = { ideas: true, channels: ["C123", "C456"] };
+  const { blocks } = homeView(homeSections(state(), mascot, learning));
+  expect(headers(blocks)).toContain("Channel learning");
+  const text = json(blocks);
+  expect(text).toContain(`"action_id":"${HOME_ACTIONS.learningChannels}"`);
+  expect(text).toContain('"initial_conversations":["C123","C456"]');
+  expect(text).toContain('"include":["public"]');
+
+  const member = homeView(homeSections(state({ isAdmin: false }), mascot, learning));
+  expect(json(member.blocks)).not.toContain(HOME_ACTIONS.learningChannels);
 });
 
 it("gives members a read-only view without workspace spend", () => {

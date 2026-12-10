@@ -15,6 +15,7 @@ import type { KeyProvider } from "@carl/slack";
 import { getAgentByName } from "agents";
 import { z } from "zod";
 import { publishHome } from "../home-tab.js";
+import { learningChannelIds } from "../knowledge-runtime.js";
 import { limitAmountHelp, readLimitAmount } from "../limit-amount.js";
 import { checkModelKey } from "../model-key-check.js";
 import { slackPlatform } from "../wiring/slack.js";
@@ -95,6 +96,13 @@ async function handleAction(actor: Actor, payload: BlockActions) {
     case HOME_ACTIONS.selectModel: {
       const value = readField(z.string().min(1), action.selected_option?.value);
       await (await workspaceOf(actor)).setDefaultModel({ workspaceId, setBy: member, value });
+      break;
+    }
+    case HOME_ACTIONS.learningChannels: {
+      const channels = readField(learningChannelIds, action.selected_conversations ?? []);
+      await (
+        await workspaceOf(actor)
+      ).chooseLearningChannels({ workspaceId, setBy: member, channels });
       break;
     }
     case HOME_ACTIONS.selectAiMode: {

@@ -7,6 +7,7 @@ export const HOME_ACTIONS = Object.freeze({
   openLimit: "home:limit:open",
   openDefaultLimit: "home:default-limit:open",
   deleteMemory: "home:memory:delete",
+  learningChannels: "home:learning:channels",
   openAutoTopUp: "home:auto-top-up:open",
   /** A link button. Slack still sends the click, which needs no handling. */
   addCredits: "home:auto-top-up:credits",

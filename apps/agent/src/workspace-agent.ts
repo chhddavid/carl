@@ -37,7 +37,11 @@ import type { ChannelObservation } from "@carl/slack";
 import { Agent } from "agents";
 import { z } from "zod";
 import { KnowledgeModel } from "./knowledge-model.js";
-import { KnowledgeRuntime, knowledgeCommandInput } from "./knowledge-runtime.js";
+import {
+  KnowledgeRuntime,
+  knowledgeCommandInput,
+  learningChannelsChange,
+} from "./knowledge-runtime.js";
 import { connectLinkExpired } from "./mcp/browser.js";
 import { WorkspaceMcpClient } from "./mcp/client.js";
 import type { commandRequest } from "./mcp/commands.js";
@@ -536,6 +540,19 @@ export class WorkspaceAgent extends Agent<Env> {
   async startKnowledge(workspace: WorkspaceId) {
     const knowledge = this.knowledgeFor(workspace);
     if (await knowledge.begin()) await this.scheduleKnowledge();
+  }
+
+  /** Callers check that `setBy` is an admin. Returns false when channel learning is off. */
+  async chooseLearningChannels(change: z.input<typeof learningChannelsChange>) {
+    const { workspaceId: workspace, setBy, channels } = learningChannelsChange.parse(change);
+    const knowledge = this.knowledgeFor(workspace);
+    if (!(await knowledge.choose(channels, setBy))) return false;
+    await this.scheduleKnowledge();
+    return true;
+  }
+
+  learningChannels(workspace: WorkspaceId) {
+    return this.knowledgeFor(workspace).chosen();
   }
 
   async observeKnowledge(raw: ChannelObservation) {

@@ -437,6 +437,7 @@ it.each([
   };
   const response = await post("/slack/events", JSON.stringify(payload), "application/json");
   expect(response.status).toBe(200);
+  // The auth.test lookup behind the admin's channel picker is answered but not counted.
   expect(methods()).toEqual(["users.info", "views.publish"]);
   const { user: published, view } = publishedView();
   expect(published).toBe(user);
