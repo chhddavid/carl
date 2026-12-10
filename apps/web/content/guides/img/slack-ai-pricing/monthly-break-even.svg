@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="386" viewBox="0 0 960 386" role="img" aria-labelledby="title description">
+  <title id="title">Illustrative monthly Slack seat and Flex cost for 20 people</title>
+  <desc id="description">Pro is 175 dollars for seats and 260 dollars in credit value, totaling 435 dollars. Business Plus is 360 dollars for seats and 68 dollars in credit value, totaling 428 dollars. The difference is 7 dollars per month.</desc>
+  <rect x="1" y="1" width="958" height="384" rx="22" fill="#f3f6fa" stroke="#d4dfe8" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="34" y="48" font-size="27" font-weight="700" fill="#16293a">What offsets the $185 upgrade?</text>
+    <text x="34" y="75" font-size="16" fill="#44576a">Illustrative monthly costs for 20 billable members, with credits valued at $0.01 each</text>
+    <rect x="34" y="99" width="18" height="18" rx="3" fill="#193c52"/>
+    <text x="61" y="113" font-size="15" fill="#16293a">Slack subscription</text>
+    <rect x="240" y="99" width="18" height="18" rx="3" fill="#287569"/>
+    <text x="267" y="113" font-size="15" fill="#16293a">Consumed Flex Credit value</text>
+    <text x="34" y="147" font-size="19" font-weight="700" fill="#16293a">Pro + Flex</text>
+    <rect x="34" y="157" width="262.5" height="44" rx="3" fill="#193c52"/>
+    <rect x="296.5" y="157" width="390" height="44" rx="3" fill="#287569"/>
+    <text x="55" y="185" font-size="17" font-weight="700" fill="#fff">$175</text>
+    <text x="316" y="185" font-size="17" font-weight="700" fill="#fff">$260</text>
+    <text x="705" y="185" font-size="20" font-weight="700" fill="#16293a">$435 total</text>
+    <text x="34" y="229" font-size="19" font-weight="700" fill="#16293a">Business+ + Flex</text>
+    <rect x="34" y="239" width="540" height="44" rx="3" fill="#193c52"/>
+    <rect x="574" y="239" width="102" height="44" rx="3" fill="#287569"/>
+    <text x="55" y="267" font-size="17" font-weight="700" fill="#fff">$360</text>
+    <text x="594" y="267" font-size="17" font-weight="700" fill="#fff">$68</text>
+    <text x="695" y="267" font-size="20" font-weight="700" fill="#16293a">$428 total</text>
+    <rect x="34" y="308" width="892" height="48" rx="10" fill="#e1f3eb"/>
+    <text x="52" y="338" font-size="18" font-weight="700" fill="#124b43">$192 less in credits offsets $185 more for seats, a $7 difference.</text>
+  </g>
+</svg>

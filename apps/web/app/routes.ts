@@ -9,8 +9,12 @@ export default [
     route("terms", "routes/terms.tsx"),
     route("security", "routes/security.tsx"),
     route("support", "routes/support.tsx"),
+    route("guides", "routes/guides.tsx"),
+    route("guides/:slug", "routes/guide.tsx"),
     route("*", "routes/not-found.tsx"),
   ]),
+  // Live guides and the public pages, for search engines.
+  route("sitemap.xml", "routes/sitemap.tsx"),
   // Signed-in app.
   layout("routes/app-layout.tsx", [
     route("app", "routes/dashboard.tsx"),

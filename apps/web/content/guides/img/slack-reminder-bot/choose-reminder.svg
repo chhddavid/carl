@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="490" viewBox="0 0 760 490" role="img" aria-labelledby="title description">
+  <title id="title">Choose what should happen when the clock hits</title>
+  <desc id="description">Choose a personal reminder to nudge yourself, a scheduled send for one completed message, a reminder or workflow for repeating text, and a task for a newly generated answer.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" fill="none" stroke="#718a80" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="488" rx="22" fill="#f3f6f0" stroke="#c7d7cf"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="35" y="43" fill="#36584b" font-size="15" font-weight="700" letter-spacing="2">SLACK REMINDER SELECTOR</text>
+    <text x="35" y="83" fill="#16382e" font-size="29" font-weight="750">What should happen at the chosen time?</text>
+    <g fill="#36584b" font-size="14" font-weight="700" letter-spacing="1.4">
+      <text x="49" y="121">WHAT YOU NEED</text><text x="423" y="121">WHERE TO START</text>
+    </g>
+    <g fill="#fff" stroke="#d7e3db">
+      <rect x="34" y="135" width="330" height="69" rx="12"/><rect x="408" y="135" width="318" height="69" rx="12"/>
+      <rect x="34" y="216" width="330" height="69" rx="12"/><rect x="408" y="216" width="318" height="69" rx="12"/>
+      <rect x="34" y="297" width="330" height="69" rx="12"/><rect x="408" y="297" width="318" height="69" rx="12"/>
+      <rect x="34" y="378" width="330" height="69" rx="12"/><rect x="408" y="378" width="318" height="69" rx="12" fill="#dcebe3" stroke="#a9c5b5"/>
+    </g>
+    <g stroke="#718a80" stroke-width="2" marker-end="url(#arrow)">
+      <path d="M375 169h20"/><path d="M375 250h20"/><path d="M375 331h20"/><path d="M375 412h20"/>
+    </g>
+    <g fill="#16382e" font-size="19" font-weight="700">
+      <text x="49" y="176">Nudge me privately</text><text x="423" y="176">Personal reminder in To-dos</text>
+      <text x="49" y="257">Send this exact message once</text><text x="423" y="257">Scheduled send</text>
+      <text x="49" y="338">Post the same nudge repeatedly</text><text x="423" y="338">Channel /remind or workflow</text>
+      <text x="49" y="419">Check what changed</text><text x="423" y="419">Slackbot Task or Carl</text>
+    </g>
+  </g>
+</svg>

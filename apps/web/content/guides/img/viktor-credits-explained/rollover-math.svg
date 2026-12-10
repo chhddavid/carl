@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="334" viewBox="0 0 760 334" role="img" aria-labelledby="title description">
+  <title id="title">One workload, two starting balances</title>
+  <desc id="description">An illustrative 20,700-credit busy period fits within a 22,300-credit starting balance, but exceeds 20,000 plan credits alone.</desc>
+  <defs>
+    <pattern id="carry" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="7" height="7" fill="#d3eae2"/>
+      <path d="M0 0V7" stroke="#146451" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect x="1" y="1" width="758" height="332" rx="18" fill="#f3f8f6" stroke="#c7dcd4" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#133a34">
+    <text x="34" y="42" font-weight="750" font-size="26">One workload, two starting balances</text>
+    <text x="35" y="69" font-size="16">Illustration · 20,000 monthly credits · 20,700 credits of work</text>
+    <text x="35" y="110" font-size="18" font-weight="700">With 2,300 credits from the prior period</text>
+    <rect x="35" y="124" width="602" height="21" rx="4" fill="#197761"/>
+    <rect x="35" y="124" width="62" height="21" rx="4" fill="url(#carry)"/>
+    <text x="35" y="169" font-size="16">22,300 available</text>
+    <text x="637" y="169" text-anchor="end" font-size="16" font-weight="700">1,600 left</text>
+    <text x="35" y="211" font-size="18" font-weight="700">Without credits from the prior period</text>
+    <rect x="35" y="224" width="540" height="21" rx="4" fill="#197761"/>
+    <text x="35" y="270" font-size="16">20,000 available</text>
+    <text x="575" y="270" text-anchor="end" font-size="16" font-weight="700" fill="#9c3928">700 short</text>
+    <path d="M594 113v147" stroke="#1b323e" stroke-width="2" stroke-dasharray="4 4"/>
+    <path d="M594 272v26h-22" fill="none" stroke="#1b323e" stroke-width="2"/>
+    <text x="562" y="303" text-anchor="end" font-size="16" fill="#1b323e">20,700-credit workload</text>
+  </g>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="422" viewBox="0 0 920 422" role="img" aria-labelledby="title desc">
+  <title id="title">What to check in a Slack bot pilot</title>
+  <desc id="desc">First confirm that the bot posts the 2 expected rows to the test thread. Then check that the excluded channel gets no work reply. Only after these checks should you add 1 read-only connector and test an allowed and an out-of-scope record.</desc>
+  <rect x="1" y="1" width="918" height="420" rx="28" fill="#f3f5f4" stroke="#cdd6d3" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="44" y="51" fill="#345b50" font-size="16" font-weight="700" letter-spacing="2">PILOT ACCEPTANCE</text>
+    <text x="44" y="90" fill="#152824" font-size="30" font-weight="750">Check the reply, then the boundaries</text>
+    <path d="M307 236h12v-4l7 5-7 5v-4h-12z M593 236h12v-4l7 5-7 5v-4h-12z" fill="#4c685e"/>
+    <g>
+      <rect x="44" y="131" width="260" height="213" rx="19" fill="#fdf9f0" stroke="#d8c29a"/>
+      <circle cx="81" cy="170" r="17" fill="#684711"/>
+      <text x="81" y="176" text-anchor="middle" fill="#fff" font-size="16" font-weight="750">1</text>
+      <text x="67" y="218" fill="#152824" font-size="21" font-weight="750">Approved thread</text>
+      <text x="67" y="252" fill="#253b33" font-size="17">2 accurate rows.</text>
+      <text x="67" y="279" fill="#253b33" font-size="17">Unknown stays unknown.</text>
+      <text x="67" y="306" fill="#253b33" font-size="17">No tools or extra posts.</text>
+    </g>
+    <g>
+      <rect x="330" y="131" width="260" height="213" rx="19" fill="#f6f7fa" stroke="#b6bfce"/>
+      <circle cx="367" cy="170" r="17" fill="#3b557d"/>
+      <text x="367" y="176" text-anchor="middle" fill="#fff" font-size="16" font-weight="750">2</text>
+      <text x="353" y="218" fill="#152824" font-size="21" font-weight="750">Excluded channel</text>
+      <text x="353" y="252" fill="#253b33" font-size="17">Repeat the same prompt.</text>
+      <text x="353" y="279" fill="#253b33" font-size="17">Expect no work reply.</text>
+      <text x="353" y="306" fill="#253b33" font-size="17">A disabled notice is OK.</text>
+    </g>
+    <g>
+      <rect x="616" y="131" width="260" height="213" rx="19" fill="#f1faf6" stroke="#9ebfb3"/>
+      <circle cx="653" cy="170" r="17" fill="#174d3c"/>
+      <text x="653" y="176" text-anchor="middle" fill="#fff" font-size="16" font-weight="750">3</text>
+      <text x="639" y="218" fill="#152824" font-size="21" font-weight="750">Read-only connector</text>
+      <text x="639" y="252" fill="#253b33" font-size="17">Add just 1 connector.</text>
+      <text x="639" y="279" fill="#253b33" font-size="17">Test an allowed record</text>
+      <text x="639" y="306" fill="#253b33" font-size="17">and an out-of-scope one.</text>
+    </g>
+    <rect x="44" y="366" width="832" height="34" rx="9" fill="#dce8e1"/>
+    <text x="60" y="388" fill="#213f35" font-size="15" font-weight="650">Passing the first test does not prove that the channel or tools are restricted.</text>
+  </g>
+</svg>

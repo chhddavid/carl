@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="486" viewBox="0 0 760 486" role="img" aria-labelledby="title desc">
+  <title id="title">Four checks before relying on a recurring report</title>
+  <desc id="desc">Follow the vertical path through an on-demand run, schedule proposal, immediate test, and first real delivery. Each row points to a different recovery step if that check fails.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="#405676"/></marker>
+    <style>
+      text{font-family:system-ui,-apple-system,Segoe UI,sans-serif;fill:#172946}
+      .head{font-size:27px;font-weight:750}.body{font-size:15px;fill:#435574}
+      .label{font-size:13px;font-weight:750;letter-spacing:1.1px;fill:#355476}
+      .name{font-size:17px;font-weight:750}.fix{font-size:15px;font-weight:650;fill:#52351a}
+    </style>
+  </defs>
+  <rect x="1" y="1" width="758" height="484" rx="20" fill="#f3f6fb" stroke="#b8c8db"/>
+  <text x="26" y="45" class="head">Before trusting a recurring report</text>
+  <text x="26" y="72" class="body">The confirmation test and the first actual delivery are different checks.</text>
+  <text x="26" y="107" class="label">PASS THIS CHECK</text>
+  <text x="455" y="107" class="label">IF IT FAILS</text>
+  <g stroke="#a9c5bd" fill="#e1f4eb">
+    <rect x="26" y="119" width="365" height="61" rx="11"/><rect x="26" y="207" width="365" height="61" rx="11"/>
+    <rect x="26" y="295" width="365" height="61" rx="11"/><rect x="26" y="383" width="365" height="61" rx="11"/>
+  </g>
+  <g stroke="#dfc7a6" fill="#fff5df">
+    <rect x="455" y="119" width="279" height="61" rx="11"/><rect x="455" y="207" width="279" height="61" rx="11"/>
+    <rect x="455" y="295" width="279" height="61" rx="11"/><rect x="455" y="383" width="279" height="61" rx="11"/>
+  </g>
+  <g stroke="#405676" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M209 185V200"/><path d="M209 273V288"/><path d="M209 361V376"/>
+    <path d="M398 150H448"/><path d="M398 238H448"/><path d="M398 326H448"/><path d="M398 414H448"/>
+  </g>
+  <g class="name">
+    <text x="42" y="143">1. Run it on demand</text>
+    <text x="42" y="231">2. Read the schedule proposal</text>
+    <text x="42" y="319">3. Review the confirmation test</text>
+    <text x="42" y="407">4. Verify the first scheduled post</text>
+  </g>
+  <g class="body">
+    <text x="42" y="165">Compare cited issues with Linear.</text>
+    <text x="42" y="253">Check next run, destination, and cost.</text>
+    <text x="42" y="341">Open the cited issues from the test reply.</text>
+    <text x="42" y="429">Check the intended audience can read it.</text>
+  </g>
+  <g class="fix">
+    <text x="469" y="143">Fix the source or date filters.</text>
+    <text x="469" y="165">Rerun the same prompt.</text>
+    <text x="469" y="231">Correct the proposal before</text>
+    <text x="469" y="253">you confirm.</text>
+    <text x="469" y="319">Pause if the test data is wrong.</text>
+    <text x="469" y="341">Check access and report rules.</text>
+    <text x="469" y="407">Look at run history and</text>
+    <text x="469" y="429">confirm the destination.</text>
+  </g>
+</svg>

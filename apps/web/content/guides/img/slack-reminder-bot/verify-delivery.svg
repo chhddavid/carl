@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="395" viewBox="0 0 760 395" role="img" aria-labelledby="title description">
+  <title id="title">The confirmation test is not the timer run</title>
+  <desc id="description">First check one live read. After you confirm the schedule, Carl tests the output in the setup thread. After the scheduled time, verify the timer trigger in run history and open the actual reply in the destination.</desc>
+  <rect x="1" y="1" width="758" height="393" rx="22" fill="#f3f6f0" stroke="#c7d7cf"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="35" y="43" fill="#36584b" font-size="15" font-weight="700" letter-spacing="2">CARL DELIVERY CHECK</text>
+    <text x="35" y="83" fill="#16382e" font-size="29" font-weight="750">A good test is not proof of delivery</text>
+    <path d="M61 143v191" stroke="#a3b8ad" stroke-width="3" stroke-dasharray="4 5"/>
+    <g fill="#fff" stroke="#d7e3db">
+      <rect x="92" y="111" width="634" height="74" rx="12"/><rect x="92" y="196" width="634" height="74" rx="12"/>
+      <rect x="92" y="281" width="634" height="80" rx="12" fill="#dcebe3" stroke="#a9c5b5"/>
+    </g>
+    <g fill="#285845"><circle cx="61" cy="147" r="18"/><circle cx="61" cy="232" r="18"/><circle cx="61" cy="320" r="18"/></g>
+    <g fill="#fff" font-size="16" font-weight="700" text-anchor="middle">
+      <text x="61" y="153">1</text><text x="61" y="238">2</text><text x="61" y="326">3</text>
+    </g>
+    <g fill="#16382e" font-size="19" font-weight="700">
+      <text x="111" y="141">Live read</text><text x="111" y="226">Confirmation test</text><text x="111" y="312">Scheduled timer</text>
+    </g>
+    <g fill="#36584b" font-size="17">
+      <text x="111" y="164">Open the source and verify the date range.</text>
+      <text x="111" y="249">Check the generated answer in the setup thread.</text>
+      <text x="111" y="337">Find the timer in run history and open the actual Slack reply.</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title description">
+  <title id="title">Ticket intake and routing are separate</title>
+  <desc id="description">A Slack message creates a Zendesk ticket, which returns a receipt to the source Slack thread. An independent Zendesk trigger checks the ticket and sends a matching alert to a separate Slack queue.</desc>
+  <rect x="1" y="1" width="898" height="418" rx="26" fill="#f3f6fb" stroke="#cfdaea" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="34" y="52" font-size="31" font-weight="750" fill="#14233c">A receipt is not a queue alert</text>
+    <text x="35" y="84" font-size="18" fill="#465975">Use separate destinations to see which path worked.</text>
+    <rect x="36" y="118" width="236" height="102" rx="16" fill="#e1eaff" stroke="#a9bfef"/>
+    <text x="56" y="154" font-size="15" font-weight="700" fill="#2f5292">1  /  SLACK INTAKE</text>
+    <text x="56" y="185" font-size="22" font-weight="700" fill="#162745">Create a ticket</text>
+    <line x1="280" y1="168" x2="322" y2="168" stroke="#435372" stroke-width="3"/><polygon points="322,173 330,168 322,163" fill="#435372"/>
+    <rect x="340" y="118" width="222" height="102" rx="16" fill="#fff" stroke="#b4c3d9"/>
+    <text x="360" y="154" font-size="15" font-weight="700" fill="#475e80">ZENDESK</text>
+    <text x="360" y="185" font-size="22" font-weight="700" fill="#162745">Ticket created</text>
+    <line x1="570" y1="168" x2="612" y2="168" stroke="#435372" stroke-width="3"/><polygon points="612,173 620,168 612,163" fill="#435372"/>
+    <rect x="630" y="118" width="234" height="102" rx="16" fill="#e1eaff" stroke="#a9bfef"/>
+    <text x="650" y="154" font-size="15" font-weight="700" fill="#2f5292">ORIGINAL THREAD</text>
+    <text x="650" y="185" font-size="22" font-weight="700" fill="#162745">Ticket receipt</text>
+    <line x1="451" y1="229" x2="451" y2="261" stroke="#435372" stroke-width="3" stroke-dasharray="6 4"/><polygon points="446,261 451,269 456,261" fill="#435372"/>
+    <rect x="340" y="278" width="222" height="100" rx="16" fill="#fff" stroke="#b4c3d9"/>
+    <text x="360" y="313" font-size="15" font-weight="700" fill="#475e80">2  /  ZENDESK TRIGGER</text>
+    <text x="360" y="345" font-size="22" font-weight="700" fill="#162745">Check conditions</text>
+    <line x1="570" y1="328" x2="612" y2="328" stroke="#435372" stroke-width="3"/><polygon points="612,333 620,328 612,323" fill="#435372"/>
+    <text x="595" y="310" text-anchor="middle" font-size="13" fill="#465975">Match</text>
+    <rect x="630" y="278" width="234" height="100" rx="16" fill="#d9f3e8" stroke="#a6d9c6"/>
+    <text x="650" y="313" font-size="15" font-weight="700" fill="#176149">BILLING QUEUE</text>
+    <text x="650" y="345" font-size="22" font-weight="700" fill="#153d32">Routing alert</text>
+  </g>
+</svg>

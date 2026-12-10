@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 405" role="img" aria-labelledby="title desc">
+  <title id="title">Diagnose a Slack custom response in 2 tests</title>
+  <desc id="desc">Send the saved phrase in a DM to yourself. If there is no reply, check the saved rule, workspace, and admin permissions. If there is a reply, test in the intended internal channel. If it is missing there, check the conversation and message text. If it appears, have an intended recipient verify the link.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M1 1l5 3-5 3" fill="none" stroke="#516472" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="403" rx="22" fill="#F5F8F8" stroke="#D3E1DF" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" fill="#203646">
+    <text x="32" y="43" font-size="26" font-weight="700">Find where the reply stops working</text>
+    <rect x="32" y="66" width="333" height="95" rx="12" fill="#0C4F4F"/>
+    <rect x="395" y="66" width="333" height="95" rx="12" fill="#FFFFFF" stroke="#CCD9DF" stroke-width="1.5"/>
+    <rect x="32" y="204" width="333" height="117" rx="12" fill="#0C4F4F"/>
+    <rect x="395" y="204" width="333" height="117" rx="12" fill="#FFFFFF" stroke="#CCD9DF" stroke-width="1.5"/>
+    <g fill="none" stroke="#516472" stroke-width="2" marker-end="url(#arrow)">
+      <path d="M366 114h27"/>
+      <path d="M366 263h27"/>
+      <path d="M90 162v40"/>
+      <path d="M90 322v25"/>
+    </g>
+    <g fill="#FFFFFF">
+      <text x="52" y="99" font-size="18" font-weight="700">01 · Send the saved phrase</text>
+      <text x="52" y="127" font-size="17" fill="#D6F1EA">Use a fresh DM to yourself.</text>
+      <text x="52" y="235" font-size="18" font-weight="700">02 · Try the intended channel</text>
+      <text x="52" y="263" font-size="17" fill="#D6F1EA">Send the phrase on its own</text>
+      <text x="52" y="285" font-size="17" fill="#D6F1EA">as a new top-level message.</text>
+    </g>
+    <text x="414" y="99" font-size="18" font-weight="700" fill="#075E59">No reply in your DM?</text>
+    <text x="414" y="127" font-size="16">Check the saved rule, workspace,</text>
+    <text x="414" y="147" font-size="16">and admin permissions.</text>
+    <text x="414" y="234" font-size="18" font-weight="700" fill="#075E59">No reply in the channel?</text>
+    <text x="414" y="261" font-size="16">Check the workspace, conversation</text>
+    <text x="414" y="281" font-size="16">type, and exact text. Slack Connect</text>
+    <text x="414" y="301" font-size="16">and coworker DMs are unsupported.</text>
+    <text x="105" y="187" font-size="14" font-weight="600" fill="#516472">Reply appears</text>
+    <rect x="32" y="349" width="696" height="33" rx="9" fill="#DFEEE8"/>
+    <text x="49" y="371" font-size="16" font-weight="600">Reply appears? Ask an intended recipient to open its link.</text>
+  </g>
+</svg>

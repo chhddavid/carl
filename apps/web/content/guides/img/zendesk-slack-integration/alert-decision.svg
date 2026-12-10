@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="464" viewBox="0 0 900 464" role="img" aria-labelledby="title description">
+  <title id="title">When the pilot creates a billing alert</title>
+  <desc id="description">The creation-only rule checks whether the ticket is newly created, is urgent, and belongs to Billing Pilot. All three must match to send a Slack alert. Updates, normal priority, and other groups don't match.</desc>
+  <rect x="1" y="1" width="898" height="462" rx="26" fill="#f3f6fb" stroke="#cfdaea" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="34" y="52" font-size="31" font-weight="750" fill="#14233c">Which ticket gets a Slack alert?</text>
+    <text x="35" y="84" font-size="18" fill="#465975">Creation-only rule for Billing Pilot</text>
+    <g fill="#fff" stroke="#b4c3d9">
+      <rect x="36" y="122" width="238" height="78" rx="15"/>
+      <rect x="331" y="122" width="238" height="78" rx="15"/>
+      <rect x="626" y="122" width="238" height="78" rx="15"/>
+    </g>
+    <g fill="#162745" font-size="22" font-weight="700" text-anchor="middle">
+      <text x="155" y="169">New ticket?</text>
+      <text x="450" y="169">Urgent priority?</text>
+      <text x="745" y="169">Billing Pilot group?</text>
+    </g>
+    <g>
+      <line x1="281" y1="161" x2="314" y2="161" stroke="#4a5a79" stroke-width="3"/><polygon points="314,166 322,161 314,156" fill="#4a5a79"/>
+      <line x1="576" y1="161" x2="609" y2="161" stroke="#4a5a79" stroke-width="3"/><polygon points="609,166 617,161 609,156" fill="#4a5a79"/>
+      <line x1="155" y1="207" x2="155" y2="248" stroke="#4a5a79" stroke-width="3"/><polygon points="150,248 155,256 160,248" fill="#4a5a79"/>
+      <line x1="450" y1="207" x2="450" y2="248" stroke="#4a5a79" stroke-width="3"/><polygon points="445,248 450,256 455,248" fill="#4a5a79"/>
+      <line x1="745" y1="207" x2="745" y2="248" stroke="#4a5a79" stroke-width="3"/><polygon points="740,248 745,256 750,248" fill="#4a5a79"/>
+      <line x1="745" y1="348" x2="745" y2="359" stroke="#4a5a79" stroke-width="3"/><polygon points="740,359 745,367 750,359" fill="#4a5a79"/>
+    </g>
+    <g fill="#465975" font-size="14" font-weight="700" text-anchor="middle">
+      <text x="303" y="146">Yes</text>
+      <text x="598" y="146">Yes</text>
+      <text x="182" y="234">No</text>
+      <text x="477" y="234">No</text>
+      <text x="772" y="234">No</text>
+      <text x="852" y="341">Yes</text>
+    </g>
+    <line x1="864" y1="161" x2="880" y2="161" stroke="#4a5a79" stroke-width="3"/><line x1="880" y1="161" x2="880" y2="348" stroke="#4a5a79" stroke-width="3"/><line x1="880" y1="348" x2="745" y2="348" stroke="#4a5a79" stroke-width="3"/>
+    <rect x="36" y="266" width="238" height="60" rx="14" fill="#e6ebf4"/>
+    <rect x="331" y="266" width="238" height="60" rx="14" fill="#e6ebf4"/>
+    <rect x="626" y="266" width="238" height="60" rx="14" fill="#e6ebf4"/>
+    <g fill="#40516f" font-size="17" font-weight="650" text-anchor="middle">
+      <text x="155" y="302">Update: no alert</text>
+      <text x="450" y="302">Not urgent: no alert</text>
+      <text x="745" y="302">Other group: no alert</text>
+    </g>
+    <rect x="626" y="376" width="238" height="56" rx="14" fill="#d9f3e8" stroke="#a6d9c6"/>
+    <text x="745" y="410" fill="#153d32" font-size="18" font-weight="750" text-anchor="middle">Send one queue alert</text>
+  </g>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340" role="img" aria-labelledby="title description">
+  <title id="title">A Slack webhook has a fixed destination</title>
+  <desc id="description">At setup, an installer authorizes a Slack app in a test channel and stores the webhook URL. At runtime, the build runner uses that secret to send JSON to Slack, which posts it to that channel.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1l5 3-5 3" fill="none" stroke="#32634e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="338" rx="20" fill="#f3f8f3" stroke="#ceddd3"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="30" y="42" fill="#173c34" font-size="24" font-weight="700">A Slack webhook has a fixed destination</text>
+    <text x="30" y="82" fill="#32634e" font-size="13" font-weight="700" letter-spacing="1.4">01 / SETUP</text>
+    <text x="30" y="210" fill="#32634e" font-size="13" font-weight="700" letter-spacing="1.4">02 / DELIVERY</text>
+    <g fill="#fff" stroke="#adc4b7">
+      <rect x="30" y="96" width="204" height="76" rx="10"/><rect x="278" y="96" width="204" height="76" rx="10"/><rect x="526" y="96" width="204" height="76" rx="10"/>
+      <rect x="30" y="224" width="204" height="76" rx="10"/><rect x="278" y="224" width="204" height="76" rx="10"/>
+    </g>
+    <rect x="526" y="224" width="204" height="76" rx="10" fill="#dbece0" stroke="#79a990"/>
+    <g fill="none" stroke="#32634e" stroke-width="1.8" marker-end="url(#arrow)">
+      <path d="M241 134h29"/><path d="M489 134h29"/><path d="M241 262h29"/><path d="M489 262h29"/><path d="M628 178v37" stroke-dasharray="3 4"/>
+    </g>
+    <g fill="#173c34" font-size="16" font-weight="700">
+      <text x="46" y="126">Slack app settings</text><text x="294" y="126">Authorize the channel</text><text x="542" y="126">Store the webhook URL</text>
+      <text x="46" y="254">Build runner</text><text x="294" y="254">Slack receives JSON</text><text x="542" y="254">Slack posts the alert</text>
+    </g>
+    <g fill="#355b50" font-size="13">
+      <text x="46" y="149">Enable Incoming Webhooks</text><text x="294" y="149">Choose #build-alerts-test</text><text x="542" y="149">Keep it in the secret store</text>
+      <text x="46" y="277">Loads the test secret</text><text x="294" y="277">The URL selects the route</text><text x="542" y="277">Only in #build-alerts-test</text>
+      <text x="483" y="205">Binding stays fixed</text>
+    </g>
+  </g>
+</svg>

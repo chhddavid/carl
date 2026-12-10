@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="369" viewBox="0 0 840 369" role="img" aria-labelledby="regression-title regression-desc">
+  <title id="regression-title">A review gate for the preferences-dialog regression test</title>
+  <desc id="regression-desc">Run the same rejected-save test against the base and proposed revisions. On the base, it fails because the dialog closes. On the proposed revision the dialog stays open, values stay in place and the error shows. Then verify that a pending save leaves the dialog open and a successful save closes it. If evidence is missing or both revisions pass, verify the fixture and rerun before approval.</desc>
+  <rect x="1" y="1" width="838" height="367" rx="25" fill="#f3faf7" stroke="#cedeD8" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="33" y="41" fill="#23604d" font-size="14" font-weight="700" letter-spacing="1.7">PREFERENCES DIALOG · REVIEW GATE</text>
+    <text x="33" y="77" fill="#14372e" font-size="28" font-weight="700">Use the same rejected-save test on both revisions</text>
+    <rect x="32" y="103" width="365" height="108" rx="15" fill="#fff8f1" stroke="#ead4bb" stroke-width="2"/>
+    <rect x="443" y="103" width="365" height="108" rx="15" fill="#e0f3e8" stroke="#b3d9c6" stroke-width="2"/>
+    <text x="50" y="131" fill="#854523" font-size="13" font-weight="750" letter-spacing="1.2">BASE REVISION</text>
+    <text x="461" y="131" fill="#23604d" font-size="13" font-weight="750" letter-spacing="1.2">PROPOSED REVISION</text>
+    <g fill="#14372e" font-size="22" font-weight="700">
+      <text x="50" y="163">Test fails for the right reason</text><text x="461" y="163">The same test passes</text>
+  </g>
+    <g fill="#314f48" font-size="16">
+      <text x="50" y="189">The dialog closes on rejection.</text><text x="461" y="189">Dialog stays open, values stay, error shows.</text>
+  </g>
+    <g fill="#4b615c">
+      <polygon points="402,154 427,154 427,149 436,155 427,161 427,156 402,156"/>
+      <polygon points="624,213 626,213 626,223 631,223 625,232 619,223 624,223"/>
+      <rect x="213" y="213" width="2" height="3"/><rect x="213" y="218" width="2" height="3"/>
+      <polygon points="208,223 220,223 214,232"/>
+    </g>
+    <rect x="32" y="235" width="365" height="102" rx="15" fill="#fff" stroke="#cedeD8" stroke-width="2"/>
+    <rect x="443" y="235" width="365" height="102" rx="15" fill="#fff" stroke="#cedeD8" stroke-width="2"/>
+    <text x="50" y="263" fill="#854523" font-size="13" font-weight="750" letter-spacing="1.1">IF RESULTS ARE INCONCLUSIVE</text>
+    <text x="461" y="263" fill="#23604d" font-size="13" font-weight="750" letter-spacing="1.2">CHECK OTHER SAVE STATES</text>
+    <g fill="#314f48" font-size="16">
+      <text x="50" y="292">Verify the fixture actually rejects the save.</text><text x="50" y="316">Rerun or record what was not verified.</text>
+      <text x="461" y="292">Pending save → dialog stays open.</text><text x="461" y="316">Successful save → dialog closes.</text>
+  </g>
+  </g>
+</svg>

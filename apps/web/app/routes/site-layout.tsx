@@ -1,5 +1,6 @@
 import { Outlet } from "react-router";
-import { servicesContext } from "../context.js";
+import { nowContext, servicesContext } from "../context.js";
+import { live } from "../guides/guides.server.js";
 import { DocPage } from "../site/doc-page.js";
 import { SiteFooter } from "../site/site-footer.js";
 import { SiteNav } from "../site/site-nav.js";
@@ -35,15 +36,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     .get(servicesContext)()
     .auth.session(request.headers)
     .catch(() => null);
-  return { signedIn: Boolean(session) };
+  // The footer lists the top 5 live guides.
+  const guides = live(context.get(nowContext))
+    .slice(0, 5)
+    .map(({ slug, keyword }) => ({ slug, label: keyword }));
+  return { signedIn: Boolean(session), guides };
 }
 
-export default function SiteLayout() {
+export default function SiteLayout({ loaderData }: Route.ComponentProps) {
   return (
     <>
       <SiteNav />
       <Outlet />
-      <SiteFooter />
+      <SiteFooter guides={loaderData.guides} />
     </>
   );
 }

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 478" role="img" aria-labelledby="title desc">
+  <title id="title">Choose what should happen after a Slack report</title>
+  <desc id="desc">For a new report that needs follow-up, create an issue with thread sync. If the issue exists and only needs context, link the report. Subscribe a channel separately when a whole group needs updates.</desc>
+  <rect x="1" y="1" width="758" height="476" rx="25" fill="#f7f7ff" stroke="#dcdcf0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#20213a">
+    <text x="36" y="50" fill="#4c4a9f" font-size="16" font-weight="700" letter-spacing="1.5">WORKFLOW MAP</text>
+    <text x="36" y="88" font-size="31" font-weight="750">Where should the report go?</text>
+    <rect x="245" y="117" width="270" height="56" rx="12" fill="#29275e"/>
+    <text x="380" y="152" text-anchor="middle" font-size="21" font-weight="700" fill="#fff">New message in Slack</text>
+    <line x1="202" y1="194" x2="558" y2="194" stroke="#5d6381" stroke-width="2.5"/>
+    <line x1="202" y1="194" x2="202" y2="211" stroke="#5d6381" stroke-width="2.5"/>
+    <line x1="558" y1="194" x2="558" y2="211" stroke="#5d6381" stroke-width="2.5"/>
+    <line x1="380" y1="173" x2="380" y2="194" stroke="#5d6381" stroke-width="2.5"/>
+    <polygon points="196,210 208,210 202,220" fill="#5d6381"/>
+    <polygon points="552,210 564,210 558,220" fill="#5d6381"/>
+    <rect x="35" y="223" width="334" height="144" rx="13" fill="#ecebff" stroke="#a5a2ea"/>
+    <rect x="391" y="223" width="334" height="144" rx="13" fill="#fff" stroke="#bfc1d8"/>
+    <text x="53" y="254" font-size="18" fill="#4c4a9f" font-weight="650">New issue with follow-up</text>
+    <text x="53" y="288" font-size="23" font-weight="750">Create and sync</text>
+    <text x="53" y="323" font-size="18">Both threads get replies.</text>
+    <text x="53" y="345" font-size="18">The reporter gets closure in Slack.</text>
+    <text x="409" y="254" font-size="18" fill="#4b5373" font-weight="650">Existing issue, context only</text>
+    <text x="409" y="288" font-size="23" font-weight="750">Link the message</text>
+    <text x="409" y="323" font-size="18">Keep the source for triage.</text>
+    <text x="409" y="345" font-size="18">The threads stay separate.</text>
+    <rect x="35" y="394" width="690" height="52" rx="11" fill="#fff2d6" stroke="#debd76"/>
+    <text x="53" y="427" font-size="18" font-weight="750">Whole group needs updates?</text>
+    <text x="333" y="427" font-size="18">Subscribe its Slack channel separately.</text>
+  </g>
+</svg>

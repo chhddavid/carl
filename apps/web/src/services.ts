@@ -24,6 +24,8 @@ interface Bindings {
   readonly CF_WEB_ANALYTICS_TOKEN?: string;
   readonly GA4_MEASUREMENT_ID?: string;
   readonly GA4_API_SECRET?: string;
+  /** Local previews only: pretend it is this date (ISO) to see scheduled guides. */
+  readonly GUIDES_PREVIEW_DATE?: string;
 }
 
 export interface WebEnv {

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="386" viewBox="0 0 760 386" role="img" aria-labelledby="title description">
+  <title id="title">Decide what to do after a Slack webhook attempt</title>
+  <desc id="description">For 200 ok, verify the event in the bound channel. For HTTP 429 wait for Retry-After. For a payload or routing error, fix the cause before replay. For a timeout or ambiguous server failure, check if the event already posted.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1l5 3-5 3" fill="none" stroke="#465b82" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="384" rx="20" fill="#f2f5fb" stroke="#d3dced"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="30" y="42" fill="#20375a" font-size="24" font-weight="700">What did the webhook return?</text>
+    <text x="30" y="77" fill="#465b82" font-size="13" font-weight="700" letter-spacing="1.2">OBSERVED RESULT</text>
+    <text x="402" y="77" fill="#465b82" font-size="13" font-weight="700" letter-spacing="1.2">NEXT ACTION</text>
+    <g fill="#fff" stroke="#bac8df">
+      <rect x="30" y="92" width="314" height="58" rx="10"/><rect x="30" y="161" width="314" height="58" rx="10"/>
+      <rect x="30" y="230" width="314" height="58" rx="10"/><rect x="30" y="299" width="314" height="58" rx="10"/>
+    </g>
+    <g stroke="#bac8df">
+      <rect x="402" y="92" width="328" height="58" rx="10" fill="#e1efe6"/><rect x="402" y="161" width="328" height="58" rx="10" fill="#e6edfa"/>
+      <rect x="402" y="230" width="328" height="58" rx="10" fill="#f9ece1"/><rect x="402" y="299" width="328" height="58" rx="10" fill="#f9ece1"/>
+    </g>
+    <g stroke="#465b82" stroke-width="1.8" marker-end="url(#arrow)">
+      <path d="M351 121h43"/><path d="M351 190h43"/><path d="M351 259h43"/><path d="M351 328h43"/>
+    </g>
+    <g fill="#20375a" font-size="15" font-weight="700">
+      <text x="46" y="117">HTTP 200 + ok</text><text x="418" y="117">Verify the post</text>
+      <text x="46" y="186">HTTP 429</text><text x="418" y="186">Hold the queue</text>
+      <text x="46" y="255">Payload or destination error</text><text x="418" y="255">Repair before replay</text>
+      <text x="46" y="324">Timeout or uncertain server error</text><text x="418" y="324">Check before resending</text>
+    </g>
+    <g fill="#3c5071" font-size="13">
+      <text x="46" y="136">Slack accepted the message</text><text x="418" y="136">Look in the bound channel for the event ID</text>
+      <text x="46" y="205">Slack is rate limiting the sender</text><text x="418" y="205">Wait at least the Retry-After duration</text>
+      <text x="46" y="274">The response body points to the cause</text><text x="418" y="274">Check JSON, credentials, or channel access</text>
+      <text x="46" y="343">The message may already be visible</text><text x="418" y="343">Reconcile using the event ID</text>
+    </g>
+  </g>
+</svg>
