@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
+import { billingCountries } from "../../src/billing-country.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
@@ -71,6 +72,7 @@ function SetupChecklist({
   plan,
   planAvailable,
   github,
+  ownKey,
 }: NonNullable<Route.ComponentProps["loaderData"]["active"]>) {
   const hasSlack = workspaces.length > 0;
   const hasPlan = plan.state === "active";
@@ -88,7 +90,10 @@ function SetupChecklist({
       done: hasPlan,
       href: hasSlack && canInstall && planAvailable && !hasPlan ? "#plan" : undefined,
       action: "Start the plan",
-      detail: `${wholeDollars(PLAN_PRICE)} a month, with ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits included. Carl starts working once it is paid.`,
+      // On its own key a workspace gets no monthly credits, so none are promised here.
+      detail: ownKey
+        ? `${wholeDollars(PLAN_PRICE)} a month. Carl starts working once it is paid.`
+        : `${wholeDollars(PLAN_PRICE)} a month, with ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits included. Carl starts working once it is paid.`,
     },
     {
       title: "Connect GitHub (optional)",
@@ -160,10 +165,13 @@ function Plan({
   plan,
   planAvailable,
   canInstall,
-}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall">) {
+  ownKey,
+}: Pick<ActiveOrg, "plan" | "planAvailable" | "canInstall" | "ownKey">) {
   const { state, status, periodEnd, cancelsAtPeriodEnd } = plan;
   const date = periodEnd === null ? undefined : renewalDate(periodEnd);
-  let summary = `${wholeDollars(PLAN_PRICE)} a month per workspace. ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits are included each month.`;
+  let summary = ownKey
+    ? `${wholeDollars(PLAN_PRICE)} a month per workspace.`
+    : `${wholeDollars(PLAN_PRICE)} a month per workspace. ${wholeDollars(PLAN_INCLUDED_CREDITS)} of credits are included each month.`;
   if (state === "active") {
     summary = cancelsAtPeriodEnd
       ? `Cancelled. Carl keeps working until ${date ?? "the end of the month"}.`
@@ -198,6 +206,7 @@ function Plan({
       )}
       {canInstall && state !== "active" && planAvailable && (
         <form method="post" action="/billing/plan/checkout">
+          <BillingCountry />
           <button className="btn accent" type="submit">
             {state === "none" ? "Start the plan" : "Start the plan again"}
           </button>
@@ -217,32 +226,57 @@ function Plan({
   );
 }
 
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryOptions = billingCountries
+  .map((code) => ({ code, name: countryNames.of(code) ?? code }))
+  .sort((a, b) => a.name.localeCompare(b.name, "en"));
+
+function BillingCountry() {
+  return (
+    <label className="billing-country">
+      Billing country
+      <select name="billingCountry" autoComplete="billing country" defaultValue="" required>
+        <option value="" disabled>
+          Country
+        </option>
+        {countryOptions.map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function PackPicker() {
   const [custom, setCustom] = useState(false);
   return (
     <>
-      <div className="packs">
-        {CREDIT_PACKS.map((pack) => (
-          <form key={pack} method="post" action="/billing/checkout">
-            <button className="btn ghost" name="pack" value={pack} type="submit">
+      <form method="post" action="/billing/checkout">
+        <BillingCountry />
+        <div className="packs">
+          {CREDIT_PACKS.map((pack) => (
+            <button key={pack} className="btn ghost" name="pack" value={pack} type="submit">
               Add {formatUsd(pack).replace(/\.00$/, "")}
             </button>
-          </form>
-        ))}
-        <button
-          className="btn ghost"
-          type="button"
-          aria-expanded={custom}
-          aria-controls="custom-amount"
-          onClick={() => {
-            setCustom(true);
-          }}
-        >
-          Other amount
-        </button>
-      </div>
+          ))}
+          <button
+            className="btn ghost"
+            type="button"
+            aria-expanded={custom}
+            aria-controls="custom-amount"
+            onClick={() => {
+              setCustom(true);
+            }}
+          >
+            Other amount
+          </button>
+        </div>
+      </form>
       {custom && (
         <form method="post" action="/billing/checkout" id="custom-amount" className="custom-amount">
+          <BillingCountry />
           <label htmlFor="custom-amount-input">Amount</label>
           <div className="custom-row">
             <span className="dollar">
@@ -370,6 +404,58 @@ function AutoTopUp({ autoTopUp, canInstall }: Pick<ActiveOrg, "autoTopUp" | "can
   );
 }
 
+function AddCredits({
+  autoTopUp,
+  canInstall,
+  heading = true,
+}: Pick<ActiveOrg, "autoTopUp" | "canInstall"> & { readonly heading?: boolean }) {
+  return (
+    <>
+      {heading && <h3 className="subhead">Add credits</h3>}
+      <p className="fine">Top-ups start at {wholeDollars(MINIMUM_TOP_UP)}.</p>
+      <PackPicker />
+      <AutoTopUp autoTopUp={autoTopUp} canInstall={canInstall} />
+    </>
+  );
+}
+
+/**
+ * On its own key the workspace pays its AI provider and nothing on top, so this reads as that,
+ * not as a credits shop. Keys and the model live in Slack. Credits it bought stay in its balance,
+ * and top-ups stay one click away for paid tools and server time past the daily cap.
+ */
+function OwnKey({
+  credits,
+  autoTopUp,
+  canInstall,
+}: Pick<ActiveOrg, "credits" | "autoTopUp" | "canInstall">) {
+  return (
+    <section id="credits" className="card" aria-labelledby="balance-title">
+      <div className="card-head">
+        <h2 id="balance-title" className="eyebrow">
+          AI and billing
+        </h2>
+        <a className="linkbtn" href="/app/usage">
+          Usage history
+        </a>
+      </div>
+      <p className="mode" data-mode="own-key">
+        on your own key: $0 on top of your ai bill
+      </p>
+      <p className="plan-summary">Keys and the model are managed in Carl's App Home in Slack.</p>
+      {credits.purchased > 0 && (
+        <p className="fine">
+          Credits you already bought stay in your balance: {formatUsd(credits.purchased)}.
+        </p>
+      )}
+      <details className="more-credits">
+        <summary className="linkbtn">Add credits</summary>
+        <AddCredits autoTopUp={autoTopUp} canInstall={canInstall} heading={false} />
+      </details>
+    </section>
+  );
+}
+
 /** Keep the banner on screen when only its query params are cleared. */
 export function shouldRevalidate({
   currentUrl,
@@ -449,34 +535,43 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
             plan={active.plan}
             planAvailable={active.planAvailable}
             canInstall={active.canInstall}
+            ownKey={active.ownKey}
           />
-          <section id="credits" className="card" aria-labelledby="balance-title">
-            <div className="card-head">
-              <h2 id="balance-title" className="eyebrow">
-                Credits
-              </h2>
-              <a className="linkbtn" href="/app/usage">
-                Usage history
-              </a>
-            </div>
-            <p className="balance">{formatUsd(active.credits.total)}</p>
-            <dl className="buckets">
-              <div>
-                <dt>Included this month</dt>
-                <dd>{formatUsd(active.credits.included)}</dd>
-                <dd className="fine">Used first. Resets with each paid month.</dd>
+          {active.ownKey ? (
+            <OwnKey
+              credits={active.credits}
+              autoTopUp={active.autoTopUp}
+              canInstall={active.canInstall}
+            />
+          ) : (
+            <section id="credits" className="card" aria-labelledby="balance-title">
+              <div className="card-head">
+                <h2 id="balance-title" className="eyebrow">
+                  Credits
+                </h2>
+                <a className="linkbtn" href="/app/usage">
+                  Usage history
+                </a>
               </div>
-              <div>
-                <dt>Purchased</dt>
-                <dd>{formatUsd(active.credits.purchased)}</dd>
-                <dd className="fine">Top-ups never expire.</dd>
-              </div>
-            </dl>
-            <h3 className="subhead">Add credits</h3>
-            <p className="fine">Top-ups start at {wholeDollars(MINIMUM_TOP_UP)}.</p>
-            <PackPicker />
-            <AutoTopUp autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
-          </section>
+              <p className="mode" data-mode="credits">
+                {`carl credits: ${formatUsd(active.credits.included)} of ${wholeDollars(PLAN_INCLUDED_CREDITS)} left${active.plan.periodEnd === null ? "" : `, resets ${renewalDate(active.plan.periodEnd)}`}`}
+              </p>
+              <p className="balance">{formatUsd(active.credits.total)}</p>
+              <dl className="buckets">
+                <div>
+                  <dt>Included this month</dt>
+                  <dd>{formatUsd(active.credits.included)}</dd>
+                  <dd className="fine">Used first. Resets with each paid month.</dd>
+                </div>
+                <div>
+                  <dt>Purchased</dt>
+                  <dd>{formatUsd(active.credits.purchased)}</dd>
+                  <dd className="fine">Top-ups never expire.</dd>
+                </div>
+              </dl>
+              <AddCredits autoTopUp={active.autoTopUp} canInstall={active.canInstall} />
+            </section>
+          )}
           <section className="card" aria-labelledby="workspaces-title">
             <div className="card-head">
               <h2 id="workspaces-title" className="eyebrow">

@@ -11,6 +11,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { APICallError } from "ai";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { deliverIdeas, generateIdeas } from "../src/ideas.js";
@@ -204,8 +205,13 @@ it("queues observed Slack messages, backfills, extracts, recalls, handles comman
   await runInDurableObject(workspace, (_instance, state) => {
     state.storage.sql.exec("UPDATE knowledge_buffer SET received_at = ?", now - 3 * 3_600_000);
   });
+  await expect(
+    workspace.chooseLearningChannels({ workspaceId: team, setBy: author, channels: [channel] }),
+  ).resolves.toBe(true);
   await workspace.tickKnowledge();
   expect(methods).toContain("conversations.join");
+  // Carl joins quietly: nothing is posted in the channel he joined.
+  expect(posts).toEqual([]);
   expect(methods).toContain("conversations.history");
   expect(modelRequests).toHaveLength(1);
   expect(modelRequests[0]).toContain("Alex");
@@ -282,6 +288,7 @@ it("queues observed Slack messages, backfills, extracts, recalls, handles comman
       "mute",
       "idea",
       "fts",
+      "choice",
     ]) {
       expect(state.storage.sql.exec(`SELECT * FROM knowledge_${table}`).toArray()).toEqual([]);
     }
@@ -692,6 +699,73 @@ it("charges a completed model call even when its output cannot be applied", asyn
   });
 });
 
+it("joins only the channels an admin chose, never posts there, and stays out after removal", async () => {
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse("TCHOICE"));
+  await runInDurableObject(workspace, async (_instance, state) => {
+    const store = new WorkspaceKnowledge(state.storage).forAccount("selfhost");
+    const start = Date.now();
+    store.start("choice-generation", start);
+    store.choose(["CCHOSEN"], author, start);
+    const members = new Set(["CINVITED"]);
+    const joins: string[] = [];
+    const posts: string[] = [];
+    const client = {
+      list: () =>
+        Promise.resolve({
+          channels: ["CCHOSEN", "COTHER", "CINVITED"].map((id) =>
+            publicChannel(id, members.has(id)),
+          ),
+          cursor: "",
+        }),
+      info: (id: string) => Promise.resolve(publicChannel(id, members.has(id))),
+      join: (id: string) => {
+        joins.push(id);
+        members.add(id);
+        return Promise.resolve();
+      },
+      post: (id: string) => {
+        posts.push(id);
+        return Promise.resolve();
+      },
+      history: () => Promise.resolve({ messages: [], more: false, oldestTs: undefined }),
+    } as unknown as SlackChannels;
+    const sync = async (now: number) => {
+      for (let i = 0; i < 5; i++) {
+        store.historyAfter(0);
+        await syncKnowledge(store, client, { calls: 60_000, page: 15, days: 30 }, () => true, now);
+      }
+    };
+    const learned = () =>
+      store.sql
+        .exec("SELECT channel FROM knowledge_cursor WHERE state = 2 ORDER BY channel")
+        .toArray()
+        .map((row) => row.channel);
+
+    await sync(start);
+    expect(joins).toEqual(["CCHOSEN"]);
+    expect(learned()).toEqual(["CCHOSEN", "CINVITED"]);
+    expect(store.chosen()).toEqual(["CCHOSEN"]);
+
+    // A channel Slack reports later is not joined unless chosen.
+    store.signal("COTHER", start, true);
+    await sync(start);
+    expect(joins).toEqual(["CCHOSEN"]);
+
+    // Someone removed Carl. The next scan does not join again.
+    members.delete("CCHOSEN");
+    await sync(start + 2 * day);
+    expect(joins).toEqual(["CCHOSEN"]);
+    expect(learned()).toEqual(["CINVITED"]);
+
+    // Choosing it again does.
+    store.choose([], author, start);
+    store.choose(["CCHOSEN"], author, start);
+    await sync(start + 2 * day);
+    expect(joins).toEqual(["CCHOSEN", "CCHOSEN"]);
+    expect(posts).toEqual([]);
+  });
+});
+
 it("learns on the workspace's own key, billed as an own-key hold, and waits when it has no key", async () => {
   const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse("TOWNKEYLEARN"));
   const org = orgId.parse("org-own");
@@ -751,5 +825,51 @@ it("learns on the workspace's own key, billed as an own-key hold, and waits when
     await expect(run()).resolves.toBe(true);
     expect(carls.doGenerateCalls).toHaveLength(1);
     expect(reserve.mock.calls[1]?.[3]).toBe(false);
+  });
+});
+
+it("skips learning while Carl is paused and hands a busy provider back to the tick", async () => {
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, workspaceId.parse("TBUSYLEARN"));
+  const org = orgId.parse("org-busy");
+  await runInDurableObject(workspace, async (_instance, state) => {
+    const reserve = vi.fn().mockResolvedValue({ kind: "reserved" });
+    const close = vi.fn().mockResolvedValue(undefined);
+    const busy = new APICallError({
+      message: "Too Many Requests",
+      url: "https://provider.test/v1",
+      requestBodyValues: {},
+      statusCode: 429,
+      isRetryable: true,
+    });
+    const fake = new FakeLanguageModel({ doGenerate: () => Promise.reject(busy) });
+    let paused = true;
+    const model = new KnowledgeModel({
+      storage: state.storage,
+      billing: { reserve, close },
+      logger: createLogger(vi.fn()),
+      workspaceId: team,
+      paused: () => paused,
+      spec: { provider: "anthropic", id: "claude-haiku-5-5" },
+      models: { resolve: (_team, spec) => Promise.resolve({ spec, model: fake }) },
+    });
+    const run = () =>
+      model.run({
+        batch: "busy-batch",
+        org,
+        member: author,
+        instructions: "Learn facts",
+        prompt: "Atlas",
+        schema: extraction,
+        apply: () => undefined,
+      });
+    await expect(run()).resolves.toBe(false);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(fake.doGenerateCalls).toHaveLength(0);
+
+    paused = false;
+    // One try only: learning never retries against members' tasks. The hold is released.
+    await expect(run()).rejects.toBe(busy);
+    expect(fake.doGenerateCalls).toHaveLength(1);
+    expect(close).toHaveBeenCalledExactlyOnceWith(expect.any(String), org, undefined);
   });
 });

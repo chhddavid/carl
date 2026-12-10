@@ -13,13 +13,15 @@ function dollars(count: number): string {
   return `$${String(whole)}.${fraction}`;
 }
 
-interface Line {
+const count = (tokens: number) => tokens.toLocaleString("en-US");
+
+export interface Line {
   readonly label: string;
   readonly value: string;
 }
 
 /** The receipt's lines, each rounded on its own so the total is exactly their sum. */
-function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
+export function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
   const { ownKey, usedSandbox, feeBps } = receipt;
   const priced = [
     ...(ownKey ? [] : [{ label: "Model", count: units(receipt.model) }]),
@@ -34,8 +36,13 @@ function receiptLines(receipt: TaskReceipt): { lines: Line[]; total: Line } {
   const counted = showFee
     ? [...priced, { label: `Carl ${String(feeBps / 100)}%`, count: fee }]
     : priced;
+  const { tokens } = receipt;
   const lines = [
     ...(ownKey ? [{ label: "Model", value: "your key" }] : []),
+    // On its own key the workspace pays its provider, so the tokens let it match that bill.
+    ...(ownKey && tokens
+      ? [{ label: "Tokens", value: `${count(tokens.input)} in, ${count(tokens.output)} out` }]
+      : []),
     ...(ownKey && usedSandbox && receipt.sandbox === 0
       ? [{ label: "Server time", value: "included" }]
       : []),

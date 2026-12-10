@@ -7,7 +7,15 @@ import { HOME_ACTIONS, HOME_INPUTS, HOME_MODALS } from "./ids.js";
 import { instructionsModal } from "./instructions.js";
 import { memorySection } from "./memory.js";
 import { receiptText } from "../receipt-lines.js";
-import { defaultLimitModal, memberLimitModal, modelKeyModal, noticeModal } from "./modals.js";
+import {
+  defaultLimitModal,
+  memberLimitModal,
+  modelKeyModal,
+  noticeModal,
+  readKeyModalMetadata,
+  switchToOwnKeyModal,
+} from "./modals.js";
+import { modelName } from "./model.js";
 import { homeSections } from "./sections.js";
 import type { HomeState } from "./types.js";
 import { HOME_BLOCK_LIMIT, homeView } from "./view.js";
@@ -83,26 +91,48 @@ it("starts with the unchanged intro and lists every settings section for admins"
   ]);
   expect(controls(blocks)).toEqual([
     "static_select",
-    "button",
+    "actions",
     "button",
     "button",
     "actions",
     "button",
   ]);
   const text = json(blocks);
-  // Auto top-up is hosted only, so a self-hosted view has none of its actions.
+  // Auto top-up is hosted only, so a self-hosted view has none of its actions,
+  // and the channel picker appears only when channel learning is on.
   for (const id of Object.values(HOME_ACTIONS)) {
     // Auto top-up and the own-key switch are hosted only.
-    if (id.startsWith("home:auto-top-up:") || id.startsWith("home:ai-mode:")) {
+    if (
+      id.startsWith("home:auto-top-up:") ||
+      id.startsWith("home:ai-mode:") ||
+      id === HOME_ACTIONS.learningChannels
+    ) {
       expect(text).not.toContain(id);
     } else expect(text).toContain(id);
   }
-  expect(text).toContain("Saved in Slack");
+  expect(text).toContain("*Anthropic:* saved");
   expect(text).toContain("Replace key");
+  expect(text).toContain("Remove key");
+  expect(text).toContain(
+    "*OpenRouter:* not saved. Get a key: <https://openrouter.ai/settings/keys|OpenRouter>.",
+  );
   expect(text).toContain("<@U_ALICE> $12.50");
   expect(text).toContain("Monthly cap: $9.00 of $100.00 (9%).");
   expect(text).toContain('"value":"C123:7"');
   expect(text).toContain('"confirm":{');
+});
+
+it("shows admins the channel learning picker with their current choice", () => {
+  const learning = { ideas: true, channels: ["C123", "C456"] };
+  const { blocks } = homeView(homeSections(state(), mascot, learning));
+  expect(headers(blocks)).toContain("Channel learning");
+  const text = json(blocks);
+  expect(text).toContain(`"action_id":"${HOME_ACTIONS.learningChannels}"`);
+  expect(text).toContain('"initial_conversations":["C123","C456"]');
+  expect(text).toContain('"include":["public"]');
+
+  const member = homeView(homeSections(state({ isAdmin: false }), mascot, learning));
+  expect(json(member.blocks)).not.toContain(HOME_ACTIONS.learningChannels);
 });
 
 it("gives members a read-only view without workspace spend", () => {
@@ -163,6 +193,18 @@ it("trims the memory list first to stay within Slack's block limit", () => {
   expect(blocks).toHaveLength(HOME_BLOCK_LIMIT);
 });
 
+it("lists the presets that aren't connected yet with their connect commands", () => {
+  const connected = state({
+    connections: { mcp: [{ name: "Notion", status: "active" }], github: false },
+  });
+  const text = json(view(connected).blocks);
+  expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
+  expect(text).toContain("Atlassian (`connect atlassian`).");
+  expect(text).not.toContain("connect notion");
+  const unconfigured = state({ connections: { mcp: undefined, github: false } });
+  expect(json(view(unconfigured).blocks)).not.toContain("Presets:");
+});
+
 it("lists no facts as an empty memory and an unconfigured MCP plainly", () => {
   const text = json(
     view(
@@ -182,8 +224,15 @@ it("builds modals with the provider in private metadata and named inputs", () =>
     type: "modal",
     callback_id: "home:key:submit",
     private_metadata: "openrouter",
-    blocks: [{ block_id: "key", element: { action_id: "key", max_length: 512 } }],
+    blocks: [
+      { block_id: "key", element: { action_id: "key", max_length: 512 } },
+      {
+        type: "section",
+        text: { text: "Get a key: <https://openrouter.ai/settings/keys|OpenRouter>." },
+      },
+    ],
   });
+  expect(JSON.stringify(modelKeyModal("google"))).toContain("Starts with AIza.");
   expect(memberLimitModal()).toMatchObject({
     callback_id: "home:limit:submit",
     blocks: [{ block_id: "member" }, { block_id: "amount" }],
@@ -255,6 +304,7 @@ const hostedKeys = {
   providers: [
     { provider: "anthropic", status: "unset" },
     { provider: "openai", status: "unset" },
+    { provider: "google", status: "unset" },
     { provider: "openrouter", status: "unset" },
   ],
 } as const;
@@ -286,9 +336,27 @@ it("explains the own-key switch in plain words and lets admins flip it", () => {
     initial_option: { value: "credits" },
     options: [{ value: "credits" }, { value: "own" }],
   });
-  // Nobody has saved a key yet, so the admin is told to save one first.
-  expect(shown).toContain("save an Anthropic, OpenAI or OpenRouter key below first");
-  expect(headers(blocks)).toContain("Model keys");
+  // The keys sit right under the switch, before the model, with where to get each one.
+  expect(headers(blocks)).not.toContain("Model keys");
+  const switchAt = blocks.findIndex((block) => block.type === "actions");
+  const keysAt = blocks.findIndex((block) => JSON.stringify(block).includes(HOME_ACTIONS.openKey));
+  const modelAt = headers(blocks).indexOf("Model");
+  expect(switchAt).toBeGreaterThan(0);
+  expect(keysAt).toBeGreaterThan(switchAt);
+  expect(
+    blocks.findIndex((block) => block.type === "header" && block.text.text === "Model"),
+  ).toBeGreaterThan(keysAt);
+  expect(modelAt).toBe(2);
+  expect(shown).toContain("*Your keys*");
+  for (const link of [
+    "https://console.anthropic.com/settings/keys",
+    "https://platform.openai.com/api-keys",
+    "https://aistudio.google.com/apikey",
+    "https://openrouter.ai/settings/keys",
+  ]) {
+    expect(shown).toContain(link);
+  }
+  expect(shown).not.toContain(HOME_ACTIONS.removeKey);
 });
 
 it("shows the own-key mode as selected, and no prompt once a key is saved", () => {
@@ -299,14 +367,60 @@ it("shows the own-key mode as selected, and no prompt once a key is saved", () =
   const { blocks } = view(state({ modelKeys: keys, aiMode: { ...aiMode, mode: "own" } }));
   expect(switchOf(blocks)[0]).toMatchObject({ initial_option: { value: "own" } });
   expect(json(blocks)).toContain("*Right now:* your own key.");
-  expect(json(blocks)).not.toContain("key below first");
+  expect(json(blocks)).toContain("*Anthropic:* saved");
+  // On its own key the last key cannot be removed until the admin switches to Carl's AI.
+  expect(json(blocks)).toContain("Switch to Carl's AI first to remove your last key.");
+  expect(json(blocks)).not.toContain(HOME_ACTIONS.removeKey);
 });
 
-it("gives members the explanation without the switch or the keys", () => {
-  const { blocks } = view(state({ isAdmin: false, modelKeys: hostedKeys, aiMode }));
+it("gives members a short note on which AI is on and who changes it, without the switch or keys", () => {
+  const member = { isAdmin: false, modelKeys: hostedKeys, aiMode } as const;
+  const { blocks } = view(state(member));
   expect(switchOf(blocks)).toEqual([]);
-  expect(json(blocks)).toContain("*Right now:* Carl's AI (credits).");
+  const shown = json(blocks);
+  expect(shown).toContain(
+    "*Right now:* Carl's AI (credits). Each task costs what the AI costs us, plus 20%.\\nAn admin can change this.",
+  );
+  // The billing explainer is for the admins who can act on it.
+  expect(shown).not.toContain(" of credits land");
   expect(headers(blocks)).not.toContain("Model keys");
+  expect(shown).not.toContain("*Your keys*");
+  // Hosted Carl has no deployment of its own to speak of.
+  expect(shown).not.toContain("deployment");
+  expect(shown).toContain("Chosen by Carl. An admin can pick another.");
+  const own = json(view(state({ ...member, aiMode: { ...aiMode, mode: "own" } })).blocks);
+  expect(own).toContain(
+    "*Right now:* Your own key. Pay us $0 on top of your AI bill.\\nAn admin can change this.",
+  );
+});
+
+it("says a key saved on Carl's AI waits for the switch, and asks to switch after saving", () => {
+  const keys = {
+    ...hostedKeys,
+    providers: [{ provider: "anthropic", status: "stored" }, ...hostedKeys.providers.slice(1)],
+  } as const;
+  const credits = json(view(state({ modelKeys: keys, aiMode })).blocks);
+  expect(credits).toContain("*Anthropic:* saved, not in use until you switch to your own key");
+  const own = json(view(state({ modelKeys: keys, aiMode: { ...aiMode, mode: "own" } })).blocks);
+  expect(own).not.toContain("not in use");
+  // Self-host keys are always used.
+  expect(json(view(state()).blocks)).not.toContain("not in use");
+  expect(switchToOwnKeyModal()).toMatchObject({
+    callback_id: HOME_MODALS.switchToOwn,
+    blocks: [{ text: { text: "*Key saved.* Switch to your own key to use it?" } }],
+    submit: { text: "Switch to my key" },
+    close: { text: "Not now" },
+  });
+});
+
+it("names who chose the model in plain words", () => {
+  const hosted = { modelKeys: hostedKeys, aiMode } as const;
+  const shownFor = (source: "workspace" | "environment" | "default", home = hosted) =>
+    json(view(state({ ...home, model: { ...state().model, source } })).blocks);
+  expect(shownFor("environment")).toContain("Chosen by Carl. An admin can pick another.");
+  expect(shownFor("default")).toContain("Chosen by Carl for your key. An admin can pick another.");
+  expect(shownFor("workspace")).toContain("Chosen by a workspace admin in App Home.");
+  expect(shownFor("environment", {} as never)).toContain("From this deployment's configuration.");
 });
 
 it("puts a section, never a context line, under each hosted heading so spacing stays generous", () => {
@@ -396,6 +510,10 @@ it("writes an own-key receipt: your key, included server time, $0.00", () => {
     ].join("\n"),
   );
   expect(receiptText({ ...own, usedSandbox: false })).not.toContain("Server time");
+  // The provider bills the workspace by the token, so the receipt says how many.
+  const counted = receiptText({ ...own, tokens: { input: 12_340, output: 1_204 } });
+  expect(counted).toContain("Model: your key\nTokens: 12,340 in, 1,204 out\nServer time: included");
+  expect(receiptText({ ...receipt, tokens: { input: 1, output: 1 } })).not.toContain("Tokens");
   // Paid tools still cost something on a workspace's own key.
   const withTool = receiptText({ ...own, tools: microUsd(5_000), fee: microUsd(1_000) });
   expect(withTool).toContain("Paid tools: $0.005");
@@ -482,4 +600,104 @@ it("prefills the instructions modal and lets an empty value clear them", () => {
     },
   ]);
   expect(JSON.stringify(instructionsModal(undefined))).not.toContain("initial_value");
+});
+
+it("names models the way people say them", () => {
+  const names = [
+    [{ provider: "anthropic", id: "claude-sonnet-5-5" }, "Claude Sonnet 5.5"],
+    [{ provider: "openrouter", id: "anthropic/claude-opus-5.5" }, "Claude Opus 5.5"],
+    [{ provider: "bedrock", id: "global.anthropic.claude-haiku-5-5" }, "Claude Haiku 5.5"],
+    [{ provider: "openai", id: "gpt-6.1-sol" }, "GPT-6.1 Sol"],
+    [{ provider: "google", id: "gemini-4-carbon" }, "Gemini 4 Carbon"],
+    [{ provider: "openrouter", id: "google/gemma-4-31b-it:free" }, "Gemma 4 31B IT (free)"],
+  ] as const;
+  for (const [spec, name] of names) expect(modelName(spec)).toBe(name);
+});
+
+const gemini = { provider: "google", id: "gemini-4-carbon" } as const;
+
+it("groups models by the key that runs them on the workspace's own key", () => {
+  const keys = {
+    ...hostedKeys,
+    providers: [
+      { provider: "anthropic", status: "stored" },
+      { provider: "openai", status: "unset" },
+      { provider: "google", status: "stored" },
+      { provider: "openrouter", status: "unset" },
+    ],
+  } as const;
+  const { blocks } = view(
+    state({
+      modelKeys: keys,
+      aiMode: { ...aiMode, mode: "own" },
+      model: { current: gemini, source: "workspace", options: [sonnet, haiku, gemini] },
+    }),
+  );
+  const shown = json(blocks);
+  expect(shown).toContain("*Default model:* Gemini 4 Carbon · Google");
+  expect(shown).toContain("Runs on your Google Gemini key.");
+  const select = blocks.flatMap((block) =>
+    block.type === "section" && block.accessory?.type === "static_select" ? [block.accessory] : [],
+  )[0];
+  expect(select?.option_groups?.map(({ label }) => label.text)).toEqual([
+    "Your Anthropic key",
+    "Your Google key",
+  ]);
+  expect(select?.option_groups?.[1]?.options[0]).toEqual({
+    text: { type: "plain_text", text: "Gemini 4 Carbon · Google" },
+    value: "google:gemini-4-carbon",
+    description: { type: "plain_text", text: "Uses your Google Gemini key" },
+  });
+  expect(select?.initial_option?.value).toBe("google:gemini-4-carbon");
+  // Two keys are saved, so removing one keeps the workspace on its own key.
+  expect(shown).not.toContain("remove your last key");
+  expect(shown.split(HOME_ACTIONS.removeKey)).toHaveLength(3);
+});
+
+it("prices each model on Carl's AI per million tokens, the 20% included", () => {
+  const price = (input: number, output: number) => ({
+    input: microUsd(input),
+    output: microUsd(output),
+  });
+  const { blocks } = view(
+    state({
+      modelKeys: hostedKeys,
+      aiMode,
+      model: {
+        current: sonnet,
+        source: "environment",
+        options: [
+          { ...sonnet, price: price(2_400_000, 12_000_000) },
+          { ...haiku, price: price(120_000, 600_000) },
+        ],
+        feeBps: 2_000,
+      },
+    }),
+  );
+  const shown = json(blocks);
+  expect(shown).toContain(
+    "On Carl's AI it costs $2.40 per million input tokens and $12 per million output tokens, our 20% included.",
+  );
+  expect(shown).toContain('"text":"$0.12 in, $0.60 out per million tokens"');
+  expect(shown).toContain('"label":{"type":"plain_text","text":"Anthropic"}');
+  expect(shown).not.toContain("Uses your");
+});
+
+it("opens the add-key step with a provider choice when someone picks their own key first", () => {
+  const modal = modelKeyModal(undefined, true);
+  expect(modal).toMatchObject({
+    title: { text: "Add a key" },
+    callback_id: "home:key:submit",
+    private_metadata: "|own",
+  });
+  const shown = JSON.stringify(modal.blocks);
+  expect(shown).toContain("Save a key and Carl switches to your own key right away.");
+  expect(shown).toContain('"block_id":"provider"');
+  for (const name of ["Anthropic", "OpenAI", "Google Gemini", "OpenRouter"]) {
+    expect(shown).toContain(`"text":"${name}"`);
+  }
+  expect(shown).toContain("<https://aistudio.google.com/apikey|Google AI Studio>");
+  expect(readKeyModalMetadata("|own")).toEqual({ provider: undefined, switchToOwn: true });
+  expect(readKeyModalMetadata("google")).toEqual({ provider: "google", switchToOwn: false });
+  expect(readKeyModalMetadata("openai|own")).toEqual({ provider: "openai", switchToOwn: true });
 });

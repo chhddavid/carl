@@ -228,7 +228,7 @@ it("stores the admin's model choice for the next thread", async () => {
   const { user, view } = publishedView();
   expect(user).toBe(admin);
   expect(view).toContain(
-    '"initial_option":{"text":{"type":"plain_text","text":"claude-haiku-5-5"}',
+    '"initial_option":{"text":{"type":"plain_text","text":"Claude Haiku 5.5 · Anthropic"}',
   );
   expect(view).toContain("Chosen by a workspace admin");
 
@@ -282,6 +282,13 @@ it("saves workspace instructions from App Home and adds them to every thread's t
 
 it("saves a model key without exposing it and uses it before the environment key", async () => {
   const team = newTeam();
+  const checks: { url: string; key: string | null }[] = [];
+  network.use(
+    http.get("https://api.anthropic.com/v1/models", ({ request }) => {
+      checks.push({ url: request.url, key: request.headers.get("x-api-key") });
+      return HttpResponse.json({ data: [] });
+    }),
+  );
   const log = vi.spyOn(console, "log");
   const open = await interact(
     action(team, admin, { action_id: "home:key:open", value: "anthropic" }),
@@ -327,8 +334,12 @@ it("saves a model key without exposing it and uses it before the environment key
   expect(saved.status).toBe(200);
   expect(await saved.text()).toBe("");
   const { view } = publishedView();
-  expect(view).toContain("*Anthropic:* Saved in Slack");
+  expect(view).toContain("*Anthropic:* saved");
   expect(view).toContain("Replace key");
+  expect(view).toContain("Remove key");
+  // The key was checked with a free call before it was saved, and only in a header.
+  expect(checks).toHaveLength(1);
+  expect(checks[0]?.url).toBe("https://api.anthropic.com/v1/models?limit=1");
 
   for (const { body } of requests) expect(body.toString()).not.toContain("kkkkkkkkkk");
   for (const [line] of log.mock.calls) expect(String(line)).not.toContain(storedKey);
@@ -349,6 +360,36 @@ it("saves a model key without exposing it and uses it before the environment key
   await generateText({ model: resolved.model, prompt: "Hello", maxRetries: 0 });
   const [, init] = fetcher.mock.calls[0] ?? [];
   expect(new Headers(init?.headers).get("x-api-key")).toBe(storedKey);
+  expect(checks[0]?.key).toBe(storedKey);
+
+  // Removing the key goes back to the environment's key.
+  const removed = await interact(
+    action(team, admin, { action_id: "home:key:remove", value: "anthropic" }),
+  );
+  expect(removed.status).toBe(200);
+  expect((await (await workspace(team)).threadModel(team)).keys).toEqual({});
+  expect(publishedView().view).toContain("*Anthropic:* from environment");
+});
+
+it("says right away when a provider refuses a key, and saves nothing", async () => {
+  const team = newTeam();
+  network.use(
+    http.get("https://api.openai.com/v1/models", () =>
+      HttpResponse.json({ error: { code: "invalid_api_key" } }, { status: 401 }),
+    ),
+  );
+  const refused = await interact(
+    submission(team, admin, "home:key:submit", { key: text(`sk-${"t".repeat(40)}`) }, "openai"),
+  );
+  expect(await refused.json()).toEqual({
+    response_action: "errors",
+    errors: { key: "That key didn't work. Check it in the OpenAI platform and paste it again." },
+  });
+  expect(await (await workspace(team)).threadModel(team)).toEqual({
+    model: undefined,
+    keys: {},
+    ownKey: false,
+  });
 });
 
 it("sets member and default limits from modals and rejects invalid amounts", async () => {
@@ -437,6 +478,7 @@ it.each([
   };
   const response = await post("/slack/events", JSON.stringify(payload), "application/json");
   expect(response.status).toBe(200);
+  // The auth.test lookup behind the admin's channel picker is answered but not counted.
   expect(methods()).toEqual(["users.info", "views.publish"]);
   const { user: published, view } = publishedView();
   expect(published).toBe(user);
@@ -451,7 +493,7 @@ it.each([
     expect(view).toContain(`"text":"${heading}"`);
   }
   expect(view).toContain("Standup is at 9:30.");
-  expect(view).toContain("*Anthropic:* From environment");
+  expect(view).toContain("*Anthropic:* from environment");
   expect(view.includes("static_select")).toBe(isAdmin);
   expect(view.includes("Workspace this month")).toBe(isAdmin);
   expect(view.includes('"type":"button"')).toBe(isAdmin);

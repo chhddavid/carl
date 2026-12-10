@@ -1,4 +1,4 @@
-import { createLogger, inboundMessage, memberId, taskId } from "@carl/core";
+import { createLogger, inboundMessage, memberId, reservationId, taskId } from "@carl/core";
 import type { McpToolRequest, McpToolResult } from "@carl/core";
 import { FakeLanguageModel } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
@@ -144,7 +144,17 @@ async function runTask(workspace: string, fail: boolean) {
             search: () => rpcResult({ ok: true as const, matches: [] }),
             refresh: () => Promise.resolve(),
           },
-          deps: { ...wiring.deps, logger: createLogger((line) => lines.push(line), "debug") },
+          deps: {
+            ...wiring.deps,
+            // Billing has its own tests; the fixture's small cap shouldn't decide this one.
+            billing: {
+              reserve: (request) =>
+                Promise.resolve({ id: reservationId.parse(`hold-${request.taskId}`), request }),
+              settle: () => Promise.resolve(),
+              release: () => Promise.resolve(),
+            },
+            logger: createLogger((line) => lines.push(line), "debug"),
+          },
         };
       }) satisfies typeof wireThread,
     });

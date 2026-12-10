@@ -1080,3 +1080,66 @@ it("does not treat another product's payment as the plan's", async () => {
   await reversals.handle("charge.refunded", charge);
   expect(stopAutoTopUp).not.toHaveBeenCalled();
 });
+
+it("reports each fulfilled paid invoice to analytics with its amount", async () => {
+  const onPaid = vi.fn(() => Promise.resolve());
+  const reported = new PlanBilling({
+    stripe,
+    db,
+    ledger,
+    logger,
+    planPriceId: "price_plan",
+    now: () => NOW,
+    onPaid,
+  });
+  const { org, customer } = await seed("plan-reported");
+  stripeKnows(stripeSubscription({ id: "sub_reported", customerId: customer }));
+  const event = stripeInvoiceEvent({
+    eventId: "evt_reported",
+    invoiceId: "in_reported",
+    customerId: customer,
+    subscriptionId: "sub_reported",
+  });
+  await reported.handle(
+    { id: event.id, type: event.type, created: event.created },
+    event.data.object,
+  );
+  expect(onPaid).toHaveBeenCalledExactlyOnceWith(org, {
+    invoiceId: "in_reported",
+    amountCents: 3_900,
+  });
+});
+
+it("reports nothing for a free or non-USD paid invoice, and USD when the currency is missing", async () => {
+  const onPaid = vi.fn(() => Promise.resolve());
+  const reported = new PlanBilling({
+    stripe,
+    db,
+    ledger,
+    logger,
+    planPriceId: "price_plan",
+    now: () => NOW,
+    onPaid,
+  });
+  const cases = [
+    { name: "plan-free", paid: { amount_paid: 0 }, calls: 0 },
+    { name: "plan-eur", paid: { currency: "eur" }, calls: 0 },
+    { name: "plan-nocur", paid: { currency: null }, calls: 1 },
+  ];
+  for (const { name, paid, calls } of cases) {
+    onPaid.mockClear();
+    const { customer } = await seed(name);
+    stripeKnows(stripeSubscription({ id: `sub_${name}`, customerId: customer }));
+    const event = stripeInvoiceEvent({
+      eventId: `evt_${name}`,
+      invoiceId: `in_${name}`,
+      customerId: customer,
+      subscriptionId: `sub_${name}`,
+    });
+    await reported.handle(
+      { id: event.id, type: event.type, created: event.created },
+      { ...event.data.object, ...paid },
+    );
+    expect(onPaid).toHaveBeenCalledTimes(calls);
+  }
+});

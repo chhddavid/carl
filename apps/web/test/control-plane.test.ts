@@ -56,11 +56,16 @@ afterAll(() => {
   network.disable();
 });
 
+// Sign-in is rate limited per IP, so each started sign-in comes from its own address.
+let signInAddress = 0;
+const nextSignInIp = () => `2001:db8:${(signInAddress += 1).toString(16)}::1`;
+
+function postSignInForm(headers: Record<string, string>) {
+  return send("/?index", { method: "POST", headers: { Origin: origin, ...headers } });
+}
+
 async function startSignIn(cookie = "") {
-  const response = await send("/?index", {
-    method: "POST",
-    headers: { Origin: origin, Cookie: cookie, "cf-connecting-ip": "192.0.2.4" },
-  });
+  const response = await postSignInForm({ Cookie: cookie, "cf-connecting-ip": nextSignInIp() });
   expect(response.status).toBe(303);
   const authorization = new URL(response.headers.get("Location") ?? "");
   expect(authorization.origin + authorization.pathname).toBe(
@@ -109,11 +114,17 @@ async function signIn(name: string, priorCookie?: string) {
   return { cookie, org: session.org.id };
 }
 
-function startCheckout(cookie: string, pack: string, requestOrigin = origin, country = "US") {
+function startCheckout(
+  cookie: string,
+  pack: string,
+  requestOrigin = origin,
+  country = "US",
+  billingCountry = "US",
+) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: requestOrigin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ pack }),
+    body: new URLSearchParams({ pack, billingCountry }),
   });
 }
 
@@ -163,6 +174,79 @@ it("returns failed Slack sign-ins to the home page and accepts a fresh sign-in w
     expect(location.searchParams.get("error")).toBe("signin");
   }
   expect((await signIn("Retry", abandoned.cookie)).org).toEqual(expect.any(String));
+});
+
+it("limits sign-in attempts per visitor IP across the form and the auth API", async () => {
+  const ip = "203.0.113.10";
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    expect((await postSignInForm({ "cf-connecting-ip": ip })).status).toBe(303);
+  }
+  const refused = await postSignInForm({ "cf-connecting-ip": ip });
+  expect(refused.status).toBe(429);
+  expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
+  const api = await send("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { Origin: origin, "content-type": "application/json", "cf-connecting-ip": ip },
+    body: JSON.stringify({ provider: "slack", callbackURL: "/app" }),
+  });
+  expect(api.status).toBe(429);
+  // The counts live in D1, so every Worker isolate sees them.
+  expect(
+    await env.DB.prepare("SELECT count FROM rate_limit WHERE key LIKE ?")
+      .bind(`${ip}%`)
+      .first("count"),
+  ).toBe(10);
+  expect((await postSignInForm({ "cf-connecting-ip": "203.0.113.11" })).status).toBe(303);
+});
+
+it("keys the sign-in limit on the edge's visitor IP only when its secret matches", async () => {
+  const edge = "2a06:98c0:3600::1";
+  const secret = "edge-secret-fixture";
+  for (let visitor = 0; visitor < 12; visitor += 1) {
+    const response = await postSignInForm({
+      "cf-connecting-ip": edge,
+      "x-edge-secret": secret,
+      "x-visitor-ip": `198.51.100.${String(visitor + 1)}`,
+    });
+    expect(response.status).toBe(303);
+  }
+  // A wrong secret from a visitor's own address: the forged X-Visitor-IP is ignored.
+  const forged = (visitor: number) =>
+    postSignInForm({
+      "cf-connecting-ip": "203.0.113.20",
+      "x-edge-secret": "wrong",
+      "x-visitor-ip": `198.51.100.${String(visitor + 100)}`,
+    });
+  for (let visitor = 0; visitor < 10; visitor += 1)
+    expect((await forged(visitor)).status).toBe(303);
+  expect((await forged(10)).status).toBe(429);
+});
+
+it("fails open with a warning when the edge forwards sign-ins with a secret that does not match", async () => {
+  const warn = vi.spyOn(globalThis.console, "error");
+  for (let visitor = 0; visitor < 12; visitor += 1) {
+    const response = await postSignInForm({
+      "cf-connecting-ip": "2a06:98c0:3600::103",
+      "x-edge-secret": "rotated",
+      "x-visitor-ip": `198.51.100.${String(visitor + 200)}`,
+    });
+    expect(response.status).toBe(303);
+  }
+  expect(
+    warn.mock.calls.filter(([line]) =>
+      String(line).includes("auth_rate_limit_skipped_unverified_edge"),
+    ),
+  ).toHaveLength(12);
+  warn.mockRestore();
+});
+
+it("never rate limits Slack returning a visitor to the sign-in callback", async () => {
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const response = await send("/api/auth/callback/slack?error=access_denied", {
+      headers: { "cf-connecting-ip": "203.0.113.30" },
+    });
+    expect(response.status).toBe(302);
+  }
 });
 
 it("provisions a single owner organization with zero credits and seals the Slack OAuth tokens", async () => {
@@ -382,7 +466,7 @@ function startCustomCheckout(cookie: string, amount: string, country = "US") {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ amount }),
+    body: new URLSearchParams({ amount, billingCountry: "US" }),
   });
 }
 
@@ -542,7 +626,7 @@ function mockSlackInstall(teamId: string, post: () => Response, learning = false
       const fields = await request.formData();
       expect(fields.get("channel")).toBe("DDIRECT");
       expect(fields.get("text")).toContain("Hi <@UOWNER>! Carl is set up in *Workshop*.");
-      if (learning) expect(fields.get("text")).toContain("I read public channels");
+      if (learning) expect(fields.get("text")).toContain("Pick the channels I should learn from");
       return post();
     }),
   );
@@ -659,18 +743,20 @@ it("only returns balance and paginated ledger rows for the active organization",
     services,
   );
   if (older instanceof Response) throw new Error("Expected the second ledger page");
-  expect(page.entries).toHaveLength(25);
-  expect(older.entries).toHaveLength(1);
+  expect(page.items).toHaveLength(25);
+  expect(older.items).toHaveLength(1);
   expect(older.older).toBeUndefined();
-  expect(new Set([...page.entries, ...older.entries].map(({ id }) => id)).size).toBe(26);
-  expect([...page.entries, ...older.entries].every(({ amount }) => amount === 123)).toBe(true);
+  expect(new Set([...page.items, ...older.items].map(({ id }) => id)).size).toBe(26);
+  expect(
+    [...page.items, ...older.items].every((item) => item.type === "topup" && item.amount === 123),
+  ).toBe(true);
 
   const theirPage = await usagePage(
     new Request(`${origin}/app/usage`, { headers: { Cookie: other.cookie } }),
     services,
   );
   if (theirPage instanceof Response) throw new Error("Expected ledger data");
-  expect(theirPage.entries.map(({ amount }) => amount)).toEqual([999]);
+  expect(theirPage.items.map((item) => (item.type === "task" ? 0 : item.amount))).toEqual([999]);
   await expect(usagePage(new Request(`${origin}/app/usage`), services)).resolves.toMatchObject({
     status: 302,
   });
@@ -1122,7 +1208,7 @@ function checkoutWith(cookie: string, headers: Record<string, string>) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, ...headers },
-    body: new URLSearchParams({ pack: "10000000" }),
+    body: new URLSearchParams({ pack: "10000000", billingCountry: "US" }),
   });
 }
 
@@ -1193,6 +1279,11 @@ it("does not create a Stripe customer for a blocked country", async () => {
     "/app?error=region",
   );
   expect(customers).toEqual([]);
+  expect(
+    (await startCheckout(cookie, "10000000", origin, "GB", "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await startCheckout(cookie, "10000000", origin, "GB", "")).status).toBe(400);
+  expect(customers).toHaveLength(0);
 });
 
 it("refuses turning on auto top-up from a UAE country but not an unknown one", async () => {
@@ -1235,7 +1326,13 @@ it("keeps the saved card when Stripe cannot detach it, so removal can be retried
   expect(await cards()).toEqual({ n: 0 });
 });
 
-function postForm(path: string, cookie: string, country = "US", requestOrigin = origin) {
+function postForm(
+  path: string,
+  cookie: string,
+  country = "US",
+  requestOrigin = origin,
+  billingCountry = "US",
+) {
   return send(path, {
     method: "POST",
     headers: {
@@ -1244,7 +1341,7 @@ function postForm(path: string, cookie: string, country = "US", requestOrigin = 
       "Content-Type": "application/x-www-form-urlencoded",
       "cf-ipcountry": country,
     },
-    body: "",
+    body: new URLSearchParams({ billingCountry }),
   });
 }
 
@@ -1300,6 +1397,10 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
   expect((await postForm("/billing/plan/checkout", cookie, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
   );
+  expect(
+    (await postForm("/billing/plan/checkout", cookie, "GB", origin, "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await postForm("/billing/plan/checkout", cookie, "GB", origin, "")).status).toBe(400);
   address = { country: "AE" };
   expect((await postForm("/billing/plan/checkout", cookie, "GB")).headers.get("Location")).toBe(
     "/app?error=region",

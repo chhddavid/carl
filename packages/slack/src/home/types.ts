@@ -1,7 +1,13 @@
 import type { MemberId, MicroUsd, ModelSpec, TaskReceipt } from "@carl/core";
 
 /** Providers whose keys a workspace can save from App Home. */
-export type KeyProvider = "anthropic" | "openai" | "openrouter";
+export type KeyProvider = "anthropic" | "openai" | "google" | "openrouter";
+
+/** A model an admin may choose. On Carl's AI it carries its price per million tokens. */
+export interface ModelOption extends ModelSpec {
+  /** Per million tokens, Carl's fee included. Only on Carl's AI (credits). */
+  readonly price?: { readonly input: MicroUsd; readonly output: MicroUsd } | undefined;
+}
 
 export interface ModelHome {
   readonly current: ModelSpec;
@@ -11,7 +17,9 @@ export interface ModelHome {
    */
   readonly source: "workspace" | "environment" | "default";
   /** Models an admin may choose. Empty for members. */
-  readonly options: readonly ModelSpec[];
+  readonly options: readonly ModelOption[];
+  /** Hosted, on Carl's AI: the fee in basis points that each option's `price` includes. */
+  readonly feeBps?: number | undefined;
 }
 
 export interface ModelKeysHome {

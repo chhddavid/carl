@@ -21,6 +21,7 @@ export const scheduleRule = z.discriminatedUnion("kind", [
     days: z.array(z.int().min(0).max(6)).min(1).max(7),
     time: wallTime,
   }),
+  z.object({ kind: z.literal("webhook") }),
 ]);
 export type ScheduleRule = z.infer<typeof scheduleRule>;
 
@@ -95,6 +96,8 @@ export function zonedToUtc(date: string, time: string, tz: string): number {
 }
 
 export function nextFire(rule: ScheduleRule, tz: string, after: number): number | undefined {
+  // A webhook-only schedule has no timer.
+  if (rule.kind === "webhook") return;
   const format = wallFormatter(tz);
   if (rule.kind === "once") {
     const instant = resolveWall(rule.date, rule.time, format);
@@ -113,6 +116,7 @@ const displayDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Fr
 
 export function describeSchedule(rule: ScheduleRule): string {
   if (rule.kind === "once") return "One time";
+  if (rule.kind === "webhook") return "On webhook";
   if (rule.days.length === 7) return `Every day at ${rule.time}`;
   if (rule.days.join(",") === "1,2,3,4,5") return `Every weekday at ${rule.time}`;
   return `Every ${rule.days.map((day) => displayDays[day]).join(" and ")} at ${rule.time}`;

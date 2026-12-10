@@ -13,7 +13,7 @@ import { hostedBilling, selfHostBilling } from "./workspace.js";
 import type { WorkspaceBilling, WorkspaceServices } from "./workspace.js";
 
 type AgentConfig = ReturnType<typeof agentConfig>;
-type StoredModelKeys = Partial<Record<"anthropic" | "openai" | "openrouter", string>>;
+type StoredModelKeys = Partial<Record<"anthropic" | "google" | "openai" | "openrouter", string>>;
 
 interface ModeServices {
   credentials(

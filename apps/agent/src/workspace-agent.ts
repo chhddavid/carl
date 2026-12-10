@@ -28,6 +28,7 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TokenCount,
   WorkspaceId,
 } from "@carl/core";
 import { monthlyPeriod, quoteModelCost } from "@carl/metering";
@@ -36,7 +37,11 @@ import type { ChannelObservation } from "@carl/slack";
 import { Agent } from "agents";
 import { z } from "zod";
 import { KnowledgeModel } from "./knowledge-model.js";
-import { KnowledgeRuntime, knowledgeCommandInput } from "./knowledge-runtime.js";
+import {
+  KnowledgeRuntime,
+  knowledgeCommandInput,
+  learningChannelsChange,
+} from "./knowledge-runtime.js";
 import { connectLinkExpired } from "./mcp/browser.js";
 import { WorkspaceMcpClient } from "./mcp/client.js";
 import type { commandRequest } from "./mcp/commands.js";
@@ -53,8 +58,13 @@ import {
   scheduleFinish,
   scheduleList,
   scheduleLookup,
+  scheduleNotes,
   scheduleOccurrence,
   scheduleRunKey,
+  scheduleRunsRequest,
+  scheduleTestReport,
+  scheduleWebhookCall,
+  webhookChange,
 } from "./schedule-records.js";
 import type {
   DraftOwner,
@@ -64,8 +74,13 @@ import type {
   ScheduleFinish,
   ScheduleList,
   ScheduleLookup,
+  ScheduleNotes,
   ScheduleOccurrence,
   ScheduleRunKey,
+  ScheduleRunsRequest,
+  ScheduleTestReport,
+  ScheduleWebhookCall,
+  WebhookChange,
 } from "./schedule-records.js";
 import { SpendNotices } from "./spend-notices.js";
 import { reportWindow, usageSummary, weeklyUsage } from "./spend-summary.js";
@@ -73,6 +88,7 @@ import { workspaceAdmins } from "./wiring/admins.js";
 import { agentConfig, agentLogger } from "./wiring/config.js";
 import { selfHostGeneration } from "./wiring/knowledge-install.js";
 import { modeServices } from "./wiring/mode.js";
+import { carlPaused } from "./pause.js";
 import { bedrockCredentials } from "./wiring/model.js";
 import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
 import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
@@ -86,6 +102,7 @@ import {
   memoryDeletion,
   modelChange,
   modelKeyChange,
+  modelKeyRemoval,
 } from "./workspace-home.js";
 import { WorkspaceLedger } from "./workspace-ledger.js";
 import {
@@ -133,6 +150,9 @@ export type TaskAdmission =
   { kind: "ok" } | { kind: "plan_inactive" } | { kind: "no_key" } | { kind: "not_installed" };
 
 const receiptRequest = z.object({ workspaceId, taskId });
+const tokenCount = z
+  .object({ input: z.int().nonnegative(), output: z.int().nonnegative() })
+  .optional();
 
 export class WorkspaceAgent extends Agent<Env> {
   private services?: {
@@ -233,6 +253,7 @@ export class WorkspaceAgent extends Agent<Env> {
         storage,
         logger,
         workspaceId: account,
+        paused: () => carlPaused(this.env),
         models: mode.models(),
         spec: { provider: config.MODEL_PROVIDER, id: config.KNOWLEDGE_MODEL_ID ?? config.MODEL_ID },
         // On its own key a workspace learns on that key, never on Carl's keys or credits.
@@ -314,6 +335,7 @@ export class WorkspaceAgent extends Agent<Env> {
         currentOrg: async () => (await mode.credentials(account)).orgId,
         access: mode.access,
         sandboxDailyCap: config.CARL_MODE === "hosted" ? config.BYOK_SANDBOX_DAILY_CAP : undefined,
+        feeBps: config.CARL_MODE === "hosted" ? config.CARL_FEE_BPS : undefined,
         logger,
       }),
     };
@@ -491,6 +513,33 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.schedulesFor(parsed.workspaceId).finish(parsed);
   }
 
+  /** Adds a test run to its schedule's history. A test run changes no schedule state. */
+  recordScheduleTest(report: ScheduleTestReport) {
+    const { workspaceId, ...parsed } = scheduleTestReport.parse(report);
+    this.schedulesFor(workspaceId).recordHistory(parsed, "test");
+  }
+
+  listScheduleRuns(request: ScheduleRunsRequest) {
+    const parsed = scheduleRunsRequest.parse(request);
+    return Promise.resolve(this.schedulesFor(parsed.workspaceId).history(parsed));
+  }
+
+  saveScheduleNotes(request: ScheduleNotes) {
+    const parsed = scheduleNotes.parse(request);
+    this.schedulesFor(parsed.workspaceId).saveNotes(parsed);
+  }
+
+  /** Returns a new secret only on create; the caller sends it to the member privately. */
+  changeScheduleWebhook(change: WebhookChange) {
+    const parsed = webhookChange.parse(change);
+    return this.schedulesFor(parsed.workspaceId).changeWebhook(parsed);
+  }
+
+  acceptScheduleWebhook(call: ScheduleWebhookCall) {
+    const parsed = scheduleWebhookCall.parse(call);
+    return this.schedulesFor(parsed.workspaceId).acceptWebhook(parsed);
+  }
+
   private schedulesFor(workspace = workspaceId.parse(this.name)) {
     if (workspace !== this.name || !this.schedules) {
       throw new ValidationError("Schedules do not match this workspace");
@@ -529,6 +578,19 @@ export class WorkspaceAgent extends Agent<Env> {
   async startKnowledge(workspace: WorkspaceId) {
     const knowledge = this.knowledgeFor(workspace);
     if (await knowledge.begin()) await this.scheduleKnowledge();
+  }
+
+  /** Callers check that `setBy` is an admin. Returns false when channel learning is off. */
+  async chooseLearningChannels(change: z.input<typeof learningChannelsChange>) {
+    const { workspaceId: workspace, setBy, channels } = learningChannelsChange.parse(change);
+    const knowledge = this.knowledgeFor(workspace);
+    if (!(await knowledge.choose(channels, setBy))) return false;
+    await this.scheduleKnowledge();
+    return true;
+  }
+
+  learningChannels(workspace: WorkspaceId) {
+    return this.knowledgeFor(workspace).chosen();
   }
 
   async observeKnowledge(raw: ChannelObservation) {
@@ -701,10 +763,15 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.ready().billing.receipt(task);
   }
 
-  async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
+  async settle(
+    id: ReservationId,
+    actual: MicroUsd,
+    backgroundOrg?: OrgId,
+    tokens?: TokenCount,
+  ): Promise<void> {
     const reservation = reservationId.parse(id);
     const account = await this.billingAccount(reservation, backgroundOrg);
-    await this.settleReservation(reservation, microUsd(actual), account);
+    await this.settleReservation(reservation, microUsd(actual), account, tokenCount.parse(tokens));
   }
 
   async deferStoppedCharge(input: DeferredStoppedCharge): Promise<void> {
@@ -764,9 +831,10 @@ export class WorkspaceAgent extends Agent<Env> {
     reservation: ReservationId,
     actual: MicroUsd,
     { gate, ledger, account }: BillingAccount,
+    tokens?: TokenCount,
   ): Promise<void> {
     const { billing, logger } = this.ready();
-    await gate.settle(reservation, actual);
+    await gate.settle(reservation, actual, tokens);
     await billing.forget(reservation);
     this.checkSpendAlerts(false);
     const rows = await ledger.entries(account, { reservationId: reservation });
@@ -906,10 +974,21 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.settingsFor(parsed.workspaceId).home.setAiMode(parsed);
   }
 
+  /** Hosted only: `credits` or `own`, so a key saved on Carl's AI can offer the switch. */
+  aiMode(workspace: WorkspaceId) {
+    return this.settingsFor(workspaceId.parse(workspace)).home.aiMode();
+  }
+
   /** Returns only whether the key was saved. */
   saveModelKey(change: z.input<typeof modelKeyChange>) {
     const parsed = modelKeyChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.saveKey(parsed);
+  }
+
+  /** Returns only whether a saved key was removed. */
+  removeModelKey(removal: z.input<typeof modelKeyRemoval>) {
+    const parsed = modelKeyRemoval.parse(removal);
+    return this.settingsFor(parsed.workspaceId).home.removeKey(parsed);
   }
 
   deleteMemoryFact(deletion: z.input<typeof memoryDeletion>) {

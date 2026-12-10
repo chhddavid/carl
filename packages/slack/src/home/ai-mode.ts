@@ -1,7 +1,8 @@
 import type { PlainTextOption } from "slack-web-api-client";
 import { actions, divider, header, section } from "./blocks.js";
 import { HOME_ACTIONS } from "./ids.js";
-import type { AiModeHome } from "./types.js";
+import { keyRows } from "./keys.js";
+import type { AiModeHome, ModelKeysHome } from "./types.js";
 import type { HomeSection } from "./view.js";
 
 const plain = (text: string) => ({ type: "plain_text" as const, text });
@@ -18,11 +19,26 @@ const own: PlainTextOption = {
 };
 
 /**
- * Hosted only. The explanation lives here, in plain words, because this is where the choice is
- * made. Every block is a section so nothing sits tight against the one above it.
+ * Hosted only. The explanation and the keys live here, in plain words, because this is where
+ * the choice is made: picking your own key with none saved asks for one right away. Every block
+ * is a section so nothing sits tight against the one above it.
  */
-export function aiModeSection(ai: AiModeHome, isAdmin: boolean, hasKey: boolean): HomeSection {
+export function aiModeSection(
+  ai: AiModeHome,
+  isAdmin: boolean,
+  keys: ModelKeysHome | undefined,
+): HomeSection {
   const current = ai.mode === "own" ? own : credits;
+  // Members can't change any of this, so they get which AI is on and who can change it.
+  if (!isAdmin) {
+    return [
+      divider,
+      header("AI and billing"),
+      section(
+        `*Right now:* ${current.text.text}. ${current.description?.text ?? ""}\nAn admin can change this.`,
+      ),
+    ];
+  }
   return [
     divider,
     header("AI and billing"),
@@ -39,21 +55,18 @@ export function aiModeSection(ai: AiModeHome, isAdmin: boolean, hasKey: boolean)
         "If you switch part way through a month, this month's credits stay until your next billing date.",
       ].join("\n"),
     ),
-    ...(isAdmin
+    actions({
+      type: "radio_buttons",
+      action_id: HOME_ACTIONS.selectAiMode,
+      options: [credits, own],
+      initial_option: current,
+    }),
+    ...(keys
       ? [
-          ...(hasKey
-            ? []
-            : [
-                section(
-                  "To use your own key, save an Anthropic, OpenAI or OpenRouter key below first.",
-                ),
-              ]),
-          actions({
-            type: "radio_buttons",
-            action_id: HOME_ACTIONS.selectAiMode,
-            options: [credits, own],
-            initial_option: current,
-          }),
+          section(
+            "*Your keys*\nSave one key per provider. Carl checks each key when you save it, and uses the one that matches the model you pick.",
+          ),
+          ...keyRows(keys, isAdmin, ai.mode),
         ]
       : []),
   ];

@@ -5,6 +5,7 @@ import type { ScheduleRule } from "./zoned-time.js";
 export const schedulePrompt = z.string().min(1).max(2_000);
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const reminder = /^remind\s+me\b/i;
+const webhook = /^on\s+webhook\b[,:]?\s*/i;
 const recurring = /^every\s+(.+?)(?:\s+at\b\s*|$)/i;
 const clock = /^(noon|midnight|\d{1,2}(?:[:.]\d{2})?(?:\s*[ap]m)?)(?=\s|,|\.(?:\s|$)|$)/i;
 const extraTime = /^(?:and|or)\s+(?:at\s+)?(?:\d|noon\b|midnight\b)/i;
@@ -17,7 +18,7 @@ export function chatCommand(text: string): string {
 }
 
 export function isScheduleRequest(command: string): boolean {
-  return reminder.test(command) || readRecurrence(command) !== undefined;
+  return reminder.test(command) || webhook.test(command) || readRecurrence(command) !== undefined;
 }
 
 function readTime(value: string) {
@@ -88,6 +89,9 @@ export function parseSchedule(text: string, creator: string, now: number, tz: st
     if (!action) return { error: promptHelp };
     prompt = `Remind <@${creator}> to ${action}${action.endsWith(".") ? "" : "."}`;
     rule = { kind: "once", date, time };
+  } else if (webhook.test(command)) {
+    prompt = command.replace(webhook, "").trim();
+    rule = { kind: "webhook" };
   } else {
     const recurrence = readRecurrence(command);
     if (!recurrence) return;

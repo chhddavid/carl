@@ -1,0 +1,239 @@
+import { tool } from "ai";
+import { z } from "zod";
+import { withAbort } from "../abort.js";
+import type { AnalysisInput, AnalysisServices } from "../analysis.js";
+import type { BillingGate } from "../billing.js";
+import { CarlError, ValidationError } from "../errors.js";
+import { safeName } from "../files/csv.js";
+import type { Logger } from "../log.js";
+import type { Attachments } from "./file-tools.js";
+import { untrusted, upstreamFields } from "./task-helpers.js";
+import type { TaskDependencies, TaskInput } from "./task.js";
+
+const mib = 1024 * 1024;
+export const analysisLimits = {
+  code: 64 * 1024,
+  inputs: 10,
+  inputBytes: mib,
+  defaultSeconds: 60,
+  maxSeconds: 120,
+  /** Reserved on top of the run's own timeout for container start, setup and collection. */
+  overheadSeconds: 30,
+  /** A run needs at least this much of the task's time, after the teardown margin. */
+  minSeconds: 5,
+  marginSeconds: 15,
+};
+
+const description =
+  "Run Python 3 with pandas, numpy, matplotlib (Agg) and openpyxl, without network access. Inputs are written to ./in/. Write files to attach to ./out/ (png, jpg, svg, pdf, xlsx, csv, txt, json or md, up to 1 MiB each); Carl attaches them to the reply. Print a short summary to stdout. Files in the working directory last until the reply ends.";
+const analysisInstruction =
+  "To compute, chart or build a spreadsheet or PDF, call run_python. Pass data from call_tool results as inputs by handle, or small data as content; the code has no network.";
+
+const inputFile = z
+  .object({
+    name: z.string().min(1).max(120),
+    content: z.string().optional(),
+    result: z
+      .string()
+      .regex(/^r_[a-z2-7]{10}$/)
+      .optional()
+      .describe("A result handle from call_tool, written to the file in full."),
+  })
+  .refine((input) => (input.content === undefined) !== (input.result === undefined), {
+    error: "Give exactly one of content or result.",
+  });
+const inputSchema = z.object({
+  code: z.string().min(1).max(analysisLimits.code),
+  inputs: z.array(inputFile).max(analysisLimits.inputs).default([]),
+  timeoutSec: z.int().min(1).max(analysisLimits.maxSeconds).default(analysisLimits.defaultSeconds),
+});
+
+const analysisToolEstimate = JSON.stringify({
+  name: "run_python",
+  description,
+  schema: z.toJSONSchema(inputSchema, { io: "input" }),
+});
+
+interface AnalysisToolOptions {
+  readonly services: AnalysisServices;
+  readonly attachments: Attachments;
+  readonly task: Pick<TaskInput, "id" | "ref" | "memberId">;
+  readonly billing: BillingGate;
+  readonly clock: () => number;
+  readonly logger: Logger;
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+  /** The full text of a stored tool result, or undefined when the handle is unknown. */
+  readonly readResult?: (handle: string) => Promise<string | undefined>;
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * The run_python tool. Policy is Auto (ADR 0030): the container has no network and no
+ * secrets, and its only output is this reply, so a run cannot write anywhere else.
+ */
+export function analysisTools(options: AnalysisToolOptions) {
+  const { services, attachments, task, billing, clock, logger, deadline } = options;
+  let used = false;
+  let stopped: Error | undefined;
+  let previous = Promise.resolve();
+
+  async function readInputs(
+    inputs: z.output<typeof inputSchema>["inputs"],
+  ): Promise<AnalysisInput[] | string> {
+    const files: AnalysisInput[] = [];
+    const names = new Set<string>();
+    let bytes = 0;
+    for (const input of inputs) {
+      const name = safeName(input.name, `input-${String(files.length + 1)}.txt`);
+      if (names.has(name)) return `Two inputs are named ${name}. Give each input its own name.`;
+      names.add(name);
+      let content = input.content;
+      if (input.result !== undefined) {
+        if (!options.readResult) return "This reply has no stored results to pass by handle.";
+        content = await options.readResult(input.result);
+        if (content === undefined)
+          return `Carl has no stored result ${input.result} in this task, or it is larger than 1 MiB.`;
+      }
+      bytes += encoder.encode(content ?? "").byteLength;
+      if (bytes > analysisLimits.inputBytes) return "Inputs can be up to 1 MiB in total.";
+      files.push({ name, content: content ?? "" });
+    }
+    return files;
+  }
+
+  async function run(input: z.output<typeof inputSchema>, signal: AbortSignal) {
+    const remaining = Math.floor((deadline - clock()) / 1_000) - analysisLimits.marginSeconds;
+    if (remaining < analysisLimits.minSeconds)
+      return "Carl has too little time left in this reply to run code.";
+    const seconds = Math.min(input.timeoutSec, remaining);
+    const inputs = await readInputs(input.inputs);
+    if (typeof inputs === "string") return inputs;
+    const cap = seconds + analysisLimits.overheadSeconds;
+    let reservation;
+    try {
+      reservation = await billing.reserve({
+        workspaceId: task.ref.workspaceId,
+        memberId: task.memberId,
+        taskId: task.id,
+        kind: "sandbox",
+        maxCost: services.quote(cap),
+      });
+    } catch (error) {
+      // A spend limit ends the task; a thrown tool error alone would only reach the model.
+      stopped = error instanceof Error ? error : new Error("Sandbox reservation failed");
+      throw stopped;
+    }
+    let started: number | undefined;
+    let result;
+    try {
+      signal.throwIfAborted();
+      used = true;
+      started = clock();
+      result = await withAbort(signal, () =>
+        services.sandbox.run(
+          { taskId: task.id, code: input.code, inputs, timeoutSec: seconds },
+          signal,
+        ),
+      );
+    } catch (error) {
+      if (signal.aborted) throw error;
+      logger.warn("analysis.run.failed", { taskId: task.id, ...upstreamFields(error) });
+      return error instanceof ValidationError ? error.message : "Carl couldn't run the code.";
+    } finally {
+      if (started === undefined) await billing.release(reservation.id);
+      else {
+        const elapsed = Math.max(1, Math.ceil((clock() - started) / 1_000));
+        await billing.settle(reservation.id, services.quote(Math.min(cap, elapsed)));
+      }
+    }
+    const attached: string[] = [];
+    const skipped = [...result.skipped];
+    for (const file of result.files) {
+      const filename = safeName(file.name, "output");
+      const refused = attachments.add({ filename, title: filename, bytes: file.bytes });
+      if (refused) skipped.push(`${filename}: ${refused}`);
+      else attached.push(filename);
+    }
+    logger.info("analysis.run.finished", {
+      taskId: task.id,
+      exitCode: result.exitCode,
+      files: attached.length,
+      skipped: skipped.length,
+    });
+    return [
+      `Exit code: ${String(result.exitCode)}${result.truncated ? " (output truncated)" : ""}`,
+      `Attached to the reply: ${attached.join(", ") || "none"}`,
+      ...(skipped.length ? [`Not attached: ${skipped.join("; ")}`] : []),
+      `stdout:\n${result.stdout}`,
+      `stderr:\n${result.stderr}`,
+    ].join("\n");
+  }
+
+  const tools = {
+    run_python: tool({
+      description,
+      inputSchema,
+      execute: (input, { abortSignal }) => {
+        const signal = abortSignal
+          ? AbortSignal.any([options.signal, abortSignal])
+          : options.signal;
+        // Runs share the task's working directory, so they go one at a time.
+        const pending = previous.then(async () => {
+          signal.throwIfAborted();
+          if (stopped !== undefined) return untrusted("Carl stopped running code in this reply.");
+          return untrusted(await run(input, signal));
+        });
+        previous = pending.then(
+          () => undefined,
+          () => undefined,
+        );
+        return pending;
+      },
+    }),
+  };
+
+  return {
+    tools,
+    /** Rethrows a spend limit hit by a run, so the task stops with the limit message. */
+    throwIfStopped() {
+      if (stopped !== undefined) throw stopped;
+    },
+    /** Stops the container if this task used it. Never fails the reply. */
+    async dispose() {
+      if (!used) return;
+      used = false;
+      try {
+        await services.sandbox.dispose();
+      } catch (error) {
+        logger.warn("analysis.dispose.failed", {
+          taskId: task.id,
+          code: error instanceof CarlError ? error.code : "upstream",
+        });
+      }
+    },
+  };
+}
+
+/**
+ * run_python for one task when the deployment has the sandbox. Otherwise no tool, and the
+ * model gets the deployment's sentence on how to turn code runs on.
+ */
+export function taskAnalysis(
+  deps: Pick<TaskDependencies, "analysis" | "analysisUnavailable" | "billing" | "clock" | "logger">,
+  options: Omit<AnalysisToolOptions, "services" | "billing" | "clock" | "logger">,
+) {
+  const { analysis, analysisUnavailable, billing, clock, logger } = deps;
+  if (!analysis) {
+    return {
+      tools: {},
+      estimate: "",
+      instructions: analysisUnavailable ? [analysisUnavailable] : [],
+      throwIfStopped: () => undefined,
+      dispose: () => Promise.resolve(),
+    };
+  }
+  const run = analysisTools({ ...options, services: analysis, billing, clock, logger });
+  return { ...run, estimate: analysisToolEstimate, instructions: [analysisInstruction] };
+}

@@ -89,6 +89,9 @@ export const ledgerEntries = sqliteTable(
     spendKind: text("spend_kind", { enum: ["model", "sandbox", "tool"] }),
     idempotencyKey: text("idempotency_key").notNull(),
     priceTableVersion: text("price_table_version"),
+    // Settled model calls only: the tokens the provider reported, for own-key receipts.
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [
@@ -281,5 +284,22 @@ export const orgAiSettings = sqliteTable("org_ai_settings", {
     .references(() => orgs.id),
   ownKey: integer("own_key", { mode: "boolean" }).notNull(),
   setBy: text("set_by").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+// Hosted Google Analytics. Each server-verified conversion is sent once, keyed by what it counts
+// (`sign_up:<user>`, `add_to_slack:<team>`, `purchase:<payment>`).
+export const analyticsEvents = sqliteTable("analytics_events", {
+  key: text("key").primaryKey(),
+  createdAt: integer("created_at").notNull(),
+});
+
+// The browser that last started a Checkout for the organization, so a webhook-confirmed purchase
+// is credited to the visit that led to it. Only the GA client ID, never a person.
+export const analyticsClients = sqliteTable("analytics_clients", {
+  orgId: text("org_id")
+    .primaryKey()
+    .references(() => orgs.id),
+  clientId: text("client_id").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });

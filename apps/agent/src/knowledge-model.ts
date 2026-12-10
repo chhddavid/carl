@@ -1,6 +1,7 @@
 import {
   ModelPriceUnavailableError,
   backgroundTaskId,
+  isProviderBusy,
   microUsd,
   orgId,
   reservationId,
@@ -39,6 +40,8 @@ interface ModelOptions {
   readonly models: ModelKeyProvider;
   readonly spec: ModelSpec;
   readonly workspaceId: WorkspaceId;
+  /** The operator kill-switch: while it is on, learning makes no model calls. */
+  readonly paused?: () => boolean;
   /**
    * Hosted only. When the workspace runs on its own AI key, the model, keys and spec it chose:
    * learning then runs on that key and costs Carl's credits nothing. "no_key" means it is on its
@@ -98,6 +101,10 @@ export class KnowledgeModel {
     apply: (value: T) => void;
   }) {
     const { storage, billing, workspaceId, logger } = this.options;
+    if (this.options.paused?.()) {
+      logger.info("knowledge.model.skipped", { workspaceId, code: "paused" });
+      return false;
+    }
     const own = await this.options.ownKey?.();
     if (own === "no_key") {
       logger.info("knowledge.model.skipped", { workspaceId, code: "no_key" });
@@ -159,6 +166,8 @@ export class KnowledgeModel {
       return true;
     } catch (error) {
       logger.warn("knowledge.model.failed", { workspaceId, code: errorCode(error) });
+      // Learning never competes with members' tasks for a busy provider: the tick backs off.
+      if (isProviderBusy(error)) throw error;
       return false;
     } finally {
       await this.recover();

@@ -397,3 +397,41 @@ it("reuses the customer another checkout saved when Stripe reports an idempotenc
     create.mockRestore();
   }
 });
+
+it("refuses a declared UAE billing country before Stripe, and records a declared one otherwise", async () => {
+  const retrieve = customerWith(null);
+  const create = vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(() =>
+    Promise.resolve({
+      id: "cs_declared",
+      url: "https://checkout.stripe.com/c/pay/declared",
+    } as Stripe.Response<Stripe.Checkout.Session>),
+  );
+  try {
+    expect(
+      await createCreditCheckout(stripe, db(), { ...checkout, billingCountry: "ae" }, () => 1),
+    ).toEqual({ kind: "blocked", reason: "billing_country" });
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(
+      (await createCreditCheckout(stripe, db(), { ...checkout, billingCountry: "de" }, () => 2))
+        .kind,
+    ).toBe("created");
+    expect(await attempts()).toEqual([
+      {
+        outcome: "blocked_billing_country",
+        ip_country: "US",
+        billing_country: "AE",
+        stripe_session_id: null,
+      },
+      {
+        outcome: "created",
+        ip_country: "US",
+        billing_country: "DE",
+        stripe_session_id: "cs_declared",
+      },
+    ]);
+  } finally {
+    create.mockRestore();
+    retrieve.mockRestore();
+  }
+});

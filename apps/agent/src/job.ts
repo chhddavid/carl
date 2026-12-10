@@ -1,6 +1,7 @@
 import { SLACK_ACK_BUDGET_MS } from "@carl/config";
 import { UpstreamError, inboundMessage, memberId, workspaceId } from "@carl/core";
-import type { ThreadRef } from "@carl/core";
+import type { InboundMessage, ThreadRef } from "@carl/core";
+import { parseGitHubReference } from "@carl/github";
 import { channelObservation } from "@carl/slack";
 import { z } from "zod";
 import { scheduleRunKey } from "./schedule-records.js";
@@ -77,4 +78,36 @@ export function scheduleThreadName(
     channelId: destination.channelId,
     threadTs: destination.threadTs ?? `schedule-${job.scheduleId}`,
   });
+}
+
+// A coding verb, so a bare GitHub link in conversation never starts a sandbox.
+const codingIntent =
+  /\b(fix|fixes|implement|investigate|debug|resolve|refactor|patch|review|(?:open|create|raise|submit|make|send)\s+(?:a\s+|the\s+)?(?:pr|pull request)|work on|look into|take a look at)\b/i;
+
+/**
+ * A GitHub link starts a coding task only when Carl is addressed directly (a mention or a DM) and
+ * the text asks for coding work. Unmentioned follow-ups and plain links stay normal chat. A
+ * scheduled prompt was approved by its creator, so it only needs the coding verb.
+ */
+export function startsCodingTask(task: {
+  text: string;
+  prompt?: string;
+  trigger?: InboundMessage;
+}) {
+  const addressed =
+    task.prompt !== undefined ||
+    task.trigger?.trigger === "mention" ||
+    task.trigger?.trigger === "direct";
+  return addressed && codingIntent.test(task.text);
+}
+
+/**
+ * A message that will start a coding task. Hosted Carl sends these to their own queue, so long
+ * container jobs never hold the consumers that chat replies need.
+ */
+export function isCodingMessage(message: InboundMessage): boolean {
+  return (
+    startsCodingTask({ text: message.text, trigger: message }) &&
+    parseGitHubReference(message.text) !== undefined
+  );
 }

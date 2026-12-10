@@ -3,9 +3,11 @@ export const HOME_ACTIONS = Object.freeze({
   selectModel: "home:model:select",
   selectAiMode: "home:ai-mode:select",
   openKey: "home:key:open",
+  removeKey: "home:key:remove",
   openLimit: "home:limit:open",
   openDefaultLimit: "home:default-limit:open",
   deleteMemory: "home:memory:delete",
+  learningChannels: "home:learning:channels",
   openInstructions: "home:instructions:open",
   openAutoTopUp: "home:auto-top-up:open",
   /** A link button. Slack still sends the click, which needs no handling. */
@@ -17,12 +19,15 @@ export const HOME_MODALS = Object.freeze({
   limit: "home:limit:submit",
   defaultLimit: "home:default-limit:submit",
   autoTopUp: "home:auto-top-up:submit",
+  /** Asked after a key is saved on Carl's AI: switch to the workspace's own key now. */
+  switchToOwn: "home:switch-own:submit",
   instructions: "home:instructions:submit",
 });
 
 /** Block and action ids of modal inputs, as they appear in `view.state.values`. */
 export const HOME_INPUTS = Object.freeze({
   key: "key",
+  provider: "provider",
   member: "member",
   amount: "amount",
   enabled: "enabled",

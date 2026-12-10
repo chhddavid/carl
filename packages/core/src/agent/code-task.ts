@@ -2,7 +2,7 @@ import type { ModelMessage } from "ai";
 import { withAbort } from "../abort.js";
 import type { CodeHost } from "../code-host.js";
 import type { CodeWorkspace, GitHubReference } from "../code-workspace.js";
-import { NotInstalledError, CarlError, ValidationError } from "../errors.js";
+import { NotInstalledError, CarlError, ProviderBusyError, ValidationError } from "../errors.js";
 import type { OrgId } from "../ids.js";
 import type { MicroUsd } from "../money.js";
 import { codeTools } from "./code-tools.js";
@@ -147,12 +147,15 @@ export async function runCodeTask(
       await update("Cloning the repository…");
       budget.seconds(1);
       started = clock();
-      await withAbort(budget.signal, () => workspace.start());
-      const baseSha = await workspace.clone(
-        { owner, repo, defaultBranch },
-        token,
-        budget.seconds(120),
-      );
+      let baseSha: string;
+      try {
+        await withAbort(budget.signal, () => workspace.start());
+        baseSha = await workspace.clone({ owner, repo, defaultBranch }, token, budget.seconds(120));
+      } catch (error) {
+        // No coding server was free: the hold is released, so the member pays nothing.
+        if (error instanceof ProviderBusyError) started = undefined;
+        throw error;
+      }
       const template = await workspace.readPullRequestTemplate(budget.seconds(15));
       await update("Making changes…");
       const proposal = await runLoop(task, deps, workspace, messages, budget, template);

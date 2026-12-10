@@ -19,6 +19,7 @@ import {
   D1LedgerRepository,
   HostedBillingGate,
   handleStripeWebhook,
+  orgActivity,
   orgLedger,
   orgSpendSinceTopUp,
 } from "../src/index.js";
@@ -468,6 +469,40 @@ const usageRow = (
   createdAt: at,
 });
 
+it("shows one receipt per task beside top-ups, never repeating a task across pages", async () => {
+  const account = await seed("activity", 1_000_000);
+  const rows = [
+    usageRow(account, "a", "reserve", "model", 130_000, "task-a", 1_000),
+    usageRow(account, "a", "settle", "model", 120_000, "task-a", 1_001),
+    usageRow(account, "b", "reserve", "sandbox", 70_000, "task-a", 1_002),
+    usageRow(account, "b", "settle", "sandbox", 60_000, "task-a", 1_003),
+    usageRow(account, "c", "reserve", "model", 50_000, "task-open", 2_000),
+  ];
+  for (const row of rows) await ledger.append(account, row);
+  for (const kind of ["grant", "refund"] as const) {
+    await ledger.append(account, {
+      kind,
+      amount: microUsd(100),
+      idempotencyKey: `${kind}-activity`,
+      createdAt: 500,
+    });
+  }
+  const db = createDb(env.DB);
+  const first = await orgActivity(db, account, { limit: 3, feeBps: 2000 });
+  expect(first.items.map(({ type }) => type)).toEqual(["task"]);
+  const cursor = first.older;
+  if (!cursor) throw new Error("Expected an older page");
+  const second = await orgActivity(db, account, { limit: 10, before: cursor, feeBps: 2000 });
+  expect(second.items.map(({ type }) => type)).toEqual(expect.arrayContaining(["grant", "refund"]));
+  expect(second.items.map(({ type }) => type)).not.toContain("task");
+  const [task] = first.items;
+  expect(task).toMatchObject({
+    type: "task",
+    receipt: { model: 100_000, sandbox: 50_000, fee: 30_000, total: 180_000 },
+  });
+  expect(first.items.concat(second.items).filter(({ type }) => type === "task")).toHaveLength(1);
+});
+
 it("counts coding server jobs since a time and reads one task's rows or a member's latest tasks", async () => {
   const account = await seed("receipts", 1_000_000);
   const other = await seed("receipts-other", 1_000_000);
@@ -529,6 +564,37 @@ it("holds and settles at zero on the workspace's own key, with no balance", asyn
   // One job was reserved today, and the cap is one.
   await expect(gate.reserve({ ...request, kind: "sandbox" })).rejects.toThrow("Daily limit");
   expect(await ledger.taskEntries(account, request.taskId)).toHaveLength(4);
+});
+
+it("keeps the tokens of each own-key model call for the task's receipt", async () => {
+  const account = await seed("own-key-tokens");
+  const gate = new HostedBillingGate({
+    orgId: account,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: () => undefined },
+    ownKey: { sandboxDailyCap: 1, toolDailyCap: 1, serverTimeFree: true },
+  });
+  const call = { ...request, taskId: taskId.parse("task-tokens"), maxCost: microUsd(5_000) };
+  const first = await gate.reserve(call);
+  await gate.settle(first.id, microUsd(4_000), { input: 1_200, output: 340 });
+  const second = await gate.reserve(call);
+  await gate.settle(second.id, microUsd(1_000), { input: 800, output: 60 });
+  // A call whose provider reported no usage keeps no tokens.
+  const third = await gate.reserve(call);
+  await gate.settle(third.id, microUsd(1_000));
+
+  const rows = await ledger.taskEntries(account, call.taskId);
+  const tokens = (kind: string) =>
+    rows.filter((row) => row.kind === kind).map((row) => ("tokens" in row ? row.tokens : "none"));
+  expect(tokens("reserve")).toEqual(["none", "none", "none"]);
+  expect(tokens("settle")).toEqual(
+    expect.arrayContaining([{ input: 1_200, output: 340 }, { input: 800, output: 60 }, "none"]),
+  );
+  const { items } = await orgActivity(createDb(env.DB), account, { limit: 10, feeBps: 2_000 });
+  expect(items).toMatchObject([
+    { type: "task", receipt: { ownKey: true, total: 0, tokens: { input: 2_000, output: 400 } } },
+  ]);
 });
 
 it("lets only the capped number of parallel coding jobs through on the workspace's own key", async () => {

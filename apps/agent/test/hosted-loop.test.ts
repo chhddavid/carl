@@ -1,6 +1,6 @@
 import { D1LedgerRepository, HostedAccess } from "@carl/billing";
 import { createLogger, memberId, microUsd, orgId, taskId, usd, workspaceId } from "@carl/core";
-import type { ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
+import type { AnalysisSandbox, ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
 import { FakeLanguageModel, seedActivePlan, signSlackRequest, slackMention } from "@carl/testing";
@@ -27,6 +27,7 @@ import { wireCoding } from "../src/wiring/coding.js";
 import { agentConfig } from "../src/wiring/config.js";
 import { wireThread } from "../src/wiring/thread.js";
 import { WorkspaceLedger } from "../src/workspace-ledger.js";
+import { slackFileUpload } from "./fixtures/slack-file-upload.js";
 
 function hostedDb() {
   if (!env.DB) throw new Error("Expected a hosted D1 binding");
@@ -402,9 +403,19 @@ hostedIt("offers only paid models and never shows Carl's own keys in hosted App 
     "unset",
     "unset",
     "unset",
+    "unset",
   ]);
+  // On Carl's AI each model shows its price per million tokens with Carl's fee on top.
+  expect(state.model.feeBps).toBe(1_000);
+  expect(
+    state.model.options.find(
+      ({ provider, id }) => provider === "anthropic" && id === "claude-haiku-5-5",
+    )?.price,
+  ).toEqual({ input: microUsd(110_000), output: microUsd(550_000) });
   expect(state.receipts).toEqual([]);
-  expect(state.model.options).toContainEqual({ provider: "anthropic", id: "claude-haiku-5-5" });
+  expect(state.model.options).toContainEqual(
+    expect.objectContaining({ provider: "anthropic", id: "claude-haiku-5-5" }),
+  );
   expect(state.model.options.some(({ id }) => id.endsWith(":free"))).toBe(false);
   // A saved key is sealed but unused until the workspace switches to its own key.
   const input = { provider: "anthropic" as const, key: `sk-ant-${"k".repeat(30)}` };
@@ -1200,6 +1211,136 @@ it("refuses MCP connection IDs from a different hosted org", async () => {
   ).resolves.toMatchObject({ code: "not_found" });
 });
 
+function analysisModel() {
+  const usage = {
+    inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 4, text: 4, reasoning: undefined },
+  };
+  const input = JSON.stringify({ code: "import pandas as pd\nprint('ok')" });
+  const steps = [
+    [
+      { type: "tool-call" as const, toolCallId: "py", toolName: "run_python", input },
+      {
+        type: "finish" as const,
+        finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+        usage,
+      },
+    ],
+    [
+      { type: "text-start" as const, id: "text" },
+      { type: "text-delta" as const, id: "text", delta: "Revenue rose 12%. Chart attached." },
+      { type: "text-end" as const, id: "text" },
+      { type: "finish" as const, finishReason: { unified: "stop" as const, raw: "stop" }, usage },
+    ],
+  ];
+  return new FakeLanguageModel({
+    doStream: () => {
+      const chunks = steps.shift();
+      if (!chunks) throw new Error("Unexpected extra model step");
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunks: [{ type: "stream-start" as const, warnings: [] }, ...chunks],
+        }),
+      });
+    },
+  });
+}
+
+it("runs Python in the thread's sandbox, charges its time and uploads the chart", async () => {
+  const team = workspaceId.parse("T_analysis");
+  const org = orgId.parse("analysis-org");
+  if (env.DB) await seed(team, org, 100_000);
+  const chart = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const sandbox = {
+    run: vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+      truncated: false,
+      files: [{ name: "revenue.png", bytes: chart }],
+      skipped: [],
+    }),
+    dispose: vi.fn<AnalysisSandbox["dispose"]>().mockResolvedValue(undefined),
+  };
+  const sandboxThreads: string[] = [];
+  const model = analysisModel();
+  const { handlers, upload, complete } = slackFileUpload();
+  network.use(...handlers);
+
+  const eventId = "Ev_analysis";
+  const send = await ingest(team, eventId);
+  const job = messageJob.parse(send.mock.calls[0]?.[0]);
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (bindings, teamId) =>
+        wireThread(bindings, teamId, {
+          models: { resolve: (_workspace, spec) => Promise.resolve({ model, spec }) },
+          analysis: (name) => {
+            sandboxThreads.push(name);
+            return sandbox;
+          },
+        })) satisfies typeof wireThread,
+    });
+  });
+  await deliver(job, eventId);
+
+  expect(sandboxThreads).toEqual([threadAgentName(job.message)]);
+  expect(sandbox.run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ taskId: eventId, timeoutSec: 60, inputs: [] }),
+    expect.any(AbortSignal),
+  );
+  expect(sandbox.dispose).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledExactlyOnceWith(chart, "application/octet-stream");
+  expect(complete.mock.calls[0]?.[0].get("thread_ts")).toBe(ts);
+  const stop = requests.find(({ method }) => method === "chat.stopStream");
+  expect(stop?.body.get("markdown_text")).toBe("Revenue rose 12%. Chart attached.");
+  if (env.DB) {
+    const sandboxEntries = (await ledger.entries(org, {})).filter(
+      (entry) => "spendKind" in entry && entry.spendKind === "sandbox",
+    );
+    expect(sandboxEntries.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
+    expect(sandboxEntries[0]).toMatchObject({ taskId: eventId, memberId: member });
+  }
+});
+
+it("restarts the sandbox container when a command needs the other network mode", async () => {
+  if (!env.CODE_SANDBOX) throw new Error("Expected the sandbox binding");
+  const stub = env.CODE_SANDBOX.getByName("network-mode");
+  await runInDurableObject(stub, async (sandbox, state) => {
+    const container = {
+      running: false,
+      images: { coding: "carl-coding" },
+      start: vi.fn((options: { enableInternet: boolean }) => {
+        container.running = true;
+        return options;
+      }),
+      destroy: vi.fn(() => {
+        container.running = false;
+        return Promise.resolve();
+      }),
+      setInactivityTimeout: vi.fn(() => Promise.resolve()),
+    };
+    Object.defineProperty(sandbox, "container", { get: () => container });
+
+    await sandbox.start({ internet: false });
+    await sandbox.start({ internet: false });
+    expect(container.start).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: false }),
+    );
+    expect(await state.storage.get("internet")).toBe(false);
+
+    // Coding commands default to internet access, so the offline container is replaced.
+    await sandbox.start();
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: true }),
+    );
+    expect(await state.storage.get("internet")).toBe(true);
+  });
+});
+
 const planMessageText =
   "Carl needs an active plan before it can take new tasks. Start the plan at https://carl.example.test/app";
 
@@ -1287,6 +1428,8 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   const home = await workspace.homeState({ workspaceId: team, memberId: member });
   expect(home.aiMode?.mode).toBe("own");
   expect(home.model.source).toBe("default");
+  // The everyday model, not the priciest one the key can run.
+  expect(home.model.current).toEqual({ provider: "anthropic", id: "claude-sonnet-5-5" });
   expect(home.model.options.every(({ provider }) => provider === "anthropic")).toBe(true);
   const thread = await workspace.threadModel(team);
   expect(thread).toMatchObject({ keys: { anthropic: ownKey }, ownKey: true });
@@ -1302,9 +1445,12 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   ]);
   expect(await ledger.balance(org)).toBe(initialBalance);
   expect(requests.at(-1)?.body.get("text")).toBe(
-    ["*Receipt for this task.* Only you can see this.", "Model: your key", "*Total: $0.00*"].join(
-      "\n",
-    ),
+    [
+      "*Receipt for this task.* Only you can see this.",
+      "Model: your key",
+      "Tokens: 9 in, 4 out",
+      "*Total: $0.00*",
+    ].join("\n"),
   );
   const after = await workspace.homeState({ workspaceId: team, memberId: member });
   expect(after.receipts).toMatchObject([{ ownKey: true, total: 0 }]);
@@ -1402,12 +1548,53 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
   expect(await ledger.balance(org)).toBe(0);
 });
 
+const geminiKey = `AIza${"g".repeat(35)}`;
+
+/** Key checks list models, a free call; these answer them without the network. */
+function useKeyChecks() {
+  const checked: string[] = [];
+  network.use(
+    http.get("https://generativelanguage.googleapis.com/v1beta/models", ({ request }) => {
+      checked.push("google");
+      return request.headers.get("x-goog-api-key") === geminiKey
+        ? HttpResponse.json({ models: [] })
+        : HttpResponse.json({ error: { status: "INVALID_ARGUMENT" } }, { status: 400 });
+    }),
+    http.get("https://api.anthropic.com/v1/models", ({ request }) => {
+      checked.push("anthropic");
+      return request.headers.get("x-api-key") === ownKey
+        ? HttpResponse.json({ data: [] })
+        : HttpResponse.json({ type: "error" }, { status: 401 });
+    }),
+  );
+  return checked;
+}
+
+function keySubmission(metadata: string, key: string, provider?: string) {
+  return {
+    type: "view_submission",
+    view: {
+      callback_id: "home:key:submit",
+      private_metadata: metadata,
+      state: {
+        values: {
+          key: { key: { type: "plain_text_input", value: key } },
+          ...(provider && {
+            provider: { provider: { type: "static_select", selected_option: { value: provider } } },
+          }),
+        },
+      },
+    },
+  };
+}
+
 hostedIt(
-  "asks for a key in a modal instead of switching without one, and only for admins",
+  "opens the add-key step when an admin picks their own key with none saved, then switches",
   async () => {
     const team = workspaceId.parse("T_ai_mode_ui");
     const org = orgId.parse("ai-mode-ui");
     await seed(team, org);
+    const checked = useKeyChecks();
     const switchTo = (mode: string, user = member) =>
       interact(team, {
         type: "block_actions",
@@ -1419,24 +1606,159 @@ hostedIt(
     expect((await switchTo("own")).status).toBe(200);
     const opened = requests.find(({ method }) => method === "views.open")?.body.get("view");
     expect(JSON.parse(typeof opened === "string" ? opened : "{}")).toMatchObject({
-      title: { text: "Save a key first" },
+      title: { text: "Add a key" },
+      private_metadata: "|own",
     });
     const access = new HostedAccess(hostedDb());
     expect(await access.ownKey(org)).toBe(false);
 
-    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
-    await workspace.saveModelKey({
-      workspaceId: team,
-      setBy: member,
-      input: { provider: "anthropic", key: ownKey },
+    // A typo is caught by the provider before anything is saved or switched.
+    const typo = await interact(
+      team,
+      keySubmission("|own", `sk-ant-${"x".repeat(30)}`, "anthropic"),
+    );
+    expect(await typo.json()).toEqual({
+      response_action: "errors",
+      errors: {
+        key: "That key didn't work. Check it in the Anthropic console and paste it again.",
+      },
     });
-    expect((await switchTo("own")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(false);
+
+    // A working key saves and switches in one step.
+    const saved = await interact(team, keySubmission("|own", ownKey, "anthropic"));
+    expect(await saved.text()).toBe("");
+    expect(checked).toEqual(["anthropic", "anthropic"]);
     expect(await access.ownKey(org)).toBe(true);
+
     // A member who is not an admin changes nothing.
     expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
     expect(await access.ownKey(org)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
     expect(await access.ownKey(org)).toBe(false);
+    // On Carl's AI a newly saved key does nothing yet, so Carl asks whether to switch to it.
+    const replaced = await interact(team, keySubmission("anthropic", ownKey));
+    expect(await replaced.json()).toMatchObject({
+      response_action: "update",
+      view: { callback_id: "home:switch-own:submit", submit: { text: "Switch to my key" } },
+    });
+    expect(await access.ownKey(org)).toBe(false);
+    const confirmed = await interact(team, {
+      type: "view_submission",
+      view: { callback_id: "home:switch-own:submit", private_metadata: "", state: { values: {} } },
+    });
+    expect(await confirmed.text()).toBe("");
+    expect(await access.ownKey(org)).toBe(true);
+    // On its own key a replaced key is used at once: no question.
+    const onOwn = await interact(team, keySubmission("anthropic", ownKey));
+    expect(await onOwn.text()).toBe("");
+    expect((await switchTo("credits")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(false);
+    // With a key saved, the switch just works.
+    expect((await switchTo("own")).status).toBe(200);
+    expect(await access.ownKey(org)).toBe(true);
+  },
+);
+
+function useGeminiEndpoint() {
+  let calls = 0;
+  network.use(
+    http.post(
+      /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-4-carbon:/,
+      ({ request }) => {
+        calls++;
+        expect(request.headers.get("x-goog-api-key")).toBe(geminiKey);
+        const chunk = {
+          candidates: [
+            { content: { role: "model", parts: [{ text: "Done." }] }, finishReason: "STOP" },
+          ],
+          usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 2, totalTokenCount: 11 },
+        };
+        if (request.url.includes("streamGenerateContent")) {
+          return new HttpResponse(`data: ${JSON.stringify(chunk)}\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        return HttpResponse.json(chunk);
+      },
+    ),
+  );
+  return () => calls;
+}
+
+hostedIt(
+  "runs a Gemini key end to end: checked, saved, offered, used and receipted at $0",
+  async () => {
+    const team = workspaceId.parse("T_gemini_key");
+    const org = orgId.parse("gemini-key");
+    await seed(team, org);
+    const checked = useKeyChecks();
+    const geminiCalls = useGeminiEndpoint();
+
+    const wrong = await interact(team, keySubmission("google", `AIza${"x".repeat(35)}`));
+    expect(await wrong.json()).toEqual({
+      response_action: "errors",
+      errors: { key: "That key didn't work. Check it in the Google AI Studio and paste it again." },
+    });
+    expect((await interact(team, keySubmission("google|own", geminiKey))).status).toBe(200);
+    expect(checked).toEqual(["google", "google"]);
+
+    const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
+    const home = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(home.aiMode?.mode).toBe("own");
+    expect(home.modelKeys?.providers).toContainEqual({ provider: "google", status: "stored" });
+    expect(home.model.options.length).toBeGreaterThan(0);
+    expect(home.model.options.every(({ provider }) => provider === "google")).toBe(true);
+    expect(home.model.options.some(({ price }) => price !== undefined)).toBe(false);
+    expect(
+      await workspace.setDefaultModel({
+        workspaceId: team,
+        setBy: member,
+        value: "google:gemini-4-carbon",
+      }),
+    ).toBe(true);
+    expect(await workspace.threadModel(team)).toMatchObject({
+      model: { provider: "google", id: "gemini-4-carbon" },
+      keys: { google: geminiKey },
+      ownKey: true,
+    });
+
+    await mention(team, "Ev_gemini_key");
+    expect(modelCalls).toBe(0);
+    expect(geminiCalls()).toBeGreaterThan(0);
+    expect(requests.at(-1)?.body.get("text")).toBe(
+      [
+        "*Receipt for this task.* Only you can see this.",
+        "Model: your key",
+        "Tokens: 9 in, 2 out",
+        "*Total: $0.00*",
+      ].join("\n"),
+    );
+
+    // On its own key the last key stays, so credits are never spent without an admin choosing it.
+    const remove = () =>
+      interact(team, {
+        type: "block_actions",
+        trigger_id: "1.2.trigger",
+        actions: [{ action_id: "home:key:remove", value: "google" }],
+        view: { type: "home" },
+      });
+    expect((await remove()).status).toBe(200);
+    const kept = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(kept.aiMode?.mode).toBe("own");
+    expect(kept.modelKeys?.providers).toContainEqual({ provider: "google", status: "stored" });
+
+    // After switching to Carl's AI, the key can go.
+    await workspace.setAiMode({ workspaceId: team, setBy: member, mode: "credits" });
+    expect((await remove()).status).toBe(200);
+    const after = await workspace.homeState({ workspaceId: team, memberId: member });
+    expect(after.aiMode?.mode).toBe("credits");
+    expect(after.modelKeys?.providers.every(({ status }) => status === "unset")).toBe(true);
+    expect(await workspace.threadModel(team)).toEqual({
+      model: undefined,
+      keys: {},
+      ownKey: false,
+    });
   },
 );
 
