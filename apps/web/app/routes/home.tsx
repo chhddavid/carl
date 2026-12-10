@@ -43,7 +43,7 @@ function loadReceiptScript(): () => void {
   const page: unknown = Reflect.get(globalThis, "document");
   if (!isPage(page)) return () => undefined;
   const script = page.createElement("script");
-  script.src = "/assets/receipt/receipt.js?v=1";
+  script.src = "/assets/receipt/receipt.js?v=3";
   page.body.append(script);
   return () => {
     script.remove();
@@ -190,7 +190,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       .catch(() => undefined);
   };
 
-  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=1). It mounts on
+  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=3). It mounts on
   // every [data-receipt] element when the script runs, so load it once the page has rendered.
   useEffect(() => loadReceiptScript(), []);
 
@@ -792,7 +792,9 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         <div className="cost-vs">
           <article className="cost-vs-c cost-vs-carl">
             <p className="cost-vs-k">carl, this task</p>
-            <p className="cost-vs-n">$0.102</p>
+            <p className="cost-vs-n" data-vs-carl>
+              $0.102
+            </p>
             <p className="cost-vs-d">the exact dollars, on the receipt above.</p>
           </article>
           <article className="cost-vs-c">
