@@ -37,7 +37,11 @@ import type { ChannelObservation } from "@carl/slack";
 import { Agent } from "agents";
 import { z } from "zod";
 import { KnowledgeModel } from "./knowledge-model.js";
-import { KnowledgeRuntime, knowledgeCommandInput } from "./knowledge-runtime.js";
+import {
+  KnowledgeRuntime,
+  knowledgeCommandInput,
+  learningChannelsChange,
+} from "./knowledge-runtime.js";
 import { connectLinkExpired } from "./mcp/browser.js";
 import { WorkspaceMcpClient } from "./mcp/client.js";
 import type { commandRequest } from "./mcp/commands.js";
@@ -54,8 +58,13 @@ import {
   scheduleFinish,
   scheduleList,
   scheduleLookup,
+  scheduleNotes,
   scheduleOccurrence,
   scheduleRunKey,
+  scheduleRunsRequest,
+  scheduleTestReport,
+  scheduleWebhookCall,
+  webhookChange,
 } from "./schedule-records.js";
 import type {
   DraftOwner,
@@ -65,8 +74,13 @@ import type {
   ScheduleFinish,
   ScheduleList,
   ScheduleLookup,
+  ScheduleNotes,
   ScheduleOccurrence,
   ScheduleRunKey,
+  ScheduleRunsRequest,
+  ScheduleTestReport,
+  ScheduleWebhookCall,
+  WebhookChange,
 } from "./schedule-records.js";
 import { SpendNotices } from "./spend-notices.js";
 import { reportWindow, usageSummary, weeklyUsage } from "./spend-summary.js";
@@ -83,6 +97,7 @@ import { WorkspaceContext } from "./workspace-context.js";
 import {
   WorkspaceHome,
   aiModeChange,
+  instructionsChange,
   homeRequest,
   memoryDeletion,
   modelChange,
@@ -498,6 +513,33 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.schedulesFor(parsed.workspaceId).finish(parsed);
   }
 
+  /** Adds a test run to its schedule's history. A test run changes no schedule state. */
+  recordScheduleTest(report: ScheduleTestReport) {
+    const { workspaceId, ...parsed } = scheduleTestReport.parse(report);
+    this.schedulesFor(workspaceId).recordHistory(parsed, "test");
+  }
+
+  listScheduleRuns(request: ScheduleRunsRequest) {
+    const parsed = scheduleRunsRequest.parse(request);
+    return Promise.resolve(this.schedulesFor(parsed.workspaceId).history(parsed));
+  }
+
+  saveScheduleNotes(request: ScheduleNotes) {
+    const parsed = scheduleNotes.parse(request);
+    this.schedulesFor(parsed.workspaceId).saveNotes(parsed);
+  }
+
+  /** Returns a new secret only on create; the caller sends it to the member privately. */
+  changeScheduleWebhook(change: WebhookChange) {
+    const parsed = webhookChange.parse(change);
+    return this.schedulesFor(parsed.workspaceId).changeWebhook(parsed);
+  }
+
+  acceptScheduleWebhook(call: ScheduleWebhookCall) {
+    const parsed = scheduleWebhookCall.parse(call);
+    return this.schedulesFor(parsed.workspaceId).acceptWebhook(parsed);
+  }
+
   private schedulesFor(workspace = workspaceId.parse(this.name)) {
     if (workspace !== this.name || !this.schedules) {
       throw new ValidationError("Schedules do not match this workspace");
@@ -536,6 +578,19 @@ export class WorkspaceAgent extends Agent<Env> {
   async startKnowledge(workspace: WorkspaceId) {
     const knowledge = this.knowledgeFor(workspace);
     if (await knowledge.begin()) await this.scheduleKnowledge();
+  }
+
+  /** Callers check that `setBy` is an admin. Returns false when channel learning is off. */
+  async chooseLearningChannels(change: z.input<typeof learningChannelsChange>) {
+    const { workspaceId: workspace, setBy, channels } = learningChannelsChange.parse(change);
+    const knowledge = this.knowledgeFor(workspace);
+    if (!(await knowledge.choose(channels, setBy))) return false;
+    await this.scheduleKnowledge();
+    return true;
+  }
+
+  learningChannels(workspace: WorkspaceId) {
+    return this.knowledgeFor(workspace).chosen();
   }
 
   async observeKnowledge(raw: ChannelObservation) {
@@ -902,6 +957,15 @@ export class WorkspaceAgent extends Agent<Env> {
   setDefaultModel(change: z.input<typeof modelChange>) {
     const parsed = modelChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.setModel(parsed);
+  }
+
+  workspaceInstructions(workspace: WorkspaceId) {
+    return this.settingsFor(workspace).home.instructions();
+  }
+
+  setWorkspaceInstructions(change: z.input<typeof instructionsChange>) {
+    const parsed = instructionsChange.parse(change);
+    this.settingsFor(parsed.workspaceId).home.setInstructions(parsed);
   }
 
   /** Hosted only: switches between Carl's credits and the workspace's own key. */

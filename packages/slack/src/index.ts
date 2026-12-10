@@ -17,11 +17,13 @@ export {
   readKeyModalMetadata,
   switchToOwnKeyModal,
 } from "./home/modals.js";
+export { instructionsModal } from "./home/instructions.js";
 export { MAX_HOME_FACTS } from "./home/memory.js";
 export { MAX_HOME_RECEIPTS } from "./home/receipts.js";
 export { modelOptionValue } from "./home/model.js";
 export type { AutoTopUpHome, HomeState, KeyProvider, ModelOption } from "./home/types.js";
 export { D1SlackInstallations } from "./installations.js";
+export { MAX_LEARNING_CHANNELS, ONBOARDING_ACTIONS, connectLaterText } from "./onboarding.js";
 export { BOT_SCOPES, exchangeInstallCode, slackAppId, slackInstallUrl } from "./oauth.js";
 export { SlackChatPlatform } from "./platform.js";
 export { readSlackRetry } from "./retry.js";
@@ -29,4 +31,4 @@ export { receiptLines, receiptText } from "./receipt-lines.js";
 export { budgetLine, defaultLimitLine } from "./spend-lines.js";
 export { importTokenKey, openToken, sealToken } from "./token-seal.js";
 export { verifySignature } from "./verify-signature.js";
-export { sendDirectMessage, sendWelcomeDm } from "./welcome.js";
+export { sendDirectMessage, sendWelcomeDm, welcomeMessage } from "./welcome.js";

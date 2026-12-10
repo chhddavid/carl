@@ -7,6 +7,7 @@ import { cachedRequest, promptCache, threadSessionId } from "./prompt-cache.js";
 import { BusyRetry, isProviderBusy, sleep } from "./provider-busy.js";
 import { StoppedSpend, tokenCount } from "./stopped-spend.js";
 import { estimateInput, upstreamFields } from "./task-helpers.js";
+import { withWorkspaceInstructions } from "./workspace-instructions.js";
 
 interface ToolLoopOptions<Result> {
   readonly instructions: string;
@@ -45,6 +46,7 @@ export async function runToolLoop<Result>(
   let busyWait = 0;
   const sessionId = await threadSessionId(ref);
   const progress = options.progress ?? { stepsUsed: 0 };
+  const instructions = withWorkspaceInstructions(options.instructions, deps.workspaceInstructions);
   for (let step = progress.stepsUsed; step < options.maxSteps && clock() < deadline; step++) {
     signal.throwIfAborted();
     if (busyWait) {
@@ -56,7 +58,7 @@ export async function runToolLoop<Result>(
     const { model, spec, stoppedUsage } = await models.resolve(ref.workspaceId, task.model);
     const { tools, toolEstimate } = options;
     const cache = promptCache(spec, sessionId);
-    const inputTokensEstimate = estimateInput(options.instructions, messages, toolEstimate);
+    const inputTokensEstimate = estimateInput(instructions, messages, toolEstimate);
     const maxCost = quote(spec, { inputTokensEstimate, maxOutputTokens });
     const reservation = await billing.reserve({
       workspaceId: ref.workspaceId,
@@ -74,7 +76,7 @@ export async function runToolLoop<Result>(
       signal.throwIfAborted();
       const result = streamText({
         model,
-        ...cachedRequest(cache, options.instructions, tools, messages),
+        ...cachedRequest(cache, instructions, tools, messages),
         ...(cache.providerOptions ? { providerOptions: cache.providerOptions } : {}),
         stopWhen: isStepCount(1),
         maxOutputTokens,

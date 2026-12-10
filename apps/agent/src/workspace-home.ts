@@ -9,7 +9,7 @@ import type { McpCrypto } from "./mcp/crypto.js";
 import { modelChoices, ownKeyDefault, sameModel } from "./model-choices.js";
 import { errorCode } from "./wiring/config.js";
 import type { WorkspaceMemory } from "./workspace-memory.js";
-import { keyProvider, modelKeyInput } from "./workspace-settings.js";
+import { keyProvider, modelKeyInput, workspaceInstructionsInput } from "./workspace-settings.js";
 import type { WorkspaceSettings } from "./workspace-settings.js";
 
 const providers = keyProvider.options;
@@ -37,6 +37,12 @@ export const memoryDeletion = z.object({
   deletedBy: memberId,
   channelId: z.string().min(1).max(32),
   id: z.int().positive(),
+});
+
+export const instructionsChange = z.object({
+  workspaceId,
+  setBy: memberId,
+  text: workspaceInstructionsInput,
 });
 
 export const aiModeChange = z.object({
@@ -151,11 +157,16 @@ export class WorkspaceHome {
   }
 
   /**
-   * For thread wiring only: the model to use, saved keys decrypted and whether the workspace is
-   * on its own key. Keys are decrypted only for self-host and for a hosted workspace on its own
-   * key; in credits mode they stay sealed.
+   * For thread wiring only: the model to use, saved keys decrypted, whether the workspace is on
+   * its own key, and the workspace instructions. Keys are decrypted only for self-host and for a
+   * hosted workspace on its own key; in credits mode they stay sealed.
    */
-  async threadModel(): Promise<{ model: ModelSpec | undefined; keys: ModelKeys; ownKey: boolean }> {
+  async threadModel(): Promise<{
+    model: ModelSpec | undefined;
+    keys: ModelKeys;
+    ownKey: boolean;
+    instructions: string | undefined;
+  }> {
     const { crypto, settings, workspace, logger, hosted } = this.services;
     const ownKey = hosted && (await this.isOwnKey(await this.services.currentOrg()));
     const keys: ModelKeys = {};
@@ -169,7 +180,8 @@ export class WorkspaceHome {
       }
     }
     const { current, source } = this.model(ownKey);
-    return { model: source === "environment" ? undefined : current, keys, ownKey };
+    const model = source === "environment" ? undefined : current;
+    return { model, keys, ownKey, instructions: settings.instructions() };
   }
 
   async state(member: MemberId, isAdmin: boolean, spend: HomeState["spend"]): Promise<HomeState> {
@@ -196,6 +208,7 @@ export class WorkspaceHome {
       ...(access && sandboxDailyCap !== undefined
         ? { aiMode: { mode: ownKey ? ("own" as const) : ("credits" as const), sandboxDailyCap } }
         : {}),
+      instructions: this.services.settings.instructions(),
       connections: { mcp: connections(org, member, isAdmin), github },
       spend,
       memory: memory.listAll(org, MAX_HOME_FACTS),
@@ -222,6 +235,19 @@ export class WorkspaceHome {
     settings.setSealedKey(provider, sealed, setBy, Date.now());
     logger.info("settings.model_key_saved", { memberId: setBy, provider });
     return true;
+  }
+
+  instructions() {
+    return this.services.settings.instructions();
+  }
+
+  /** Saves or clears the workspace instructions. Callers check the actor is an admin. */
+  setInstructions({ text, setBy }: z.output<typeof instructionsChange>) {
+    this.services.settings.setInstructions(text, setBy, Date.now());
+    this.services.logger.info("settings.instructions_changed", {
+      memberId: setBy,
+      characters: text.length,
+    });
   }
 
   /**

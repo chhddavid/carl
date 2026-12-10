@@ -173,6 +173,7 @@ it("refuses every admin action from a member without changing anything", async (
     { action_id: "home:limit:open" },
     { action_id: "home:default-limit:open" },
     { action_id: "home:memory:delete", value: `C0FACTS:${String(factId)}` },
+    { action_id: "home:instructions:open" },
   ];
   for (const details of actions) {
     const response = await interact(action(team, member, details));
@@ -185,6 +186,7 @@ it("refuses every admin action from a member without changing anything", async (
       amount: text("5"),
     }),
     submission(team, member, "home:default-limit:submit", { amount: text("none") }),
+    submission(team, member, "home:instructions:submit", { instructions: text("Be rude.") }),
   ];
   for (const payload of submissions) {
     const response = await interact(payload);
@@ -207,6 +209,7 @@ it("refuses every admin action from a member without changing anything", async (
   expect(usage.workspace?.overrides).toEqual([]);
   expect(usage.workspace?.defaultLimit.setting).toEqual({ kind: "inherit" });
   expect(await stub.listChannelMemory({ workspaceId: team, channelId: "C0FACTS" })).toHaveLength(1);
+  expect(await stub.workspaceInstructions(team)).toBeUndefined();
   // Members get their read-only Home back after a refused button.
   expect(publishedView().view).not.toContain("home:");
 });
@@ -237,6 +240,44 @@ it("stores the admin's model choice for the next thread", async () => {
     }),
   );
   expect((await wireThread(env, team)).model.id).toBe("claude-haiku-5-5");
+});
+
+it("saves workspace instructions from App Home and adds them to every thread's task", async () => {
+  const team = newTeam();
+  const open = await interact(action(team, admin, { action_id: "home:instructions:open" }));
+  expect(open.status).toBe(200);
+  const opened = requests.findLast(({ method }) => method === "views.open")?.body.get("view");
+  expect(opened).toContain("home:instructions:submit");
+  expect(opened).not.toContain("initial_value");
+
+  const saved = await interact(
+    submission(team, admin, "home:instructions:submit", {
+      instructions: text("  Reply in British English.\nNo emojis.  "),
+    }),
+  );
+  expect(saved.status).toBe(200);
+  expect((await wireThread(env, team)).deps.workspaceInstructions).toBe(
+    "Reply in British English.\nNo emojis.",
+  );
+  expect(publishedView().view).toContain(">Reply in British English.\\n>No emojis.");
+
+  // The editor opens with the saved text, and too much text is refused in the modal.
+  await interact(action(team, admin, { action_id: "home:instructions:open" }));
+  expect(requests.findLast(({ method }) => method === "views.open")?.body.get("view")).toContain(
+    '"initial_value":"Reply in British English.\\nNo emojis."',
+  );
+  const tooLong = await interact(
+    submission(team, admin, "home:instructions:submit", { instructions: text("a".repeat(4_001)) }),
+  );
+  expect(await tooLong.json()).toMatchObject({
+    response_action: "errors",
+    errors: { instructions: "Keep the instructions to 4000 characters or fewer." },
+  });
+
+  // An empty box removes them.
+  await interact(submission(team, admin, "home:instructions:submit", { instructions: text("") }));
+  expect((await wireThread(env, team)).deps.workspaceInstructions).toBeUndefined();
+  expect(await (await workspace(team)).workspaceInstructions(team)).toBeUndefined();
 });
 
 it("saves a model key without exposing it and uses it before the environment key", async () => {
@@ -437,6 +478,7 @@ it.each([
   };
   const response = await post("/slack/events", JSON.stringify(payload), "application/json");
   expect(response.status).toBe(200);
+  // The auth.test lookup behind the admin's channel picker is answered but not counted.
   expect(methods()).toEqual(["users.info", "views.publish"]);
   const { user: published, view } = publishedView();
   expect(published).toBe(user);

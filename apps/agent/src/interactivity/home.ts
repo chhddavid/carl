@@ -6,6 +6,7 @@ import {
   HOME_MODALS,
   autoTopUpModal,
   defaultLimitModal,
+  instructionsModal,
   memberLimitModal,
   modelKeyModal,
   readKeyModalMetadata,
@@ -15,10 +16,11 @@ import type { KeyProvider } from "@carl/slack";
 import { getAgentByName } from "agents";
 import { z } from "zod";
 import { publishHome } from "../home-tab.js";
+import { learningChannelIds } from "../knowledge-runtime.js";
 import { limitAmountHelp, readLimitAmount } from "../limit-amount.js";
 import { checkModelKey } from "../model-key-check.js";
 import { slackPlatform } from "../wiring/slack.js";
-import { keyProvider, modelKeyInput } from "../workspace-settings.js";
+import { keyProvider, modelKeyInput, workspaceInstructionsInput } from "../workspace-settings.js";
 import { inputValue, interactionKey, readField } from "./payloads.js";
 import type { BlockActions, Interaction, ViewSubmission } from "./payloads.js";
 import { acknowledged, inputErrors, updateModal } from "./types.js";
@@ -92,9 +94,20 @@ async function handleAction(actor: Actor, payload: BlockActions) {
       if (!current) return acknowledged();
       return openModal(actor, payload.trigger_id, autoTopUpModal(current));
     }
+    case HOME_ACTIONS.openInstructions: {
+      const instructions = await (await workspaceOf(actor)).workspaceInstructions(workspaceId);
+      return openModal(actor, payload.trigger_id, instructionsModal(instructions));
+    }
     case HOME_ACTIONS.selectModel: {
       const value = readField(z.string().min(1), action.selected_option?.value);
       await (await workspaceOf(actor)).setDefaultModel({ workspaceId, setBy: member, value });
+      break;
+    }
+    case HOME_ACTIONS.learningChannels: {
+      const channels = readField(learningChannelIds, action.selected_conversations ?? []);
+      await (
+        await workspaceOf(actor)
+      ).chooseLearningChannels({ workspaceId, setBy: member, channels });
       break;
     }
     case HOME_ACTIONS.selectAiMode: {
@@ -189,6 +202,21 @@ async function saveLimit(actor: Actor, view: ViewSubmission["view"], isDefault: 
   return undefined;
 }
 
+async function saveInstructions(actor: Actor, view: ViewSubmission["view"]) {
+  const text = workspaceInstructionsInput.safeParse(
+    inputValue(view, HOME_INPUTS.instructions) ?? "",
+  );
+  if (!text.success) {
+    const message = text.error.issues[0]?.message ?? "Shorten the instructions.";
+    return inputErrors({ [HOME_INPUTS.instructions]: message });
+  }
+  const { workspaceId, member } = actor;
+  await (
+    await workspaceOf(actor)
+  ).setWorkspaceInstructions({ workspaceId, setBy: member, text: text.data });
+  return undefined;
+}
+
 const autoTopUpRefusals = {
   no_card: "Buy a credit pack in the dashboard once to save a card first.",
   blocked_region: "Carl credits are not available in your billing region.",
@@ -237,6 +265,9 @@ async function handleSubmission(actor: Actor, { view }: ViewSubmission) {
       break;
     case HOME_MODALS.autoTopUp:
       failed = await saveAutoTopUp(actor, view);
+      break;
+    case HOME_MODALS.instructions:
+      failed = await saveInstructions(actor, view);
       break;
     case HOME_MODALS.switchToOwn: {
       const { workspaceId, member: setBy } = actor;

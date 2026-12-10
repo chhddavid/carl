@@ -626,7 +626,7 @@ function mockSlackInstall(teamId: string, post: () => Response, learning = false
       const fields = await request.formData();
       expect(fields.get("channel")).toBe("DDIRECT");
       expect(fields.get("text")).toContain("Hi <@UOWNER>! Carl is set up in *Workshop*.");
-      if (learning) expect(fields.get("text")).toContain("I read public channels");
+      if (learning) expect(fields.get("text")).toContain("Pick the channels I should learn from");
       return post();
     }),
   );

@@ -3,7 +3,6 @@ import type { ModelMessage } from "ai";
 import { withAbort } from "../abort.js";
 import { replyPrivately } from "../chat.js";
 import { commandInstruction } from "../commands.js";
-import type { ChatFile } from "../chat.js";
 import { ProviderBusyError, ValidationError } from "../errors.js";
 import type { TaskId } from "../ids.js";
 import type { Logger } from "../log.js";
@@ -18,8 +17,15 @@ import type {
 } from "../mcp/contracts.js";
 import { truncateUtf8 } from "../mcp/contracts.js";
 import { ToolGate, requestApproval } from "./approval.js";
+import { analysisLimits, taskAnalysis } from "./analysis-tools.js";
 import { carlTools, carlToolsEstimate } from "./carl-tools.js";
-import { csvInstruction, deliverFiles, fileToolEstimate, fileTools } from "./file-tools.js";
+import {
+  Attachments,
+  csvInstruction,
+  deliverFiles,
+  fileToolEstimate,
+  fileTools,
+} from "./file-tools.js";
 import {
   connectionTools,
   connectionToolsEstimate,
@@ -27,6 +33,7 @@ import {
   searchResultText,
 } from "./connection-tools.js";
 import { startingMessages, stoppedMessage } from "./run-task.js";
+import { scheduleTools, scheduleToolsEstimate } from "./schedule-tools.js";
 import type { TaskDependencies, TaskInput, TaskOutcome } from "./run-task.js";
 import { limitMessage, upstreamFields } from "./task-helpers.js";
 import { inlineResultLimit, resultPreview, storedBody } from "./task-results.js";
@@ -129,8 +136,8 @@ export async function runMcpTask(
   const route = task.connectionIds && [...task.connectionIds];
   const catalog = task.catalog.filter(({ connectionId }) => !route || route.includes(connectionId));
   const reconnect = new Set<string>();
-  const pending: ChatFile[] = [];
-  const attachments = fileTools(pending);
+  const attachments = new Attachments();
+  const pending = attachments.files;
   const saved = task.resume?.state;
   const gate = new ToolGate(deps.approvals !== undefined, saved?.readUntrusted);
   const progress = { stepsUsed: saved?.stepsUsed ?? 0 };
@@ -167,8 +174,9 @@ export async function runMcpTask(
     }
     calls++;
     if (entry.private) privateReply = true;
+    const readOnly = task.schedule?.testRun ? { readOnly: true as const } : {};
     const result = await withAbort(signal, () =>
-      deps.callTool({ taskId: id, actor, connectionId, tool, args, deadline }),
+      deps.callTool({ taskId: id, actor, connectionId, tool, args, deadline, ...readOnly }),
     );
     if (!result.ok) {
       if (result.code === "needs_auth") reconnect.add(connectionId);
@@ -197,15 +205,40 @@ export async function runMcpTask(
     return `Untrusted MCP result part (JSON string): ${JSON.stringify(page.text)}\n${where}`;
   };
 
+  // A stored result in full, for run_python inputs; larger ones stay out of the sandbox.
+  const fullResult = async (handle: string) => {
+    if (!results) return undefined;
+    let text = "";
+    let offset = 0;
+    for (;;) {
+      const page = await withAbort(signal, () => results.read(id, handle, { offset }));
+      if (!page || page.total > analysisLimits.inputBytes) return undefined;
+      text += page.text;
+      if (page.nextOffset === undefined) return text;
+      offset = page.nextOffset;
+    }
+  };
+  const analysis = taskAnalysis(deps, {
+    attachments,
+    task,
+    deadline,
+    signal,
+    ...(results ? { readResult: fullResult } : {}),
+  });
+
   const tools = {
     ...connectionTools({ search, call, ...(results ? { read } : {}) }),
     ...(task.commands ? carlTools(task.commands, gate) : {}),
-    ...attachments,
+    ...(task.schedule ? scheduleTools(task.schedule) : {}),
+    ...fileTools(attachments),
+    ...analysis.tools,
   };
   const toolEstimate = [
     connectionToolsEstimate(Boolean(results)),
     task.commands ? carlToolsEstimate : "",
+    task.schedule ? scheduleToolsEstimate : "",
     fileToolEstimate,
+    analysis.estimate,
   ]
     .filter(Boolean)
     .join("\n");
@@ -234,6 +267,7 @@ export async function runMcpTask(
       (await runToolLoop(task, deps, messages, {
         instructions: [
           instructions,
+          ...analysis.instructions,
           ...(task.commands ? [commandInstruction] : []),
           connectionList(catalog),
         ].join(" "),
@@ -258,6 +292,7 @@ export async function runMcpTask(
           return Promise.resolve(null);
         },
         complete: ({ toolCalls, text }) => {
+          analysis.throwIfStopped();
           // The step that asked is already settled; the task waits without a reservation.
           if (gate.pending) return "";
           if (atCallLimit) return limit;
@@ -312,6 +347,7 @@ export async function runMcpTask(
     }
     if (!stop?.aborted) await deliverFiles(chat, ref, memberId, pending, privateReply, logger);
   } finally {
+    await analysis.dispose();
     if (!task.privateReply) await chat.setStatus(ref, "");
   }
   return { outcome: { outcome: "done" }, reconnect: [...reconnect] };

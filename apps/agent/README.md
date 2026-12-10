@@ -36,11 +36,11 @@ npx wrangler queues create carl-jobs-dlq
 
 Open `https://<worker>.workers.dev/setup` and replace your Slack app manifest with the prefilled JSON. If you prefer to set it up by hand, enable **Event Subscriptions** and **Interactivity & Shortcuts**, paste the two request URLs into those settings, and add the bot events listed in the prefilled manifest. Verify the Events API URL in Slack, then save the settings.
 
-The manifest requests `channels:read` and `channels:join` and subscribes to `channel_created` and `member_joined_channel`. Reinstall the app after updating an existing manifest, and update `SLACK_BOT_TOKEN` if Slack issues a new token. By installing with learning enabled, you authorize Carl to join public channels, process recent and new messages with your model provider, and keep short notes with Slack links. Tell your team before enabling it.
+The manifest requests `channels:read` and `channels:join` and subscribes to `channel_created` and `member_joined_channel`. Reinstall the app after updating an existing manifest, and update `SLACK_BOT_TOKEN` if Slack issues a new token. By installing with learning enabled, you authorize Carl to join the public channels an admin picks in App Home, process recent and new messages with your model provider, and keep short notes with Slack links. Tell your team before enabling it.
 
 Send Carl a DM or invite `@Carl` to a channel and mention it. Carl replies in the thread.
 
-## 4. Enable coding on Workers Paid
+## 4. Enable coding and analysis on Workers Paid
 
 Start Docker. From the repository root, run:
 
@@ -54,6 +54,8 @@ The command reads the Worker name from the root `wrangler.jsonc` and checks that
 2. Download the secrets file from the confirmation page. From the repository root for your deployment, run `npx wrangler secret bulk carl-github-secrets.json`, using the path to the downloaded file. You can also save the three values together as secrets under your Worker's **Settings → Variables and Secrets**. Delete the file after saving the secrets.
 3. Follow the install link. Select only repositories where you want Carl to open pull requests. Any member of the Slack workspace can request a PR on those repositories. Slack Connect guests can also mention Carl in shared channels. In GitHub App settings, upload [Carl's icon](public/brand/carl.png) as the app logo. GitHub's manifest has no logo field.
 4. Mention Carl with a GitHub repository or issue URL. Carl re-checks repository access, opens a pull request automatically on a new branch, and posts the link and test result in the thread. Default-branch writes and merges are blocked.
+
+The sandbox also turns on analysis: Carl can run Python (pandas, matplotlib, openpyxl) on data from your connected tools and attach charts, spreadsheets and PDFs to the thread. Analysis needs no GitHub App. Its scripts run without internet access and get data only from Carl's tool results, and the container is deleted when the reply ends. Sandbox time counts toward the spend limits below. Without the sandbox, Carl tells members how to turn analysis on.
 
 **Cloudflare verification:** The Deploy button flow and running containers on Cloudflare still need a live test.
 
@@ -69,7 +71,7 @@ For local development, put the key and model settings in `apps/agent/.dev.vars` 
 
 ## Slack context and memory
 
-Carl learns from public channels and links back to the Slack messages that support each note. In a channel, tag Carl with `knowledge` to see recent facts or `forget <ID>` to remove a fact from future replies. Use `ideas off` or `ideas on` in a DM or tag Carl with the command in a channel. The setting applies to that DM recipient or channel.
+Carl learns from the public channels an admin picks in App Home (**Channel learning**) and from public channels someone invites him to. Until an admin picks channels, he learns only where he was invited. He joins quietly and never posts in a channel he joins. Removing a channel from the picker does not make him leave: use `/remove @Carl` in that channel. Carl links back to the Slack messages that support each note. In a channel, tag Carl with `knowledge` to see recent facts or `forget <ID>` to remove a fact from future replies. Use `ideas off` or `ideas on` in a DM or tag Carl with the command in a channel. The setting applies to that DM recipient or channel.
 
 | Setting                    | Default    | What it controls                                                                                                                          |
 | -------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -95,21 +97,61 @@ Use these commands in a channel mention or a DM:
 - `@Carl memory` lists the saved facts and their IDs.
 - `@Carl memory edit 1 we deploy on Fridays` updates fact 1. `@Carl memory delete 1` removes it. Only the person who saved a fact can edit or delete it.
 
+## Workspace instructions
+
+Workspace instructions are a custom prompt that Carl follows for everyone in the workspace, in every reply, scheduled task, connection task and coding task. Use them for tone, format, language and how your team works, for example "Reply in British English" or "Keep summaries to five bullets". They can be up to 4,000 characters.
+
+Workspace admins and owners set them in Carl's App Home under **Workspace instructions**, or in a mention or DM:
+
+- `@Carl instructions` shows them. Anyone in the workspace can use it.
+- `@Carl instructions set <text>` replaces them. `@Carl instructions clear` removes them.
+
+Carl adds them after its own rules, so they cannot turn off its safety rules. Content labeled untrusted stays data, and tools keep their approvals. Changing the instructions changes the cached prompt, so the next request in each thread pays one cache write.
+
 ## Scheduled tasks
 
 Mention `@carl` in Slack or send a DM with `remind me tomorrow at 9am to send the invoice` or `every Monday at 9 post a summary`. Carl shows what will run, where it will post, the next run in your Slack time zone, and an estimated cost. Reply `confirm` or `cancel` in that thread within 30 minutes.
 
 Use `@carl schedules` to see schedules you created and schedules that post to the current channel. Workspace admins and owners can see all schedules. The creator or a workspace admin or owner can use `@carl schedule run|pause|resume|delete <id>`. Charges count toward the creator's limits. If Carl pauses a schedule for a spending limit, address the limit before resuming. Mention `@carl` when starting a follow-up under a scheduled post in a new thread.
 
-## Connect Linear, Tavily or another MCP server
+After `confirm`, Carl runs a recurring or webhook schedule once as a test in the same thread. The test run is charged like a normal run. It can use read tools, but Carl refuses tools that change other systems and explains what a real run would do. Carl skips the test for one-off reminders and for coding requests.
+
+Each run can read short notes that the previous run saved, up to 2,000 characters, so a weekly report can say what changed since last week. `@carl schedule runs <id>` lists the last 10 runs with their time, trigger, outcome, cost and a link to the thread.
+
+### Webhook triggers
+
+Webhooks need `CARL_AGENT_URL` set to the agent Worker's public HTTPS origin. Start a schedule with `@carl on webhook summarize the Linear issue in the payload use linear`, or give a timed schedule a URL as well with `@carl schedule webhook <id>`. Carl sends the URL only to you, by DM, and shows it once. It stores only a hash of the secret. Run `schedule webhook <id>` again to replace the URL. The old URL stops working right away. `schedule webhook delete <id>` removes the URL from a timed schedule. The creator or a workspace admin or owner can manage webhooks.
+
+Each `POST` with `Content-Type: application/json` and a body of up to 16 KiB starts a run. A schedule accepts up to 10 runs an hour. Carl returns `202` when it queues a run, `404` for an unknown URL, `409` while the schedule is paused, and `429` with `Retry-After` over the limit. The run gets the body as untrusted data, never as instructions, so every write tool needs the creator's approval by DM. Runs are charged to the creator and count toward the creator's limits.
+
+To act on Linear events, create a webhook schedule as above, then paste the URL into Linear under **Settings → API → Webhooks** and choose the events. Other apps that post JSON webhooks work the same way. Carl doesn't check app-specific signature headers such as `Linear-Signature`, so treat the URL as the credential and replace it if it leaks.
+
+## Connect services with MCP
 
 Set `CARL_AGENT_URL` to the agent Worker's public HTTPS origin and add `MCP_TOKEN_ENCRYPTION_KEY` as a Worker secret in the same environment. Generate the dedicated key with `openssl rand -base64 32`. In local development you can set both values in `.dev.vars` and use `http://localhost:8787` or `http://127.0.0.1:8787` as the agent origin. Set `MCP_ALLOW_PRIVATE_HOSTS=true` only when testing against a local or private MCP server.
 
-A Slack workspace admin or owner can run `@Carl connect linear`, `@Carl connect tavily`, or `@Carl connect https://your-server.example/mcp as reports`. Add `private` to restrict access to your Slack account. Open Carl's DM link within 15 minutes. Choose read-only access on Linear's consent screen, or paste the Tavily API key in the browser. Carl posts workspace tool lists in the original thread and sends private tool lists by DM.
+A Slack workspace admin or owner can run `@Carl connect <preset>` or `@Carl connect https://your-server.example/mcp as reports`. Add `private` to restrict access to your Slack account. Open Carl's DM link within 15 minutes. Carl posts workspace tool lists in the original thread and sends private tool lists by DM. App Home lists the presets that aren't connected yet.
+
+Each preset uses the vendor's official remote MCP server. Carl runs the read tools listed in `packages/core/src/mcp/presets.ts` without asking; every other tool asks a member to approve each call.
+
+| Preset    | Command                                       | Sign-in               | Setup                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------- | --------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linear    | `connect linear`                              | OAuth                 | Choose read-only access on Linear's consent screen.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Tavily    | `connect tavily`                              | API key               | Paste an API key from [app.tavily.com](https://app.tavily.com). Tavily bills your key for tool usage.                                                                                                                                                                                                                                                                                                                                                                                                |
+| GitHub    | `connect github`                              | Personal access token | Create a [token](https://github.com/settings/tokens) with read access to the repositories Carl may read. Carl uses GitHub's read-only endpoint, `https://api.githubcopilot.com/mcp/readonly`, so it can't write even if the token allows it. GitHub's MCP OAuth needs an app registered per host, so the preset takes a token. Enterprise Managed Users need personal access tokens enabled by their enterprise. [Docs](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md) |
+| Notion    | `connect notion`                              | OAuth                 | Approve access on Notion's consent screen. Carl reads what the approving member can see in Notion. [Docs](https://developers.notion.com/guides/mcp/get-started-with-mcp)                                                                                                                                                                                                                                                                                                                             |
+| Stripe    | `connect stripe`                              | Agent API key         | Create a [restricted key](https://dashboard.stripe.com/apikeys) for agent access with read permissions only. Stripe stops accepting other key types on the MCP server on January 11, 2027. An admin can turn MCP access off for the account in Stripe's Dashboard. [Docs](https://docs.stripe.com/mcp)                                                                                                                                                                                               |
+| Atlassian | `connect atlassian` (or `jira`, `confluence`) | OAuth                 | An Atlassian organization admin must first add Carl's domain (the host of `CARL_AGENT_URL`) under **Admin > Connectors > Atlassian MCP server**. [Docs](https://support.atlassian.com/security-and-access-policies/docs/control-atlassian-rovo-mcp-server-settings/)                                                                                                                                                                                                                                 |
+| Sentry    | `connect sentry`                              | OAuth                 | Approve access on Sentry's consent screen. Carl reads the organizations and projects the approving member can see. [Docs](https://docs.sentry.io/product/sentry-mcp/)                                                                                                                                                                                                                                                                                                                                |
+| PostHog   | `connect posthog`                             | OAuth                 | Approve access on PostHog's consent screen, for US or EU Cloud. Carl runs product analytics reads without asking, including read-only SQL. [Docs](https://posthog.com/docs/model-context-protocol)                                                                                                                                                                                                                                                                                                   |
+| Granola   | `connect granola`                             | OAuth                 | Approve access on Granola's consent screen. Carl reads the meeting notes the approving member can see. Transcripts need a paid Granola plan. Connect it `private` unless the notes are meant for the whole workspace. [Docs](https://docs.granola.ai/help-center/sharing/integrations/mcp)                                                                                                                                                                                                           |
+| Intercom  | `connect intercom`                            | OAuth                 | Approve access on Intercom's consent screen. This preset is for US-hosted workspaces; for an EU workspace, run `connect https://mcp.eu.intercom.com/mcp as intercom-eu`. [Docs](https://developers.intercom.com/docs/guides/mcp)                                                                                                                                                                                                                                                                     |
+
+Google Drive and HubSpot have official remote MCP servers, but neither offers dynamic client registration or a key Carl can send, so they need an OAuth client you register with Google or HubSpot. Carl doesn't support registered clients yet.
 
 Use `@Carl connections` to see IDs and status. Admins can use `@Carl disable <id>` and `@Carl enable <id>`. An admin or the owner of a private connection can use `@Carl disconnect <id>`. If authorization expires, a workspace admin or private connection owner can run `@Carl reconnect <id>`. For custom servers, an admin can use `@Carl connection <id> allow <tool>` after verifying that the tool is read-only, or `@Carl connection <id> deny <tool>` to turn it off.
 
-Full workspace members can ask `@Carl what are my open Linear issues this week?` or `@Carl use tavily to find recent reports`. For a custom connection, say `use <name>`, as in `@Carl use reports to find the latest summary`. Carl sends answers that use private connections by DM. Tavily bills your own API key for its tool usage.
+Full workspace members can ask `@Carl what are my open Linear issues this week?`, `@Carl what's in the Jira release?` or `@Carl use tavily to find recent reports`. For a custom connection, say `use <name>`, as in `@Carl use reports to find the latest summary`. Carl sends answers that use private connections by DM.
 
 Ask for a table, as in `@Carl use tavily to compare three CI tools and give me a table`, and Carl answers with its sources and attaches a CSV to the thread (or to the DM for a private answer). Carl builds the file from structured rows, quotes cells per RFC 4180 and prefixes cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return so spreadsheets don't run them as formulas. A file holds at most 1,000 rows and 1 MiB. Uploads need the `files:write` bot scope. Workspaces that installed Carl before it was added keep the text answer and get a note asking an admin to reinstall Carl. For a self-hosted app, add `files:write` under **OAuth & Permissions** and reinstall it to the workspace.
 

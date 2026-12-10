@@ -1,6 +1,12 @@
-import { NotInstalledError, isProviderBusy, memberId, providerRetryAfterMs } from "@carl/core";
+import {
+  NotInstalledError,
+  isProviderBusy,
+  memberId,
+  providerRetryAfterMs,
+  workspaceId,
+} from "@carl/core";
 import type { Logger, MemberId, OrgId, WorkspaceId } from "@carl/core";
-import { SlackChannels, retryAfterMs, slackErrorCode } from "@carl/slack";
+import { MAX_LEARNING_CHANNELS, SlackChannels, retryAfterMs, slackErrorCode } from "@carl/slack";
 import type { ChannelObservation } from "@carl/slack";
 import { z } from "zod";
 import { deliverIdeas, generateIdeas, muteIdeas } from "./ideas.js";
@@ -102,6 +108,19 @@ export class KnowledgeRuntime {
     return { install, store };
   }
 
+  /** Saves the channels an admin chose. False when learning is off for this install. */
+  async choose(channels: readonly string[], chosenBy: MemberId) {
+    const session = await this.begin();
+    if (!session) return false;
+    session.store.choose(channels, chosenBy, Date.now());
+    return true;
+  }
+
+  /** The chosen channels, or undefined when learning is off for this install. */
+  async chosen() {
+    return (await this.begin())?.store.chosen();
+  }
+
   observe(store: KnowledgeStore, observation: ChannelObservation, botUser: MemberId) {
     const { event } = observation;
     const now = Date.now();
@@ -141,6 +160,7 @@ export class KnowledgeRuntime {
         occurredAt,
       );
       store.clear();
+      store.forgetChoice();
     });
     this.users.clear();
   }
@@ -397,6 +417,17 @@ export class KnowledgeRuntime {
     }
   }
 }
+
+/** Public channel IDs from Slack's channel picker. */
+export const learningChannelIds = z
+  .array(z.string().regex(/^C[A-Z0-9]{1,31}$/))
+  .max(MAX_LEARNING_CHANNELS)
+  .transform((ids) => [...new Set(ids)]);
+export const learningChannelsChange = z.object({
+  workspaceId,
+  setBy: memberId,
+  channels: learningChannelIds,
+});
 
 export const knowledgeCommandInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("list") }),

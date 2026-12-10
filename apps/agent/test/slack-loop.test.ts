@@ -387,7 +387,7 @@ it("publishes the mascot in App Home for the member who opened it", async () => 
   ]);
   const homeText = body?.get("view") ?? "";
   expect(homeText).toContain("*DM me*");
-  expect(homeText).toContain("I read public channels");
+  expect(homeText).toContain("public channels an admin picks");
 
   const messagesPayload = {
     ...payload,

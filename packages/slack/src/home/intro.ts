@@ -4,6 +4,8 @@ import type { HomeSection } from "./view.js";
 /** What the intro says about public channel learning. Omitted when learning is off. */
 export interface HomeLearning {
   readonly ideas: boolean;
+  /** The channels an admin chose. Admins only: members do not see the picker. */
+  readonly channels?: readonly string[] | undefined;
 }
 
 export function introSection(mascotUrl: string, learning?: HomeLearning): HomeSection {
