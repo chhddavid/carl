@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useSearchParams } from "react-router";
+import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { connectionsAction, connectionsPage } from "../../src/connections.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/connections.js";
@@ -32,6 +33,24 @@ export function loader({ request, context }: Route.LoaderArgs) {
 
 export function action({ request, context }: Route.ActionArgs) {
   return connectionsAction(request, context.get(servicesContext)());
+}
+
+/** Keep the outcome banner on screen when only its query params are cleared. */
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
+  const outcome = new URLSearchParams(currentUrl.search);
+  outcome.delete("connected");
+  outcome.delete("failed");
+  const clearedParams =
+    !formMethod &&
+    currentUrl.pathname === nextUrl.pathname &&
+    currentUrl.search !== nextUrl.search &&
+    outcome.toString() === nextUrl.searchParams.toString();
+  return clearedParams ? false : defaultShouldRevalidate;
 }
 
 type Data = Route.ComponentProps["loaderData"];
