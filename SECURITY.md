@@ -4,7 +4,7 @@
 
 Please report vulnerabilities privately through [GitHub Security Advisories](https://github.com/hirecarl/carl/security/advisories/new). Do not open a public issue. We aim to acknowledge reports within 3 business days and to ship a fix or mitigation for confirmed high-severity issues within 14 days.
 
-Carl is pre-release. Only the latest `main` is supported.
+Only the latest `main` is supported.
 
 ## Threat model (draft)
 
