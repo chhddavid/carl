@@ -43,7 +43,7 @@ function loadReceiptScript(): () => void {
   const page: unknown = Reflect.get(globalThis, "document");
   if (!isPage(page)) return () => undefined;
   const script = page.createElement("script");
-  script.src = "/assets/receipt/receipt.js?v=1";
+  script.src = "/assets/receipt/receipt.js?v=2";
   page.body.append(script);
   return () => {
     script.remove();
@@ -190,7 +190,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       .catch(() => undefined);
   };
 
-  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=1). It mounts on
+  // The cost receipt is a self-contained animation (public/assets/receipt/receipt.js?v=2). It mounts on
   // every [data-receipt] element when the script runs, so load it once the page has rendered.
   useEffect(() => loadReceiptScript(), []);
 
