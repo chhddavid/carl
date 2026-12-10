@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2405240b-776f-446a-ad4e-1f891786021d",
-  "prevId": "c5f40384-8709-4a13-91c4-f14b99db7696",
+  "id": "b07e66e4-64eb-4580-b546-ae249b201058",
+  "prevId": "9321b910-c57f-41ce-893b-ea29ab72fd56",
   "tables": {
     "analytics_clients": {
       "name": "analytics_clients",
@@ -629,6 +629,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -696,6 +710,58 @@
           "value": "\"ledger_entries\".\"amount_micro_usd\" BETWEEN 0 AND 9007199254740991"
         }
       }
+    },
+    "org_ai_settings": {
+      "name": "org_ai_settings",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "own_key": {
+          "name": "own_key",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "set_by": {
+          "name": "set_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "org_ai_settings_org_id_orgs_id_fk": {
+          "name": "org_ai_settings_org_id_orgs_id_fk",
+          "tableFrom": "org_ai_settings",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "orgs": {
       "name": "orgs",

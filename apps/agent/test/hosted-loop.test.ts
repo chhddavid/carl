@@ -1297,6 +1297,8 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   const home = await workspace.homeState({ workspaceId: team, memberId: member });
   expect(home.aiMode?.mode).toBe("own");
   expect(home.model.source).toBe("default");
+  // The everyday model, not the priciest one the key can run.
+  expect(home.model.current).toEqual({ provider: "anthropic", id: "claude-sonnet-5-5" });
   expect(home.model.options.every(({ provider }) => provider === "anthropic")).toBe(true);
   const thread = await workspace.threadModel(team);
   expect(thread).toMatchObject({ keys: { anthropic: ownKey }, ownKey: true });
@@ -1312,9 +1314,12 @@ hostedIt("runs on the workspace's own key at zero cost and says so in the receip
   ]);
   expect(await ledger.balance(org)).toBe(initialBalance);
   expect(requests.at(-1)?.body.get("text")).toBe(
-    ["*Receipt for this task.* Only you can see this.", "Model: your key", "*Total: $0.00*"].join(
-      "\n",
-    ),
+    [
+      "*Receipt for this task.* Only you can see this.",
+      "Model: your key",
+      "Tokens: 9 in, 4 out",
+      "*Total: $0.00*",
+    ].join("\n"),
   );
   const after = await workspace.homeState({ workspaceId: team, memberId: member });
   expect(after.receipts).toMatchObject([{ ownKey: true, total: 0 }]);
@@ -1500,6 +1505,24 @@ hostedIt(
     expect(await access.ownKey(org, team)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
     expect(await access.ownKey(org, team)).toBe(false);
+    // On Carl's AI a newly saved key does nothing yet, so Carl asks whether to switch to it.
+    const replaced = await interact(team, keySubmission("anthropic", ownKey));
+    expect(await replaced.json()).toMatchObject({
+      response_action: "update",
+      view: { callback_id: "home:switch-own:submit", submit: { text: "Switch to my key" } },
+    });
+    expect(await access.ownKey(org, team)).toBe(false);
+    const confirmed = await interact(team, {
+      type: "view_submission",
+      view: { callback_id: "home:switch-own:submit", private_metadata: "", state: { values: {} } },
+    });
+    expect(await confirmed.text()).toBe("");
+    expect(await access.ownKey(org, team)).toBe(true);
+    // On its own key a replaced key is used at once: no question.
+    const onOwn = await interact(team, keySubmission("anthropic", ownKey));
+    expect(await onOwn.text()).toBe("");
+    expect((await switchTo("credits")).status).toBe(200);
+    expect(await access.ownKey(org, team)).toBe(false);
     // With a key saved, the switch just works.
     expect((await switchTo("own")).status).toBe(200);
     expect(await access.ownKey(org, team)).toBe(true);
@@ -1573,9 +1596,12 @@ hostedIt(
     expect(modelCalls).toBe(0);
     expect(geminiCalls()).toBeGreaterThan(0);
     expect(requests.at(-1)?.body.get("text")).toBe(
-      ["*Receipt for this task.* Only you can see this.", "Model: your key", "*Total: $0.00*"].join(
-        "\n",
-      ),
+      [
+        "*Receipt for this task.* Only you can see this.",
+        "Model: your key",
+        "Tokens: 9 in, 2 out",
+        "*Total: $0.00*",
+      ].join("\n"),
     );
 
     // On its own key the last key stays, so credits are never spent without an admin choosing it.

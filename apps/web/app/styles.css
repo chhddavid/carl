@@ -752,6 +752,25 @@ td.id {
   font-weight: 600;
 }
 
+/* On its own key, adding credits is a secondary step, folded away. */
+.more-credits {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.more-credits > summary {
+  display: inline-block;
+  padding-block: 4px;
+}
+
+.more-credits[open] > summary {
+  margin-bottom: 4px;
+}
+
+.more-credits > .fine {
+  margin-top: 12px;
+}
+
 @media (max-width: 480px) {
   .buckets {
     grid-template-columns: 1fr;

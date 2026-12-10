@@ -3,7 +3,7 @@ import type { TaskReceipt } from "@carl/core";
 import type { AnyHomeTabBlock } from "slack-web-api-client";
 import { expect, it } from "vitest";
 import { autoTopUpModal } from "./auto-top-up.js";
-import { HOME_ACTIONS } from "./ids.js";
+import { HOME_ACTIONS, HOME_MODALS } from "./ids.js";
 import { memorySection } from "./memory.js";
 import { receiptText } from "../receipt-lines.js";
 import {
@@ -12,6 +12,7 @@ import {
   modelKeyModal,
   noticeModal,
   readKeyModalMetadata,
+  switchToOwnKeyModal,
 } from "./modals.js";
 import { modelName } from "./model.js";
 import { homeSections } from "./sections.js";
@@ -333,12 +334,54 @@ it("shows the own-key mode as selected, and no prompt once a key is saved", () =
   expect(json(blocks)).not.toContain(HOME_ACTIONS.removeKey);
 });
 
-it("gives members the explanation without the switch or the keys", () => {
-  const { blocks } = view(state({ isAdmin: false, modelKeys: hostedKeys, aiMode }));
+it("gives members a short note on which AI is on and who changes it, without the switch or keys", () => {
+  const member = { isAdmin: false, modelKeys: hostedKeys, aiMode } as const;
+  const { blocks } = view(state(member));
   expect(switchOf(blocks)).toEqual([]);
-  expect(json(blocks)).toContain("*Right now:* Carl's AI (credits).");
+  const shown = json(blocks);
+  expect(shown).toContain(
+    "*Right now:* Carl's AI (credits). Each task costs what the AI costs us, plus 20%.\\nAn admin can change this.",
+  );
+  // The billing explainer is for the admins who can act on it.
+  expect(shown).not.toContain(" of credits land");
   expect(headers(blocks)).not.toContain("Model keys");
-  expect(json(blocks)).not.toContain("*Your keys*");
+  expect(shown).not.toContain("*Your keys*");
+  // Hosted Carl has no deployment of its own to speak of.
+  expect(shown).not.toContain("deployment");
+  expect(shown).toContain("Chosen by Carl. An admin can pick another.");
+  const own = json(view(state({ ...member, aiMode: { ...aiMode, mode: "own" } })).blocks);
+  expect(own).toContain(
+    "*Right now:* Your own key. Pay us $0 on top of your AI bill.\\nAn admin can change this.",
+  );
+});
+
+it("says a key saved on Carl's AI waits for the switch, and asks to switch after saving", () => {
+  const keys = {
+    ...hostedKeys,
+    providers: [{ provider: "anthropic", status: "stored" }, ...hostedKeys.providers.slice(1)],
+  } as const;
+  const credits = json(view(state({ modelKeys: keys, aiMode })).blocks);
+  expect(credits).toContain("*Anthropic:* saved, not in use until you switch to your own key");
+  const own = json(view(state({ modelKeys: keys, aiMode: { ...aiMode, mode: "own" } })).blocks);
+  expect(own).not.toContain("not in use");
+  // Self-host keys are always used.
+  expect(json(view(state()).blocks)).not.toContain("not in use");
+  expect(switchToOwnKeyModal()).toMatchObject({
+    callback_id: HOME_MODALS.switchToOwn,
+    blocks: [{ text: { text: "*Key saved.* Switch to your own key to use it?" } }],
+    submit: { text: "Switch to my key" },
+    close: { text: "Not now" },
+  });
+});
+
+it("names who chose the model in plain words", () => {
+  const hosted = { modelKeys: hostedKeys, aiMode } as const;
+  const shownFor = (source: "workspace" | "environment" | "default", home = hosted) =>
+    json(view(state({ ...home, model: { ...state().model, source } })).blocks);
+  expect(shownFor("environment")).toContain("Chosen by Carl. An admin can pick another.");
+  expect(shownFor("default")).toContain("Chosen by Carl for your key. An admin can pick another.");
+  expect(shownFor("workspace")).toContain("Chosen by a workspace admin in App Home.");
+  expect(shownFor("environment", {} as never)).toContain("From this deployment's configuration.");
 });
 
 it("puts a section, never a context line, under each hosted heading so spacing stays generous", () => {
@@ -428,6 +471,10 @@ it("writes an own-key receipt: your key, included server time, $0.00", () => {
     ].join("\n"),
   );
   expect(receiptText({ ...own, usedSandbox: false })).not.toContain("Server time");
+  // The provider bills the workspace by the token, so the receipt says how many.
+  const counted = receiptText({ ...own, tokens: { input: 12_340, output: 1_204 } });
+  expect(counted).toContain("Model: your key\nTokens: 12,340 in, 1,204 out\nServer time: included");
+  expect(receiptText({ ...receipt, tokens: { input: 1, output: 1 } })).not.toContain("Tokens");
   // Paid tools still cost something on a workspace's own key.
   const withTool = receiptText({ ...own, tools: microUsd(5_000), fee: microUsd(1_000) });
   expect(withTool).toContain("Paid tools: $0.005");

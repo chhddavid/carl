@@ -89,6 +89,9 @@ export const ledgerEntries = sqliteTable(
     spendKind: text("spend_kind", { enum: ["model", "sandbox", "tool"] }),
     idempotencyKey: text("idempotency_key").notNull(),
     priceTableVersion: text("price_table_version"),
+    // Settled model calls only: the tokens the provider reported, for own-key receipts.
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [

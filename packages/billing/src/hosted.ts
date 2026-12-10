@@ -17,6 +17,7 @@ import type {
   ReservationId,
   SpendKind,
   SpendRequest,
+  TokenCount,
 } from "@carl/core";
 import { applyFee } from "@carl/metering";
 import { closeReservation, newReservation } from "./reservations.js";
@@ -105,10 +106,11 @@ export class HostedBillingGate implements BillingGate {
     return true;
   }
 
-  settle(id: ReservationId, actual: MicroUsd): Promise<void> {
+  settle(id: ReservationId, actual: MicroUsd, tokens?: TokenCount): Promise<void> {
     return this.close(id, {
       kind: "settle",
       actual: this.withFee(actual),
+      tokens,
       onOverrun: (amount) => {
         this.options.logger.error("reservation_overrun", {
           reservationId: id,

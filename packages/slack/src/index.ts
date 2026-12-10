@@ -15,6 +15,7 @@ export {
   modelKeyModal,
   noticeModal,
   readKeyModalMetadata,
+  switchToOwnKeyModal,
 } from "./home/modals.js";
 export { MAX_HOME_FACTS } from "./home/memory.js";
 export { MAX_HOME_RECEIPTS } from "./home/receipts.js";

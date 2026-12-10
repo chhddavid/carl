@@ -5,7 +5,7 @@ import { ProviderBusyError, UpstreamError, ValidationError } from "../errors.js"
 import type { TaskDependencies, TaskInput } from "./task.js";
 import { cachedRequest, promptCache, threadSessionId } from "./prompt-cache.js";
 import { BusyRetry, isProviderBusy, sleep } from "./provider-busy.js";
-import { StoppedSpend } from "./stopped-spend.js";
+import { StoppedSpend, tokenCount } from "./stopped-spend.js";
 import { estimateInput, upstreamFields } from "./task-helpers.js";
 
 interface ToolLoopOptions<Result> {
@@ -171,7 +171,7 @@ export async function runToolLoop<Result>(
             });
           }
         }
-        await billing.settle(reservation.id, actual);
+        await billing.settle(reservation.id, actual, tokenCount(usage));
       }
     }
     signal.throwIfAborted();

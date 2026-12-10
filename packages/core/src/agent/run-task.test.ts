@@ -174,7 +174,7 @@ it("reserves before calling the model, batches deltas, and settles actual usage"
     },
   ]);
   expect(deps.billing.reserve).toHaveBeenCalledWith(expect.objectContaining({ maxCost: 30 }));
-  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10);
+  expect(deps.billing.settle).toHaveBeenCalledWith(id, 10, { input: 9, output: 4 });
   expect(reply.append).toHaveBeenCalledExactlyOnceWith("a".repeat(2_000));
   expect(reply.finish).toHaveBeenCalledWith("done");
   expect(deps.chat.setStatus.mock.calls).toEqual([
@@ -642,7 +642,11 @@ it.each(["pending", "unavailable", "reported"])(
         fallback: 10,
       });
     } else {
-      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(id, 10);
+      expect(deps.billing.settle).toHaveBeenCalledExactlyOnceWith(
+        id,
+        10,
+        ...(state === "reported" ? [{ input: 4, output: 2 }] : []),
+      );
       if (state === "reported")
         expect(deps.quote).toHaveBeenLastCalledWith(task.model, { usage: providerUsage });
       else expect(warn).toHaveBeenCalledWith("billing.stop_estimated", { taskId: task.id });

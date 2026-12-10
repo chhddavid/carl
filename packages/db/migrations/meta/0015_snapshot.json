@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c5f40384-8709-4a13-91c4-f14b99db7696",
+  "id": "9321b910-c57f-41ce-893b-ea29ab72fd56",
   "prevId": "a0f70d03-4d12-4d6a-83e5-489cbdfc50bc",
   "tables": {
     "analytics_clients": {
@@ -629,6 +629,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -1170,73 +1184,6 @@
         "subscriptions_org_id_orgs_id_fk": {
           "name": "subscriptions_org_id_orgs_id_fk",
           "tableFrom": "subscriptions",
-          "tableTo": "orgs",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "workspace_ai_settings": {
-      "name": "workspace_ai_settings",
-      "columns": {
-        "team_id": {
-          "name": "team_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "own_key": {
-          "name": "own_key",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "set_by": {
-          "name": "set_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "workspace_ai_settings_org_id": {
-          "name": "workspace_ai_settings_org_id",
-          "columns": [
-            "org_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "workspace_ai_settings_org_id_orgs_id_fk": {
-          "name": "workspace_ai_settings_org_id_orgs_id_fk",
-          "tableFrom": "workspace_ai_settings",
           "tableTo": "orgs",
           "columnsFrom": [
             "org_id"

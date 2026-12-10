@@ -52,8 +52,8 @@ function workspaceBilling(
       if (result.kind === "not_installed") throw new NotInstalledError();
       return result.reservation;
     },
-    async settle(id, actual) {
-      await (await workspace()).settle(id, actual);
+    async settle(id, actual, tokens) {
+      await (await workspace()).settle(id, actual, undefined, tokens);
     },
     async release(id) {
       await (await workspace()).release(id);

@@ -96,11 +96,14 @@ function groups(
   }));
 }
 
-const modelSource = {
-  workspace: "Chosen by a workspace admin in App Home.",
-  environment: "From this deployment's configuration.",
-  default: "The first model your own key can run. An admin can pick another.",
-} as const;
+/** Where the model came from. Hosted Carl has no deployment of its own to speak of. */
+function modelSource(source: ModelHome["source"], hosted: boolean) {
+  if (source === "workspace") return "Chosen by a workspace admin in App Home.";
+  if (source === "default") return "Chosen by Carl for your key. An admin can pick another.";
+  return hosted
+    ? "Chosen by Carl. An admin can pick another."
+    : "From this deployment's configuration.";
+}
 
 /** What the current model costs on Carl's AI, or which of the workspace's keys runs it. */
 function costLine(model: ModelHome, ownKeys: boolean) {
@@ -123,7 +126,12 @@ function costLine(model: ModelHome, ownKeys: boolean) {
  * `ownKeys` is true when models run on the workspace's own keys: self-host, or a hosted
  * workspace on its own key. Every block is a section so nothing sits tight.
  */
-export function modelSection(model: ModelHome, isAdmin: boolean, ownKeys: boolean): HomeSection {
+export function modelSection(
+  model: ModelHome,
+  isAdmin: boolean,
+  ownKeys: boolean,
+  hosted = false,
+): HomeSection {
   const { current, source, options } = model;
   const text = `*Default model:* ${escapeSlack(modelName(current))} · ${providerName[current.provider]}`;
   const selectable = isAdmin && options.length > 0;
@@ -146,6 +154,6 @@ export function modelSection(model: ModelHome, isAdmin: boolean, ownKeys: boolea
           }
         : undefined,
     ),
-    section([cost, modelSource[source]].filter(Boolean).join("\n")),
+    section([cost, modelSource(source, hosted)].filter(Boolean).join("\n")),
   ];
 }

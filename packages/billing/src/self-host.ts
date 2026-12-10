@@ -5,6 +5,7 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TokenCount,
 } from "@carl/core";
 import { closeReservation, newReservation } from "./reservations.js";
 import { WorkspaceSpend } from "./workspace-spend.js";
@@ -35,12 +36,13 @@ export class SelfHostBillingGate implements BillingGate {
     });
   }
 
-  settle(id: ReservationId, actual: MicroUsd): Promise<void> {
+  settle(id: ReservationId, actual: MicroUsd, tokens?: TokenCount): Promise<void> {
     const { ledger, workspaceId, logger } = this.options;
     return this.workspace.serial(() =>
       closeReservation(ledger, workspaceId, id, this.clock(), {
         kind: "settle",
         actual,
+        tokens,
         onOverrun: (amount) => {
           logger?.error("billing.overrun", { reservationId: id, overrunMicroUsd: amount });
         },
