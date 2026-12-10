@@ -151,9 +151,7 @@ function Catalog({ data }: { readonly data: Data }) {
       </ul>
       {admin && (
         <section className="card" aria-labelledby="custom-title">
-          <h2 id="custom-title" className="subhead">
-            Add any MCP server
-          </h2>
+          <h2 id="custom-title">Add any MCP server</h2>
           <p className="fine">
             Paste a public HTTPS MCP server URL. Carl asks a member to approve each tool call until
             an admin allows the tool.
@@ -165,6 +163,7 @@ function Catalog({ data }: { readonly data: Data }) {
             </label>
             <input
               id="custom-url"
+              className="field"
               name="target"
               type="url"
               required
@@ -226,9 +225,9 @@ export default function Connections({ loaderData, actionData }: Route.ComponentP
         </p>
       )}
       {data.workspaces.length > 1 && (
-        <form method="get" className="row">
+        <form method="get" className="row workspace-picker">
           <label htmlFor="team">Slack workspace</label>
-          <select id="team" name="team" defaultValue={data.team}>
+          <select id="team" name="team" className="field" defaultValue={data.team}>
             {data.workspaces.map(({ teamId, teamName }) => (
               <option key={teamId} value={teamId}>
                 {teamName}
