@@ -4,7 +4,9 @@ import {
   orgId,
   scheduleAction,
   schedulePrompt,
+  scheduleNotesLimit,
   scheduleRule,
+  scheduleWebhookBodyLimit,
   scheduleZone,
   workspaceId,
 } from "@carl/core";
@@ -44,8 +46,27 @@ export const scheduleRecord = storedDraft.extend({
   status: z.enum(["active", "paused", "done", "deleted"]),
   nextFireAt: z.int().nullable(),
   timerId: z.string().nullable(),
+  notes: z.string(),
+  /** Has a webhook URL. Only the secret's hash is stored. */
+  webhook: z.boolean(),
 });
 export type ScheduleRecord = z.infer<typeof scheduleRecord>;
+
+/** What started a run: its timer, `schedule run`, its webhook, or the test after `confirm`. */
+export const scheduleTrigger = z.enum(["timer", "manual", "webhook", "test"]);
+export type ScheduleTrigger = z.infer<typeof scheduleTrigger>;
+const historyOutcome = z.enum(["done", "waiting", "failed", "limited"]);
+/** A run's history fields: the settled cost of its task and a link to its thread. */
+const runReport = {
+  cost: z.int().nonnegative().optional(),
+  permalink: z
+    .url({ protocol: /^https$/ })
+    .nullable()
+    .optional(),
+};
+
+/** A schedule webhook URL's secret: 32 random bytes, base64url. */
+export const webhookSecret = z.base64url().length(43);
 
 export const scheduleOccurrence = z.object({ scheduleId, occurrence: z.int().nonnegative() });
 export type ScheduleOccurrence = z.infer<typeof scheduleOccurrence>;
@@ -59,8 +80,15 @@ export type ScheduleAnchor = z.infer<typeof scheduleAnchor>;
 export const scheduleFinish = scheduleAttempt.extend({
   outcome: z.enum(["queued", "done", "failed", "limited"]),
   pause: z.literal(true).optional(),
+  /** A done run that waits for its creator's approval. */
+  waiting: z.literal(true).optional(),
+  ...runReport,
 });
 export type ScheduleFinish = z.infer<typeof scheduleFinish>;
+
+/** A test run's outcome, for its schedule's history. */
+export const scheduleTestReport = scheduleRunKey.extend({ outcome: historyOutcome, ...runReport });
+export type ScheduleTestReport = z.infer<typeof scheduleTestReport>;
 
 export const scheduleChange = scheduleScope.extend({
   scheduleId,
@@ -69,3 +97,28 @@ export const scheduleChange = scheduleScope.extend({
   action: scheduleAction,
 });
 export type ScheduleChange = z.infer<typeof scheduleChange>;
+
+export const webhookChange = scheduleChange.extend({ action: z.enum(["create", "delete"]) });
+export type WebhookChange = z.infer<typeof webhookChange>;
+
+export const scheduleRunsRequest = scheduleList.extend({ scheduleId });
+export type ScheduleRunsRequest = z.infer<typeof scheduleRunsRequest>;
+
+export const scheduleNotes = scheduleLookup.extend({ notes: z.string().max(scheduleNotesLimit) });
+export type ScheduleNotes = z.infer<typeof scheduleNotes>;
+
+export const scheduleWebhookCall = scheduleLookup.extend({
+  secret: webhookSecret,
+  payload: z.string().max(scheduleWebhookBodyLimit),
+});
+export type ScheduleWebhookCall = z.infer<typeof scheduleWebhookCall>;
+
+/** One finished run, as `schedule runs` lists it. */
+export const scheduleHistoryRow = z.object({
+  occurrence: z.int(),
+  trigger: scheduleTrigger,
+  outcome: historyOutcome,
+  cost: z.int().nonnegative(),
+  permalink: z.string().nullable(),
+});
+export type ScheduleHistoryRow = z.infer<typeof scheduleHistoryRow>;

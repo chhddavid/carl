@@ -46,21 +46,29 @@ function checked(result: CommandResult, message: string): string {
   throw new ValidationError(validation ?? message);
 }
 
-export function codeWorkspace(sandbox: DurableObjectStub<CodeSandbox>): CodeWorkspace {
-  async function exec(input: Parameters<CodeSandbox["exec"]>[0], signal?: AbortSignal) {
-    if (!signal) return sandbox.exec(input);
-    const commandId = crypto.randomUUID();
-    const cancel = () => {
-      // The sandbox also has its own command deadline if the cancellation RPC fails.
-      void sandbox.cancelExec(commandId).catch(() => undefined);
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      return await withAbort(signal, () => sandbox.exec(input, commandId));
-    } finally {
-      signal.removeEventListener("abort", cancel);
-    }
+/** Runs one sandbox command, cancelling it in the container when `signal` aborts. */
+export async function sandboxExec(
+  sandbox: DurableObjectStub<CodeSandbox>,
+  input: Parameters<CodeSandbox["exec"]>[0],
+  signal?: AbortSignal,
+) {
+  if (!signal) return sandbox.exec(input);
+  const commandId = crypto.randomUUID();
+  const cancel = () => {
+    // The sandbox also has its own command deadline if the cancellation RPC fails.
+    void sandbox.cancelExec(commandId).catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await withAbort(signal, () => sandbox.exec(input, commandId));
+  } finally {
+    signal.removeEventListener("abort", cancel);
   }
+}
+
+export function codeWorkspace(sandbox: DurableObjectStub<CodeSandbox>): CodeWorkspace {
+  const exec = (input: Parameters<CodeSandbox["exec"]>[0], signal?: AbortSignal) =>
+    sandboxExec(sandbox, input, signal);
 
   return {
     async start() {

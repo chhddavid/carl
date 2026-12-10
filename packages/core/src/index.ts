@@ -1,6 +1,11 @@
 export * from "./agent/code-task.js";
 export * from "./agent/run-task.js";
+export * from "./analysis.js";
 export { graceNudge, planMessage } from "./agent/task-helpers.js";
+export {
+  WORKSPACE_INSTRUCTIONS_LIMIT,
+  withWorkspaceInstructions,
+} from "./agent/workspace-instructions.js";
 export * from "./billing.js";
 export * from "./chat.js";
 export * from "./code-host.js";
@@ -30,6 +35,7 @@ export { compactInput, searchDescription, searchWords, toolSearchText } from "./
 export * from "./sealed-envelope.js";
 export * from "./agent/mcp-task.js";
 export { readPage, resultHandle, taskResultLimit } from "./agent/task-results.js";
+export { scheduleNotesLimit, scheduleWebhookBodyLimit } from "./agent/schedule-tools.js";
 export type { ResultReadOptions, ResultStore } from "./agent/task-results.js";
 export type { CarlCommands } from "./agent/carl-tools.js";
 export { runApprovedCarlCall } from "./agent/carl-tools.js";
@@ -55,6 +61,6 @@ export {
   toolAccess,
 } from "./commands.js";
 export type { CarlToolName } from "./commands.js";
-export { deliverFiles, fileTools } from "./agent/file-tools.js";
-export { buildCsv, safeFilename } from "./files/csv.js";
+export { Attachments, deliverFiles, fileTools } from "./agent/file-tools.js";
+export { buildCsv, safeFilename, safeName } from "./files/csv.js";
 export { isProviderBusy, providerRetryAfterMs } from "./agent/provider-busy.js";

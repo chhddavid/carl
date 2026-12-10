@@ -17,6 +17,7 @@ import type {
   MemberId,
   OrgId,
   PendingCall,
+  ScheduledRun,
   SuspendedTask,
   TaskDependencies,
   TaskInput,
@@ -50,7 +51,10 @@ import type { Selection } from "./mcp/workspace.js";
 import { memoryCommand } from "./memory-commands.js";
 import { carlPaused, pausedMessage } from "./pause.js";
 import { scheduleCommand } from "./schedule-commands.js";
+import type { ScheduleLookup, ScheduleRecord, ScheduleTestReport } from "./schedule-records.js";
+import { meterRun, threadLink } from "./schedule-report.js";
 import { shortSlackPrompt } from "./slack-text.js";
+import { instructionsCommand } from "./instructions-commands.js";
 import { usageCommand } from "./usage-commands.js";
 import { TaskResults } from "./task-results.js";
 import { agentLogger, errorCode } from "./wiring/config.js";
@@ -86,6 +90,20 @@ function cardRef(row: ApprovalRow): ThreadRef {
   const { thread, card_channel: channel } = row;
   if (channel === null || channel === thread.channelId) return thread;
   return { workspaceId: thread.workspaceId, channelId: channel, threadTs: "" };
+}
+
+/** A scheduled run for the task. The run saves notes for its own schedule only. */
+function scheduledRun(
+  wiring: ThreadWiring,
+  { workspaceId, scheduleId }: ScheduleLookup,
+  run: Omit<ScheduledRun, "saveNotes">,
+): ScheduledRun {
+  return {
+    ...run,
+    saveNotes: async (notes) => {
+      await (await wiring.workspace()).saveScheduleNotes({ workspaceId, scheduleId, notes });
+    },
+  };
 }
 
 async function selectMcpTools({ mcp, deps }: ThreadWiring, request: Selection) {
@@ -164,8 +182,17 @@ export class ThreadAgent extends Agent<Env> {
               store: workspace,
               isAdmin: (member) => admins.isAdmin(member),
             });
+        const instructions =
+          command || usage
+            ? undefined
+            : await instructionsCommand(message, {
+                store: workspace,
+                isAdmin: (member) => admins.isAdmin(member),
+              });
         if (usage) {
           await replyPrivately(deps.chat, ref, userId, usage);
+        } else if (instructions) {
+          await chat.postMessage(ref, instructions);
         } else if (command) {
           if (!mcp) await deps.chat.postMessage(ref, mcpSetupRequired);
           else if (command === "help") await deps.chat.postMessage(ref, commandHelp);
@@ -181,12 +208,23 @@ export class ThreadAgent extends Agent<Env> {
             else await deps.chat.postMessage(ref, result.text);
           }
         } else {
+          const saved: ScheduleRecord[] = [];
+          const schedules = {
+            ...scheduleCommands(wiring, message),
+            testRun: (schedule: ScheduleRecord) => saved.push(schedule),
+          };
           const reply =
-            (await scheduleCommand(message, scheduleCommands(wiring, message))) ??
+            (await scheduleCommand(message, schedules)) ??
             (await memoryCommand(message, memory(message))) ??
             (await knowledgeCommand(message, knowledge(message)));
-          if (reply) await chat.postMessage(ref, reply);
-          else if (await this.admitted(wiring, ref, userId)) {
+          if (reply) {
+            await chat.postMessage(ref, reply);
+            // A test run is a task, so it is admitted like one: not while Carl is paused or
+            // the workspace has no active plan.
+            if (saved.length > 0 && (await this.admitted(wiring, ref, userId))) {
+              for (const schedule of saved) await this.testSchedule(schedule, ref, wiring);
+            }
+          } else if (await this.admitted(wiring, ref, userId)) {
             await this.whileRunning((signal) => this.executeTask({ ...input, signal }, wiring));
           }
         }
@@ -222,12 +260,16 @@ export class ThreadAgent extends Agent<Env> {
       if (run.kind === "skip") return;
 
       const attempt = { workspaceId, scheduleId, occurrence, attempt: run.attempt };
-      const { creator, channelId, prompt, orgId, connectionId } = run.schedule;
+      const { creator, channelId, prompt, orgId, connectionId, notes, rule } = run.schedule;
       const id = taskId.parse(`schedule:${scheduleId}:${String(occurrence)}`);
       let started = run.anchorTs !== null;
+      let cost: (() => number) | undefined;
       try {
-        const thread = await this.wireTask(this.env, workspaceId);
-        if ((thread.orgId ?? null) !== orgId) throw new NotInstalledError();
+        const wired = await this.wireTask(this.env, workspaceId);
+        if ((wired.orgId ?? null) !== orgId) throw new NotInstalledError();
+        const meter = meterRun(wired.deps.billing, id);
+        cost = meter.cost;
+        const thread = { ...wired, deps: { ...wired.deps, billing: meter.billing } };
         const { chat, model, maxOutputTokens } = thread;
         const actor = { memberId: creator, orgId: orgId ?? undefined };
         const route = connectionId ? { connectionIds: [connectionId], actor } : undefined;
@@ -265,12 +307,28 @@ export class ThreadAgent extends Agent<Env> {
           await workspace.recordScheduleAnchor({ ...attempt, anchorTs: threadTs });
         }
         const ref = { workspaceId, channelId, threadTs };
-        const input = { id, ref, memberId: creator, model, maxOutputTokens, prompt };
+        const schedule = scheduledRun(
+          thread,
+          { workspaceId, scheduleId },
+          {
+            notes,
+            testRun: false,
+            ...(run.payload === null
+              ? { noPayload: rule.kind === "webhook" }
+              : { payload: run.payload }),
+          },
+        );
+        const input = { id, ref, memberId: creator, model, maxOutputTokens, prompt, schedule };
         started = true;
         const result = await this.executeTask({ ...input, text: prompt }, thread, {
           route,
           scheduleId,
         });
+        const report = {
+          ...attempt,
+          cost: meter.cost(),
+          permalink: await threadLink(chat, ref, id),
+        };
         if (result.outcome === "limit") {
           try {
             await chat.postMessage(
@@ -278,11 +336,12 @@ export class ThreadAgent extends Agent<Env> {
               `Paused schedule ${scheduleId}: ${result.message}\nResume it with \`@carl schedule resume ${scheduleId}\` after adding credits.`,
             );
           } finally {
-            await workspace.finishScheduleRun({ ...attempt, outcome: "limited" });
+            await workspace.finishScheduleRun({ ...report, outcome: "limited" });
           }
         } else {
           // A run waiting for its creator's approval counts as finished.
-          await workspace.finishScheduleRun({ ...attempt, outcome: "done" });
+          const waiting = result.outcome === "waiting" ? { waiting: true as const } : {};
+          await workspace.finishScheduleRun({ ...report, outcome: "done", ...waiting });
         }
       } catch (error) {
         const logger = agentLogger();
@@ -297,6 +356,7 @@ export class ThreadAgent extends Agent<Env> {
           await workspace.finishScheduleRun({
             ...attempt,
             outcome: retry ? "queued" : "failed",
+            ...(cost && { cost: cost() }),
             ...(notInstalled && { pause: true }),
           });
         } catch (finishError) {
@@ -310,6 +370,78 @@ export class ThreadAgent extends Agent<Env> {
         if (retry) throw new UpstreamError("Scheduled task setup failed");
       }
     });
+  }
+
+  /**
+   * Runs a schedule `confirm` just saved, once, in the confirm thread and charged to its creator.
+   * Tools that change other systems are refused, and the run changes no schedule state.
+   */
+  private async testSchedule(schedule: ScheduleRecord, ref: ThreadRef, wiring: ThreadWiring) {
+    const { id: scheduleId, creator, prompt, connectionId, orgId, rule } = schedule;
+    const { chat, model, maxOutputTokens } = wiring;
+    if (wiring.coding && parseGitHubReference(prompt)) {
+      await chat.postMessage(
+        ref,
+        "Skipped the test run: coding runs push a branch and open a pull request.",
+      );
+      return;
+    }
+    await chat.postMessage(
+      ref,
+      `Test run of schedule ${scheduleId}. Carl blocks changes to other systems, so this shows what a run will post.`,
+    );
+    const { workspaceId } = ref;
+    const occurrence = Date.now();
+    const id = taskId.parse(`schedule:${scheduleId}:test:${String(occurrence)}`);
+    const meter = meterRun(wiring.deps.billing, id);
+    const thread = { ...wiring, deps: { ...wiring.deps, billing: meter.billing } };
+    const run = { notes: "", testRun: true, noPayload: rule.kind === "webhook" };
+    const input = {
+      id,
+      ref,
+      memberId: creator,
+      model,
+      maxOutputTokens,
+      prompt,
+      text: prompt,
+      schedule: scheduledRun(wiring, { workspaceId, scheduleId }, run),
+    };
+    const actor = { memberId: creator, orgId: orgId ?? undefined };
+    const route = connectionId ? { connectionIds: [connectionId], actor } : undefined;
+    let outcome: ScheduleTestReport["outcome"] = "failed";
+    try {
+      const result = await this.whileRunning((signal) =>
+        this.executeTask({ ...input, signal }, thread, { route, scheduleId }),
+      );
+      if (result.outcome === "limit") {
+        outcome = "limited";
+        await chat.postMessage(ref, `Test run stopped: ${result.message}`);
+      } else outcome = result.outcome;
+    } catch (error) {
+      agentLogger().error("schedule.test.failed", {
+        workspaceId,
+        taskId: id,
+        code: errorCode(error),
+      });
+    }
+    const permalink = await threadLink(chat, ref, id);
+    try {
+      const report = {
+        workspaceId,
+        scheduleId,
+        occurrence,
+        outcome,
+        cost: meter.cost(),
+        permalink,
+      };
+      await (await wiring.workspace()).recordScheduleTest(report);
+    } catch (error) {
+      agentLogger().warn("schedule.history.failed", {
+        workspaceId,
+        taskId: id,
+        code: errorCode(error),
+      });
+    }
   }
 
   /** Stops the run in progress. Returns false when nothing was running, such as a late stop. */
@@ -485,7 +617,16 @@ export class ThreadAgent extends Agent<Env> {
     result: string,
     wiring: ThreadWiring,
   ) {
-    const { trigger } = row;
+    const { trigger, schedule_id: scheduleId } = row;
+    // The stored messages already hold the schedule's notes; the tool to save new ones returns.
+    const schedule =
+      scheduleId === null
+        ? undefined
+        : scheduledRun(
+            wiring,
+            { workspaceId: row.thread.workspaceId, scheduleId },
+            { notes: "", testRun: false },
+          );
     const task: TaskInput = {
       id: row.task_id,
       ref: row.thread,
@@ -494,13 +635,14 @@ export class ThreadAgent extends Agent<Env> {
       maxOutputTokens: wiring.maxOutputTokens,
       resume: { state, result },
       ...(trigger ? { trigger, commands: carlCommands(trigger, wiring) } : {}),
+      ...(schedule && { schedule }),
     };
     const context = {
       task,
       orgId: row.org_id ?? undefined,
       scheduleId: row.schedule_id ?? undefined,
     };
-    const deps = { ...wiring.deps, approvals: this.approvalsFor(context, wiring) };
+    const deps = this.taskDeps(wiring, this.approvalsFor(context, wiring));
     const outcome = await this.whileRunning(async (signal) => {
       const { mcp } = state;
       if (state.kind === "mcp" && mcp) {
@@ -519,6 +661,16 @@ export class ThreadAgent extends Agent<Env> {
       return runTask({ ...task, signal }, deps);
     });
     await this.sendReceipt(task, outcome, wiring);
+  }
+
+  /** A task's dependencies: the thread's wiring, its approvals (none for a test run) and this thread's sandbox. */
+  private taskDeps(wiring: ThreadWiring, approvals?: ApprovalRequester): TaskDependencies {
+    const analysis = wiring.analysis?.(this.name);
+    return {
+      ...wiring.deps,
+      ...(approvals ? { approvals } : {}),
+      ...(analysis ? { analysis } : {}),
+    };
   }
 
   private approvalsFor(context: ApprovalContext, wiring: ThreadWiring): ApprovalRequester {
@@ -677,7 +829,8 @@ export class ThreadAgent extends Agent<Env> {
     const trigger = task.trigger && (await this.withViewedChannel(task.trigger));
     const routed = trigger ? { ...task, trigger } : task;
     const approvals = this.approvalsFor({ task: routed, orgId, scheduleId }, wiring);
-    const deps = { ...wiring.deps, approvals };
+    // A test run never waits: the calls it would wait on are refused.
+    const deps = this.taskDeps(wiring, task.schedule?.testRun ? undefined : approvals);
     if (mcp && (route || (!reference && task.prompt === undefined))) {
       const actor = route?.actor ?? { memberId: task.memberId, orgId };
       const selected = await selectMcpTools(wiring, {

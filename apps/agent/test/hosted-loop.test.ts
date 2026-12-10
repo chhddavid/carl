@@ -1,6 +1,6 @@
 import { D1LedgerRepository, HostedAccess } from "@carl/billing";
 import { createLogger, memberId, microUsd, orgId, taskId, usd, workspaceId } from "@carl/core";
-import type { ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
+import type { AnalysisSandbox, ChangedFile, CodeWorkspace, OrgId, WorkspaceId } from "@carl/core";
 import { D1GitHubInstallations } from "@carl/github";
 import { D1SlackInstallations, importTokenKey } from "@carl/slack";
 import { FakeLanguageModel, seedActivePlan, signSlackRequest, slackMention } from "@carl/testing";
@@ -27,6 +27,7 @@ import { wireCoding } from "../src/wiring/coding.js";
 import { agentConfig } from "../src/wiring/config.js";
 import { wireThread } from "../src/wiring/thread.js";
 import { WorkspaceLedger } from "../src/workspace-ledger.js";
+import { slackFileUpload } from "./fixtures/slack-file-upload.js";
 
 function hostedDb() {
   if (!env.DB) throw new Error("Expected a hosted D1 binding");
@@ -1210,6 +1211,136 @@ it("refuses MCP connection IDs from a different hosted org", async () => {
   ).resolves.toMatchObject({ code: "not_found" });
 });
 
+function analysisModel() {
+  const usage = {
+    inputTokens: { total: 9, noCache: 9, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 4, text: 4, reasoning: undefined },
+  };
+  const input = JSON.stringify({ code: "import pandas as pd\nprint('ok')" });
+  const steps = [
+    [
+      { type: "tool-call" as const, toolCallId: "py", toolName: "run_python", input },
+      {
+        type: "finish" as const,
+        finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+        usage,
+      },
+    ],
+    [
+      { type: "text-start" as const, id: "text" },
+      { type: "text-delta" as const, id: "text", delta: "Revenue rose 12%. Chart attached." },
+      { type: "text-end" as const, id: "text" },
+      { type: "finish" as const, finishReason: { unified: "stop" as const, raw: "stop" }, usage },
+    ],
+  ];
+  return new FakeLanguageModel({
+    doStream: () => {
+      const chunks = steps.shift();
+      if (!chunks) throw new Error("Unexpected extra model step");
+      return Promise.resolve({
+        stream: simulateReadableStream({
+          chunks: [{ type: "stream-start" as const, warnings: [] }, ...chunks],
+        }),
+      });
+    },
+  });
+}
+
+it("runs Python in the thread's sandbox, charges its time and uploads the chart", async () => {
+  const team = workspaceId.parse("T_analysis");
+  const org = orgId.parse("analysis-org");
+  if (env.DB) await seed(team, org, 100_000);
+  const chart = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const sandbox = {
+    run: vi.fn<AnalysisSandbox["run"]>().mockResolvedValue({
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+      truncated: false,
+      files: [{ name: "revenue.png", bytes: chart }],
+      skipped: [],
+    }),
+    dispose: vi.fn<AnalysisSandbox["dispose"]>().mockResolvedValue(undefined),
+  };
+  const sandboxThreads: string[] = [];
+  const model = analysisModel();
+  const { handlers, upload, complete } = slackFileUpload();
+  network.use(...handlers);
+
+  const eventId = "Ev_analysis";
+  const send = await ingest(team, eventId);
+  const job = messageJob.parse(send.mock.calls[0]?.[0]);
+  const thread = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await runInDurableObject(thread, (agent) => {
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (bindings, teamId) =>
+        wireThread(bindings, teamId, {
+          models: { resolve: (_workspace, spec) => Promise.resolve({ model, spec }) },
+          analysis: (name) => {
+            sandboxThreads.push(name);
+            return sandbox;
+          },
+        })) satisfies typeof wireThread,
+    });
+  });
+  await deliver(job, eventId);
+
+  expect(sandboxThreads).toEqual([threadAgentName(job.message)]);
+  expect(sandbox.run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ taskId: eventId, timeoutSec: 60, inputs: [] }),
+    expect.any(AbortSignal),
+  );
+  expect(sandbox.dispose).toHaveBeenCalledOnce();
+  expect(upload).toHaveBeenCalledExactlyOnceWith(chart, "application/octet-stream");
+  expect(complete.mock.calls[0]?.[0].get("thread_ts")).toBe(ts);
+  const stop = requests.find(({ method }) => method === "chat.stopStream");
+  expect(stop?.body.get("markdown_text")).toBe("Revenue rose 12%. Chart attached.");
+  if (env.DB) {
+    const sandboxEntries = (await ledger.entries(org, {})).filter(
+      (entry) => "spendKind" in entry && entry.spendKind === "sandbox",
+    );
+    expect(sandboxEntries.map(({ kind }) => kind)).toEqual(["reserve", "settle"]);
+    expect(sandboxEntries[0]).toMatchObject({ taskId: eventId, memberId: member });
+  }
+});
+
+it("restarts the sandbox container when a command needs the other network mode", async () => {
+  if (!env.CODE_SANDBOX) throw new Error("Expected the sandbox binding");
+  const stub = env.CODE_SANDBOX.getByName("network-mode");
+  await runInDurableObject(stub, async (sandbox, state) => {
+    const container = {
+      running: false,
+      images: { coding: "carl-coding" },
+      start: vi.fn((options: { enableInternet: boolean }) => {
+        container.running = true;
+        return options;
+      }),
+      destroy: vi.fn(() => {
+        container.running = false;
+        return Promise.resolve();
+      }),
+      setInactivityTimeout: vi.fn(() => Promise.resolve()),
+    };
+    Object.defineProperty(sandbox, "container", { get: () => container });
+
+    await sandbox.start({ internet: false });
+    await sandbox.start({ internet: false });
+    expect(container.start).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: false }),
+    );
+    expect(await state.storage.get("internet")).toBe(false);
+
+    // Coding commands default to internet access, so the offline container is replaced.
+    await sandbox.start();
+    expect(container.destroy).toHaveBeenCalledOnce();
+    expect(container.start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enableInternet: true }),
+    );
+    expect(await state.storage.get("internet")).toBe(true);
+  });
+});
+
 const planMessageText =
   "Carl needs an active plan before it can take new tasks. Start the plan at https://carl.example.test/app";
 
@@ -1372,9 +1503,9 @@ hostedIt(
     await seed(team, org);
     await hostedDb()
       .prepare(
-        "INSERT INTO org_ai_settings (org_id, own_key, set_by, updated_at) VALUES (?, 1, ?, 0)",
+        "INSERT INTO workspace_ai_settings (team_id, org_id, own_key, set_by, updated_at) VALUES (?, ?, 1, ?, 0)",
       )
-      .bind(org, member)
+      .bind(team, org, member)
       .run();
     const before = await ledger.entries(org, {});
     ownCalls = 0;
@@ -1396,7 +1527,7 @@ hostedIt("caps a workspace on its own key at a day's coding jobs", async () => {
   const team = workspaceId.parse("T_own_cap");
   const org = orgId.parse("own-cap");
   await seed(team, org, 0);
-  await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+  await new HostedAccess(hostedDb()).setOwnKey(org, team, true, member, 0);
   const { deps } = await wireThread(env, team);
   const job = (id: string) => ({
     workspaceId: team,
@@ -1479,7 +1610,7 @@ hostedIt(
       private_metadata: "|own",
     });
     const access = new HostedAccess(hostedDb());
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
 
     // A typo is caught by the provider before anything is saved or switched.
     const typo = await interact(
@@ -1492,40 +1623,40 @@ hostedIt(
         key: "That key didn't work. Check it in the Anthropic console and paste it again.",
       },
     });
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
 
     // A working key saves and switches in one step.
     const saved = await interact(team, keySubmission("|own", ownKey, "anthropic"));
     expect(await saved.text()).toBe("");
     expect(checked).toEqual(["anthropic", "anthropic"]);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
 
     // A member who is not an admin changes nothing.
     expect((await switchTo("credits", memberId.parse("U_plain"))).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     expect((await switchTo("credits")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     // On Carl's AI a newly saved key does nothing yet, so Carl asks whether to switch to it.
     const replaced = await interact(team, keySubmission("anthropic", ownKey));
     expect(await replaced.json()).toMatchObject({
       response_action: "update",
       view: { callback_id: "home:switch-own:submit", submit: { text: "Switch to my key" } },
     });
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     const confirmed = await interact(team, {
       type: "view_submission",
       view: { callback_id: "home:switch-own:submit", private_metadata: "", state: { values: {} } },
     });
     expect(await confirmed.text()).toBe("");
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
     // On its own key a replaced key is used at once: no question.
     const onOwn = await interact(team, keySubmission("anthropic", ownKey));
     expect(await onOwn.text()).toBe("");
     expect((await switchTo("credits")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(false);
+    expect(await access.ownKey(org, team)).toBe(false);
     // With a key saved, the switch just works.
     expect((await switchTo("own")).status).toBe(200);
-    expect(await access.ownKey(org)).toBe(true);
+    expect(await access.ownKey(org, team)).toBe(true);
   },
 );
 
@@ -1699,7 +1830,7 @@ hostedIt(
     await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
       request: { maxCost: 1_100 },
     });
-    await access.setOwnKey(org, true, member, Date.now());
+    await access.setOwnKey(org, team, true, member, Date.now());
     await expect(credits.deps.billing.reserve(hold("snap-credits-1"))).resolves.toMatchObject({
       request: { maxCost: 1_100 },
     });
@@ -1713,7 +1844,7 @@ hostedIt(
       input: { provider: "anthropic", key: `sk-ant-${"s".repeat(30)}` },
     });
     const own = await wireThread(env, team);
-    await access.setOwnKey(org, false, member, Date.now());
+    await access.setOwnKey(org, team, false, member, Date.now());
     await expect(own.deps.billing.reserve(hold("snap-own-1"))).resolves.toMatchObject({
       request: { maxCost: 0 },
     });
@@ -1731,7 +1862,7 @@ hostedIt(
     const team = workspaceId.parse("T_own_unpaid");
     const org = orgId.parse("own-unpaid");
     await seed(team, org, 5_000, false, 0);
-    await new HostedAccess(hostedDb()).setOwnKey(org, true, member, 0);
+    await new HostedAccess(hostedDb()).setOwnKey(org, team, true, member, 0);
     const workspace = await getAgentByName(env.WORKSPACE_AGENT, team);
     await workspace.saveModelKey({
       workspaceId: team,

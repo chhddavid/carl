@@ -1,15 +1,15 @@
 import { PLAN_INCLUDED_CREDITS } from "@carl/config";
-import type { MemberId, OrgId } from "@carl/core";
+import type { MemberId, OrgId, WorkspaceId } from "@carl/core";
 import { createDb, subscriptions } from "@carl/db";
 import { eq } from "drizzle-orm";
 import { D1LedgerRepository } from "./d1-ledger.js";
-import { ownKeyEnabled, setOwnKey } from "./own-key.js";
+import { orgRunsOnOwnKey, ownKeyEnabled, setOwnKey } from "./own-key.js";
 import { planStatus } from "./plan-status.js";
 import type { PlanStatus } from "./plan-status.js";
 
 const PAID_STATUSES: readonly string[] = ["active", "trialing"];
 
-/** What the agent asks D1 about an organization: its plan and whether it runs on its own key. */
+/** What the agent asks D1: the organization's plan and whether a workspace runs on its own key. */
 export class HostedAccess {
   private readonly db: ReturnType<typeof createDb>;
   private readonly ledger: D1LedgerRepository;
@@ -23,18 +23,25 @@ export class HostedAccess {
     return planStatus(this.db, org);
   }
 
-  ownKey(org: OrgId): Promise<boolean> {
-    return ownKeyEnabled(this.db, org);
+  ownKey(org: OrgId, workspace: WorkspaceId): Promise<boolean> {
+    return ownKeyEnabled(this.db, org, workspace);
   }
 
   /**
-   * Switching to credits in a cycle whose invoice was paid on the workspace's own key grants that
+   * The switch is per workspace: one workspace's admins never move another workspace of the org.
+   * A workspace moving to credits in a cycle whose invoice was paid on own key grants that
    * cycle's included credits, once per subscription and period: flipping back and forth never
    * grants twice, and a period whose invoice has not been processed yet is left to that invoice.
    */
-  async setOwnKey(org: OrgId, ownKey: boolean, setBy: MemberId, now: number): Promise<void> {
-    await setOwnKey(this.db, org, ownKey, setBy, now);
-    if (!ownKey) await this.grantCycle(org, now);
+  async setOwnKey(
+    org: OrgId,
+    workspace: WorkspaceId,
+    ownKey: boolean,
+    setBy: MemberId,
+    now: number,
+  ): Promise<void> {
+    await setOwnKey(this.db, org, workspace, ownKey, setBy, now);
+    if (!(await orgRunsOnOwnKey(this.db, org))) await this.grantCycle(org, now);
   }
 
   private async grantCycle(org: OrgId, now: number): Promise<void> {

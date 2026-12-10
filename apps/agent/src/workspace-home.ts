@@ -9,7 +9,7 @@ import type { McpCrypto } from "./mcp/crypto.js";
 import { modelChoices, ownKeyDefault, sameModel } from "./model-choices.js";
 import { errorCode } from "./wiring/config.js";
 import type { WorkspaceMemory } from "./workspace-memory.js";
-import { keyProvider, modelKeyInput } from "./workspace-settings.js";
+import { keyProvider, modelKeyInput, workspaceInstructionsInput } from "./workspace-settings.js";
 import type { WorkspaceSettings } from "./workspace-settings.js";
 
 const providers = keyProvider.options;
@@ -39,6 +39,12 @@ export const memoryDeletion = z.object({
   id: z.int().positive(),
 });
 
+export const instructionsChange = z.object({
+  workspaceId,
+  setBy: memberId,
+  text: workspaceInstructionsInput,
+});
+
 export const aiModeChange = z.object({
   workspaceId,
   setBy: memberId,
@@ -64,7 +70,7 @@ interface HomeServices {
   /** Hosted only: the web app's Connections page for this workspace. */
   readonly connectionsUrl?: string | undefined;
   readonly currentOrg: () => Promise<OrgId | undefined>;
-  /** Hosted only: the organization's own-key switch. */
+  /** Hosted only: the workspace's own-key switch. */
   readonly access?: HostedAccess | undefined;
   /** Hosted only: coding server jobs a day on the workspace's own key. */
   readonly sandboxDailyCap?: number | undefined;
@@ -126,7 +132,11 @@ export class WorkspaceHome {
 
   private async isOwnKey(org: OrgId | undefined) {
     const { access } = this.services;
-    return org !== undefined && access !== undefined && (await access.ownKey(org));
+    return (
+      org !== undefined &&
+      access !== undefined &&
+      (await access.ownKey(org, this.services.workspace))
+    );
   }
 
   /**
@@ -149,11 +159,16 @@ export class WorkspaceHome {
   }
 
   /**
-   * For thread wiring only: the model to use, saved keys decrypted and whether the workspace is
-   * on its own key. Keys are decrypted only for self-host and for a hosted workspace on its own
-   * key; in credits mode they stay sealed.
+   * For thread wiring only: the model to use, saved keys decrypted, whether the workspace is on
+   * its own key, and the workspace instructions. Keys are decrypted only for self-host and for a
+   * hosted workspace on its own key; in credits mode they stay sealed.
    */
-  async threadModel(): Promise<{ model: ModelSpec | undefined; keys: ModelKeys; ownKey: boolean }> {
+  async threadModel(): Promise<{
+    model: ModelSpec | undefined;
+    keys: ModelKeys;
+    ownKey: boolean;
+    instructions: string | undefined;
+  }> {
     const { crypto, settings, workspace, logger, hosted } = this.services;
     const ownKey = hosted && (await this.isOwnKey(await this.services.currentOrg()));
     const keys: ModelKeys = {};
@@ -167,7 +182,8 @@ export class WorkspaceHome {
       }
     }
     const { current, source } = this.model(ownKey);
-    return { model: source === "environment" ? undefined : current, keys, ownKey };
+    const model = source === "environment" ? undefined : current;
+    return { model, keys, ownKey, instructions: settings.instructions() };
   }
 
   async state(member: MemberId, isAdmin: boolean, spend: HomeState["spend"]): Promise<HomeState> {
@@ -194,6 +210,7 @@ export class WorkspaceHome {
       ...(access && sandboxDailyCap !== undefined
         ? { aiMode: { mode: ownKey ? ("own" as const) : ("credits" as const), sandboxDailyCap } }
         : {}),
+      instructions: this.services.settings.instructions(),
       connections: {
         mcp: connections(org, member, isAdmin),
         github,
@@ -226,6 +243,19 @@ export class WorkspaceHome {
     return true;
   }
 
+  instructions() {
+    return this.services.settings.instructions();
+  }
+
+  /** Saves or clears the workspace instructions. Callers check the actor is an admin. */
+  setInstructions({ text, setBy }: z.output<typeof instructionsChange>) {
+    this.services.settings.setInstructions(text, setBy, Date.now());
+    this.services.logger.info("settings.instructions_changed", {
+      memberId: setBy,
+      characters: text.length,
+    });
+  }
+
   /**
    * Removes a saved key. A hosted workspace on its own key keeps its last key: it switches to
    * Carl's AI first, so credits are never spent without an admin choosing it.
@@ -242,20 +272,20 @@ export class WorkspaceHome {
     return true;
   }
 
-  /** Hosted only: which AI the organization runs on. Undefined on self-host. */
+  /** Hosted only: which AI this workspace runs on. Undefined on self-host. */
   async aiMode(): Promise<"credits" | "own" | undefined> {
     if (!this.services.access) return undefined;
     return (await this.isOwnKey(await this.services.currentOrg())) ? "own" : "credits";
   }
 
-  /** Switches the organization between Carl's credits and its own key. Admins only. */
+  /** Switches this workspace between Carl's credits and its own key. Admins only. */
   async setAiMode({ mode, setBy }: z.output<typeof aiModeChange>): Promise<AiModeResult> {
     const { access, currentOrg, logger } = this.services;
     const org = await currentOrg();
     if (!access || !org) return { kind: "unavailable" };
     // Own-key mode with no key saved would leave the workspace unable to run anything.
     if (mode === "own" && !this.hasStoredKey()) return { kind: "no_key" };
-    await access.setOwnKey(org, mode === "own", setBy, Date.now());
+    await access.setOwnKey(org, this.services.workspace, mode === "own", setBy, Date.now());
     logger.info("settings.ai_mode_changed", { memberId: setBy, mode });
     return { kind: "saved" };
   }

@@ -275,17 +275,24 @@ export const subscriptions = sqliteTable(
   (table) => [index("subscriptions_org_id").on(table.orgId)],
 );
 
-// Whether an organization's workspaces run on their own AI key instead of Carl's credits. No
-// row means credits. On their own key no included credits are granted and model calls and
-// coding server time are not charged. Read by the agent and by the plan webhook.
-export const orgAiSettings = sqliteTable("org_ai_settings", {
-  orgId: text("org_id")
-    .primaryKey()
-    .references(() => orgs.id),
-  ownKey: integer("own_key", { mode: "boolean" }).notNull(),
-  setBy: text("set_by").notNull(),
-  updatedAt: integer("updated_at").notNull(),
-});
+// Whether a workspace runs on its own AI key instead of Carl's credits. Keys are saved per
+// workspace and its own admins choose, so one workspace never switches another. No row, or a row
+// made for another organization (the workspace was relinked), means credits. Model calls and
+// coding server time on its own key are not charged; the plan webhook grants no included credits
+// only when every workspace of the organization runs on its own key.
+export const workspaceAiSettings = sqliteTable(
+  "workspace_ai_settings",
+  {
+    teamId: text("team_id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ownKey: integer("own_key", { mode: "boolean" }).notNull(),
+    setBy: text("set_by").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("workspace_ai_settings_org_id").on(table.orgId)],
+);
 
 // Hosted Google Analytics. Each server-verified conversion is sent once, keyed by what it counts
 // (`sign_up:<user>`, `add_to_slack:<team>`, `purchase:<payment>`).

@@ -4,7 +4,7 @@
 //   STRIPE_E2E_KEY=sk_test_... STRIPE_E2E_PRICE_ID=price_... STRIPE_E2E_CREDITS_KEY=sk_test_... \
 //     pnpm --filter @carl/billing exec vitest run test/stripe-e2e.test.ts --coverage.enabled=false
 import { PLAN_INCLUDED_CREDITS, PLAN_PRICE } from "@carl/config";
-import { memberId, orgId, usd } from "@carl/core";
+import { memberId, orgId, usd, workspaceId } from "@carl/core";
 import type { OrgId } from "@carl/core";
 import { createDb } from "@carl/db";
 import { signStripeWebhook } from "@carl/testing";
@@ -25,6 +25,9 @@ import {
   handleStripeWebhook,
   planStatus,
 } from "../src/index.js";
+
+/** The workspace whose admins flip the own-key switch for `org` in these tests. */
+const teamOf = (org: OrgId) => workspaceId.parse(`T_${org}`);
 
 const key = env.STRIPE_E2E_KEY;
 const PRICE = env.STRIPE_E2E_PRICE_ID;
@@ -326,14 +329,14 @@ e2e(
     const admin = memberId.parse("e2e-admin");
     await invoicePaid((await subscribe(org, customer)).invoiceId);
     expect(await buckets(org)).toEqual([included, 0]);
-    await access.setOwnKey(org, true, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), true, admin, Date.now());
     await advance(clock.id, 32);
     await invoicePaid(await cycleInvoice(customer));
     expect(await buckets(org)).toEqual([0, 0]);
-    await access.setOwnKey(org, false, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), false, admin, Date.now());
     expect(await buckets(org)).toEqual([included, 0]);
-    await access.setOwnKey(org, true, admin, Date.now());
-    await access.setOwnKey(org, false, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), true, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), false, admin, Date.now());
     expect(await buckets(org)).toEqual([included, 0]);
   },
   TIMEOUT,
@@ -380,7 +383,13 @@ e2e(
   "on own key a double checkout keeps the oldest subscription and refunds the other, in either order",
   async () => {
     const { org, customer } = await person("ownkey-double");
-    await new HostedAccess(env.DB).setOwnKey(org, true, memberId.parse("e2e-admin"), Date.now());
+    await new HostedAccess(env.DB).setOwnKey(
+      org,
+      teamOf(org),
+      true,
+      memberId.parse("e2e-admin"),
+      Date.now(),
+    );
     const older = await subscribe(org, customer);
     await sleep(1_100);
     const newer = await subscribe(org, customer);
@@ -421,8 +430,8 @@ e2e(
       stamp("customer.subscription.updated"),
       await stripe.subscriptions.retrieve(id),
     );
-    await access.setOwnKey(org, true, admin, Date.now());
-    await access.setOwnKey(org, false, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), true, admin, Date.now());
+    await access.setOwnKey(org, teamOf(org), false, admin, Date.now());
     expect(await buckets(org)).toEqual([included, 0]);
     await invoicePaid(await cycleInvoice(customer));
     expect(await buckets(org)).toEqual([included, 0]);

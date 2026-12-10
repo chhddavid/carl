@@ -34,6 +34,9 @@ export interface CarlCommands {
     id: string;
     action: "run" | "pause" | "resume" | "delete";
   }): Promise<string>;
+  listScheduleRuns(input: { id: string }): Promise<string>;
+  /** Sends a new webhook URL to the member privately; the result never contains it. */
+  scheduleWebhook(input: { id: string; action: "create" | "delete" }): Promise<string>;
   remember(input: { fact: string }): Promise<string>;
   listMemory(): Promise<string>;
   editMemory(input: { id: number; fact: string }): Promise<string>;
@@ -66,6 +69,8 @@ const inputs = {
   create_schedule: z.object({ request: z.string().min(1).max(4_000) }),
   list_schedules: none,
   manage_schedule: z.object({ id: scheduleId, action: scheduleAction }),
+  list_schedule_runs: z.object({ id: scheduleId }),
+  schedule_webhook: z.object({ id: scheduleId, action: z.enum(["create", "delete"]) }),
   remember: z.object({ fact }),
   list_memory: none,
   change_memory: z.object({ id: factId, action: memoryAction, fact: fact.optional() }),
@@ -76,9 +81,11 @@ const descriptions: Record<CarlToolName, string> = {
   list_connections: `List connections and IDs. ${same(commandUsage.connections)}`,
   manage_connection: `${same(commandUsage.manageConnection)} A member approves disconnect first.`,
   set_tool_access: same(commandUsage.toolAccess),
-  create_schedule: `Draft a reminder or recurring task in the member's words, such as \`${commandUsage.reminder}\` or \`${commandUsage.recurring}\`. The member confirms the draft.`,
+  create_schedule: `Draft a reminder or recurring task in the member's words, such as \`${commandUsage.reminder}\`, \`${commandUsage.recurring}\` or \`on webhook <task>\`. The member confirms the draft.`,
   list_schedules: `List schedules and IDs. ${same(commandUsage.schedules)}`,
   manage_schedule: `${same(commandUsage.manageSchedule)} A member approves delete first.`,
+  list_schedule_runs: same(commandUsage.scheduleRuns),
+  schedule_webhook: `${same(commandUsage.scheduleWebhook)} Create also replaces the URL. A member approves delete first.`,
   remember: `Save a fact for this conversation. ${same(commandUsage.remember)}`,
   list_memory: `List saved facts and IDs. ${same(commandUsage.memory)}`,
   change_memory: `Same as \`${commandUsage.editMemory}\` or \`${commandUsage.deleteMemory}\`. A member approves delete first.`,
@@ -103,6 +110,10 @@ function runCarlTool(commands: CarlCommands, name: CarlToolName, input: unknown)
       return commands.listSchedules();
     case "manage_schedule":
       return commands.manageSchedule(inputs.manage_schedule.parse(input));
+    case "list_schedule_runs":
+      return commands.listScheduleRuns(inputs.list_schedule_runs.parse(input));
+    case "schedule_webhook":
+      return commands.scheduleWebhook(inputs.schedule_webhook.parse(input));
     case "remember":
       return commands.remember(inputs.remember.parse(input));
     case "list_memory":
@@ -157,6 +168,8 @@ export function carlTools(commands: CarlCommands, gate: ToolGate) {
     create_schedule: gated("create_schedule", inputs.create_schedule),
     list_schedules: gated("list_schedules", inputs.list_schedules),
     manage_schedule: gated("manage_schedule", inputs.manage_schedule),
+    list_schedule_runs: gated("list_schedule_runs", inputs.list_schedule_runs),
+    schedule_webhook: gated("schedule_webhook", inputs.schedule_webhook),
     remember: gated("remember", inputs.remember),
     list_memory: gated("list_memory", inputs.list_memory),
     change_memory: gated("change_memory", inputs.change_memory),

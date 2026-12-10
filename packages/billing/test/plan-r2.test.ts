@@ -1,5 +1,5 @@
 import { PLAN_INCLUDED_CREDITS } from "@carl/config";
-import { memberId, orgId, usd } from "@carl/core";
+import { memberId, orgId, usd, workspaceId } from "@carl/core";
 import type { OrgId } from "@carl/core";
 import { createDb } from "@carl/db";
 import {
@@ -19,6 +19,9 @@ import {
   handleStripeWebhook,
   planStatus,
 } from "../src/index.js";
+
+/** The workspace whose admins flip the own-key switch for `org` in these tests. */
+const teamOf = (org: OrgId) => workspaceId.parse(`T_${org}`);
 
 // Round 2 of the billing bug hunt: once-per-period grants, one plan per workspace, Carl's own
 // refunds, partial refunds and won disputes.
@@ -118,8 +121,8 @@ it("A: flipping the AI mode before the renewal invoice is paid never grants a se
       { eventId: "e2", created: 2 },
     ),
   );
-  await access.setOwnKey(org, true, admin, NOW);
-  await access.setOwnKey(org, false, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), true, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), false, admin, NOW);
   expect(await buckets(org)).toEqual([included, 0]);
   stripeKnows({ sub_a: stripeSubscription({ id: "sub_a", customerId: customer, periodEnd: p2 }) });
   await deliver(paid("r2a", "in_2", "sub_a", "subscription_cycle"));
@@ -133,14 +136,14 @@ it("A: a period's $39 is granted once across the invoice and the mid-cycle switc
   const p1 = NOW / 1000 + 5 * day;
   const sub = stripeSubscription({ id: "sub_once", customerId: customer, periodEnd: p1 });
   stripeKnows({ sub_once: sub });
-  await access.setOwnKey(org, true, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), true, admin, NOW);
   // The first invoice is paid on the own key: nothing lands.
   await deliver(paid("r2a-once", "in_o1", "sub_once"));
   expect(await buckets(org)).toEqual([0, 0]);
   // Switching to credits grants this period's $39 once.
-  await access.setOwnKey(org, false, admin, NOW);
-  await access.setOwnKey(org, true, admin, NOW);
-  await access.setOwnKey(org, false, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), false, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), true, admin, NOW);
+  await access.setOwnKey(org, teamOf(org), false, admin, NOW);
   expect(await buckets(org)).toEqual([included, 0]);
   // A redelivered invoice changes nothing.
   await deliver(paid("r2a-once", "in_o1", "sub_once"));
@@ -159,7 +162,7 @@ it("A: a period's $39 is granted once across the invoice and the mid-cycle switc
 
 it("B: on own key a double checkout keeps the oldest subscription, cancels and refunds the other, grants nothing", async () => {
   const { org, customer } = await seed("r2b");
-  await new HostedAccess(env.DB).setOwnKey(org, true, memberId.parse("admin"), NOW);
+  await new HostedAccess(env.DB).setOwnKey(org, teamOf(org), true, memberId.parse("admin"), NOW);
   const cancel = vi.spyOn(stripe.subscriptions, "cancel").mockResolvedValue({} as never);
   const refund = vi.spyOn(stripe.refunds, "create").mockResolvedValue({} as never);
   // The newer subscription has the lower id: the oldest wins, not the id.

@@ -3,12 +3,19 @@ import type { MicroUsd, OrgId, TaskReceipt } from "@carl/core";
 import { ledgerEntries } from "@carl/db";
 import type { createDb } from "@carl/db";
 import { buildReceipt } from "@carl/metering";
-import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import { z } from "zod";
 
+interface LedgerCursor {
+  readonly createdAt: number;
+  readonly id: string;
+}
+
+/** A page of rows older than `before`, or the rows just newer than `after`. Newest first. */
 interface LedgerPage {
   readonly limit: number;
-  readonly before?: { readonly createdAt: number; readonly id: string };
+  readonly before?: LedgerCursor;
+  readonly after?: LedgerCursor;
 }
 
 const rows = z.array(
@@ -46,7 +53,7 @@ const selection = {
 export async function orgLedger(
   db: ReturnType<typeof createDb>,
   orgId: OrgId,
-  { limit, before }: LedgerPage,
+  { limit, before, after }: LedgerPage,
 ) {
   const { id, orgId: organization, createdAt } = ledgerEntries;
   const result = rows.safeParse(
@@ -61,17 +68,36 @@ export async function orgLedger(
               lt(createdAt, before.createdAt),
               and(eq(createdAt, before.createdAt), lt(id, before.id)),
             ),
+          after &&
+            or(
+              gt(createdAt, after.createdAt),
+              and(eq(createdAt, after.createdAt), gt(id, after.id)),
+            ),
         ),
       )
-      .orderBy(desc(createdAt), desc(id))
+      .orderBy(...(after ? [asc(createdAt), asc(id)] : [desc(createdAt), desc(id)]))
       .limit(limit + 1)
       .all(),
   );
   if (!result.success) throw new ValidationError("Invalid organization ledger data");
-  const entries = result.data.slice(0, limit);
-  const last = result.data.length > limit ? entries.at(-1) : undefined;
-  return { entries, older: last && { id: last.id, createdAt: last.createdAt } };
+  const more = result.data.length > limit;
+  // Fewer than a page of newer rows: that is the first page, so show it whole.
+  if (after && !more) return orgLedger(db, orgId, { limit });
+  const page = result.data.slice(0, limit);
+  const entries = after ? page.reverse() : page;
+  const first = entries.at(0);
+  const last = entries.at(-1);
+  // Coming from a newer page means there is one; coming from an older page means the same.
+  const hasNewer = after !== undefined || before !== undefined;
+  const hasOlder = after !== undefined || more;
+  return {
+    entries,
+    older: hasOlder ? last && cursorOf(last) : undefined,
+    newer: hasNewer ? first && cursorOf(first) : undefined,
+  };
 }
+
+const cursorOf = ({ id, createdAt }: LedgerCursor): LedgerCursor => ({ id, createdAt });
 
 type LedgerRow = z.infer<typeof rows>[number];
 
@@ -112,7 +138,7 @@ const taskEntry = z
 /**
  * One page of an organization's usage: a receipt per task (the same one customers get in
  * Slack), plus top-ups, monthly grants, expiries and refunds as their own items. A task sits
- * where its newest row falls, so older pages never repeat it, and tasks with nothing settled
+ * where its newest row falls, so other pages never repeat it, and tasks with nothing settled
  * yet are left out.
  */
 export async function orgActivity(
@@ -120,8 +146,8 @@ export async function orgActivity(
   orgId: OrgId,
   page: LedgerPage & { readonly feeBps: number },
 ) {
-  const { entries, older } = await orgLedger(db, orgId, page);
-  const { before } = page;
+  const { entries, older, newer } = await orgLedger(db, orgId, page);
+  const top = entries.at(0);
   const taskIds = [...new Set(entries.flatMap((row) => (row.taskId ? [row.taskId] : [])))];
   const history = await taskRows(db, orgId, taskIds);
   const items: ActivityItem[] = [];
@@ -136,14 +162,15 @@ export async function orgActivity(
     if (!row.taskId || seen.has(row.taskId)) continue;
     seen.add(row.taskId);
     const all = history.get(row.taskId) ?? [];
-    const shownBefore =
-      before &&
+    // A task with a row above this page's newest row belongs to a newer page.
+    const shownNewer =
+      top &&
       all.some(
         (other) =>
-          other.createdAt > before.createdAt ||
-          (other.createdAt === before.createdAt && other.id >= before.id),
+          other.createdAt > top.createdAt ||
+          (other.createdAt === top.createdAt && other.id > top.id),
       );
-    if (shownBefore) continue;
+    if (shownNewer) continue;
     const receipt = buildReceipt(
       all
         .flatMap((other) => {
@@ -155,7 +182,7 @@ export async function orgActivity(
     );
     if (receipt) items.push({ type: "task", id: row.taskId, at: row.createdAt, receipt });
   }
-  return { items, older };
+  return { items, older, newer };
 }
 
 async function taskRows(db: ReturnType<typeof createDb>, orgId: OrgId, taskIds: readonly string[]) {

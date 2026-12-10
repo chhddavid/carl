@@ -3,7 +3,8 @@ import type { TaskReceipt } from "@carl/core";
 import type { AnyHomeTabBlock } from "slack-web-api-client";
 import { expect, it } from "vitest";
 import { autoTopUpModal } from "./auto-top-up.js";
-import { HOME_ACTIONS, HOME_MODALS } from "./ids.js";
+import { HOME_ACTIONS, HOME_INPUTS, HOME_MODALS } from "./ids.js";
+import { instructionsModal } from "./instructions.js";
 import { memorySection } from "./memory.js";
 import { receiptText } from "../receipt-lines.js";
 import {
@@ -83,19 +84,28 @@ it("starts with the unchanged intro and lists every settings section for admins"
     "Hey, I’m Carl",
     "Model",
     "Model keys",
+    "Workspace instructions",
     "Connections",
     "Spend",
     "Channel memory",
   ]);
-  expect(controls(blocks)).toEqual(["static_select", "actions", "button", "actions", "button"]);
+  expect(controls(blocks)).toEqual([
+    "static_select",
+    "actions",
+    "button",
+    "button",
+    "actions",
+    "button",
+  ]);
   const text = json(blocks);
-  // Auto top-up is hosted only, so a self-hosted view has none of its actions.
+  // Auto top-up, the own-key switch and the web Connections link are hosted only,
+  // and the channel picker appears only when channel learning is on.
   for (const id of Object.values(HOME_ACTIONS)) {
-    // Auto top-up, the own-key switch and the web Connections link are hosted only.
     if (
       id.startsWith("home:auto-top-up:") ||
       id.startsWith("home:ai-mode:") ||
-      id === HOME_ACTIONS.manageConnections
+      id === HOME_ACTIONS.manageConnections ||
+      id === HOME_ACTIONS.learningChannels
     ) {
       expect(text).not.toContain(id);
     } else expect(text).toContain(id);
@@ -110,6 +120,19 @@ it("starts with the unchanged intro and lists every settings section for admins"
   expect(text).toContain("Monthly cap: $9.00 of $100.00 (9%).");
   expect(text).toContain('"value":"C123:7"');
   expect(text).toContain('"confirm":{');
+});
+
+it("shows admins the channel learning picker with their current choice", () => {
+  const learning = { ideas: true, channels: ["C123", "C456"] };
+  const { blocks } = homeView(homeSections(state(), mascot, learning));
+  expect(headers(blocks)).toContain("Channel learning");
+  const text = json(blocks);
+  expect(text).toContain(`"action_id":"${HOME_ACTIONS.learningChannels}"`);
+  expect(text).toContain('"initial_conversations":["C123","C456"]');
+  expect(text).toContain('"include":["public"]');
+
+  const member = homeView(homeSections(state({ isAdmin: false }), mascot, learning));
+  expect(json(member.blocks)).not.toContain(HOME_ACTIONS.learningChannels);
 });
 
 it("gives members a read-only view without workspace spend", () => {
@@ -168,6 +191,19 @@ it("trims the memory list first to stay within Slack's block limit", () => {
   const padding = Array.from({ length: 98 }, () => [{ type: "divider" as const }]);
   const { blocks } = homeView([...padding, full]);
   expect(blocks).toHaveLength(HOME_BLOCK_LIMIT);
+});
+
+it("lists the presets that aren't connected yet with their connect commands", () => {
+  const connected = state({
+    connections: { mcp: [{ name: "Notion", status: "active" }], github: false },
+  });
+  const text = json(view(connected).blocks);
+  expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
+  expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
+  expect(text).toContain("Intercom (`connect intercom`).");
+  expect(text).not.toContain("connect notion");
+  const unconfigured = state({ connections: { mcp: undefined, github: false } });
+  expect(json(view(unconfigured).blocks)).not.toContain("Presets:");
 });
 
 it("lists no facts as an empty memory and an unconfigured MCP plainly", () => {
@@ -523,6 +559,48 @@ it("builds a notice modal with nothing to submit", () => {
     title: { text: "OpenAI key" },
     private_metadata: "openai",
   });
+});
+
+it("shows the workspace instructions quoted and escaped, with Edit for admins only", () => {
+  const instructions = "Reply in <!channel> English.\nKeep it short.";
+  const admin = json(view(state({ instructions })).blocks);
+  expect(admin).toContain(">Reply in &lt;!channel&gt; English.\\n>Keep it short.");
+  expect(admin).toContain(HOME_ACTIONS.openInstructions);
+  expect(admin).toContain('"text":"Edit"');
+
+  const member = json(view(state({ isAdmin: false, instructions })).blocks);
+  expect(member).toContain("Keep it short.");
+  expect(member).not.toContain(HOME_ACTIONS.openInstructions);
+  expect(member).toContain("Workspace admins can change them.");
+});
+
+it("offers to add instructions when there are none, and cuts long ones short", () => {
+  const empty = json(view(state()).blocks);
+  expect(empty).toContain("_No instructions yet._");
+  expect(empty).toContain('"text":"Add"');
+  const long = json(view(state({ instructions: "a".repeat(4_000) })).blocks);
+  expect(long).toContain(`${"a".repeat(599)}…`);
+  expect(long).not.toContain("a".repeat(600));
+});
+
+it("prefills the instructions modal and lets an empty value clear them", () => {
+  const modal = instructionsModal("Be brief.");
+  expect(modal.callback_id).toBe(HOME_MODALS.instructions);
+  expect(modal.blocks).toMatchObject([
+    {
+      type: "input",
+      block_id: HOME_INPUTS.instructions,
+      optional: true,
+      element: {
+        type: "plain_text_input",
+        action_id: HOME_INPUTS.instructions,
+        multiline: true,
+        max_length: 4_000,
+        initial_value: "Be brief.",
+      },
+    },
+  ]);
+  expect(JSON.stringify(instructionsModal(undefined))).not.toContain("initial_value");
 });
 
 it("names models the way people say them", () => {

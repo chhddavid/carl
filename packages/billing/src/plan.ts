@@ -9,7 +9,7 @@ import { z } from "zod";
 import { STRIPE_PRODUCT_TAG, stripeCustomerDetails } from "./checkout.js";
 import { isBlockedCheckoutCountry, normalizeCountryCode } from "./country.js";
 import type { D1LedgerRepository } from "./d1-ledger.js";
-import { ownKeyEnabled } from "./own-key.js";
+import { orgRunsOnOwnKey } from "./own-key.js";
 
 /** Stripe events that carry the plan's state. Checkout sessions are routed by the webhook. */
 export const PLAN_WEBHOOK_EVENTS = [
@@ -191,9 +191,10 @@ export class PlanBilling {
       return;
     }
     const end = periodEnd(sub);
-    // A workspace on its own key gets none: the plan is the whole fee and its AI bill is its own.
+    // An org whose workspaces all run on their own key gets none: the plan is the whole fee and
+    // its AI bill is its own. One workspace still on credits keeps them for the org.
     // Switching to credits mid-cycle grants the cycle's credits then (see HostedAccess).
-    const grant = (await ownKeyEnabled(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS;
+    const grant = (await orgRunsOnOwnKey(this.deps.db, org)) ? microUsd(0) : PLAN_INCLUDED_CREDITS;
     // A redelivered invoice changes nothing, even after the subscription moved to a later
     // period. A period's credits are granted once, whichever path gets there first.
     const done =

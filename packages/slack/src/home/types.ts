@@ -118,6 +118,8 @@ export interface HomeState {
   readonly modelKeys: ModelKeysHome | undefined;
   /** Hosted only. */
   readonly aiMode?: AiModeHome;
+  /** Workspace instructions Carl adds to every task. Admins edit them; members read them. */
+  readonly instructions?: string | undefined;
   readonly connections: ConnectionsHome;
   readonly spend: SpendHome;
   readonly memory: MemoryHome;

@@ -9,6 +9,7 @@ import {
   decideToolPolicy,
   formatUsd,
   formatUsdCents,
+  isKnownRead,
   microUsd,
   redact,
   subtractMicroUsd,
@@ -127,6 +128,17 @@ describe("connection tool policy", () => {
     const untrusted = { readUntrusted: true };
     expect(decideToolPolicy({ ...read, name: "list_issues" }, linear, untrusted)).toBe("auto");
     expect(decideToolPolicy({ ...read, name: "create_issue" }, linear, untrusted)).toBe("ask");
+  });
+
+  it("counts only usable preset reads as known reads", () => {
+    expect(isKnownRead({ ...read, name: "list_issues" }, linear)).toBe(true);
+    expect(isKnownRead({ ...read, name: "create_issue", access: "allow" }, linear)).toBe(false);
+    expect(isKnownRead({ ...read, name: "list_reports", access: "allow" }, custom)).toBe(false);
+    expect(isKnownRead({ ...read, name: "list_issues", destructiveHint: true }, linear)).toBe(
+      false,
+    );
+    expect(isKnownRead({ ...read, name: "list_issues", access: "deny" }, linear)).toBe(false);
+    expect(isKnownRead({ ...read, name: "list_issues", usableSchema: false }, linear)).toBe(false);
   });
 });
 

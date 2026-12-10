@@ -16,7 +16,7 @@ export function loader({ request, context }: Route.LoaderArgs) {
 }
 
 export default function Usage({ loaderData }: Route.ComponentProps) {
-  const { items, older } = loaderData;
+  const { items, older, newer } = loaderData;
   return (
     <>
       <title>Usage history | Carl</title>
@@ -83,11 +83,18 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
         ) : (
           <p className="empty">No transactions yet.</p>
         )}
-        {older && (
+        {(newer ?? older) && (
           <div className="row">
-            <a className="btn ghost" href={older}>
-              Older
-            </a>
+            {newer && (
+              <a className="btn ghost" href={newer}>
+                Newer
+              </a>
+            )}
+            {older && (
+              <a className="btn ghost" href={older}>
+                Older
+              </a>
+            )}
           </div>
         )}
       </section>

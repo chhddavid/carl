@@ -113,6 +113,20 @@
       "when": 1796852694454,
       "tag": "0015_ledger_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796877835222,
+      "tag": "0016_workspace_ai_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796877835822,
+      "tag": "0017_drop_org_ai_settings",
+      "breakpoints": true
     }
   ]
 }

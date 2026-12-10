@@ -628,7 +628,7 @@ function mockSlackInstall(teamId: string, post: () => Response, learning = false
       const fields = await request.formData();
       expect(fields.get("channel")).toBe("DDIRECT");
       expect(fields.get("text")).toContain("Hi <@UOWNER>! Carl is set up in *Workshop*.");
-      if (learning) expect(fields.get("text")).toContain("I read public channels");
+      if (learning) expect(fields.get("text")).toContain("Pick the channels I should learn from");
       return post();
     }),
   );
@@ -749,6 +749,20 @@ it("only returns balance and paginated ledger rows for the active organization",
   expect(older.items).toHaveLength(1);
   expect(older.older).toBeUndefined();
   expect(new Set([...page.items, ...older.items].map(({ id }) => id)).size).toBe(26);
+  expect(page.newer).toBeUndefined();
+  if (!older.newer) throw new Error("Expected a link back to newer usage");
+  const newer = await usagePage(
+    new Request(`${origin}/app/usage${older.newer}`, { headers }),
+    services,
+  );
+  if (newer instanceof Response) throw new Error("Expected the newer ledger page");
+  expect(newer.items).toEqual(page.items);
+  expect(newer.newer).toBeUndefined();
+  const both = await usagePage(
+    new Request(`${origin}/app/usage?before=1&after=1&id=x`, { headers }),
+    services,
+  );
+  expect(both instanceof Response && both.status).toBe(400);
   expect(
     [...page.items, ...older.items].every((item) => item.type === "topup" && item.amount === 123),
   ).toBe(true);
@@ -1466,6 +1480,8 @@ it("sells the plan through subscription Checkout, grants on the paid invoice and
 
 it("keeps the plan routes owner-only and off when no price is configured", async () => {
   const { cookie } = await signIn("PlanOff");
+  // No plan yet: the portal sends the visitor back without creating a Stripe customer.
+  expect((await postForm("/billing/plan/portal", cookie)).headers.get("Location")).toBe("/app");
   const anonymous = await postForm("/billing/plan/checkout", "");
   expect(anonymous.headers.get("Location")).toBe("/");
   const off = { ...env, STRIPE_PLAN_PRICE_ID: "" };

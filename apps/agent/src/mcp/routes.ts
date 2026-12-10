@@ -10,7 +10,7 @@ import { McpCrypto } from "./crypto.js";
 import { mcpCallbackState, mcpCallbackUrl, mcpClientMetadata, mcpClientUrl } from "./oauth.js";
 
 // A local tunnel can terminate TLS and forward plain HTTP, so compare hosts only.
-function sameHost(requestUrl: string | URL, baseUrl: string) {
+export function sameHost(requestUrl: string | URL, baseUrl: string) {
   return new URL(requestUrl).host === new URL(baseUrl).host;
 }
 
@@ -25,7 +25,12 @@ function publicRequest(request: Request, baseUrl: string) {
 
 export const mcpRoutes = new Hono<{ Bindings: Env }>();
 
-async function installed(env: Env, config: ReturnType<typeof agentConfig>, workspace: WorkspaceId) {
+/** Whether Carl is installed in the workspace, checked before a public route wakes its agent. */
+export async function installed(
+  env: Env,
+  config: ReturnType<typeof agentConfig>,
+  workspace: WorkspaceId,
+) {
   if (config.CARL_MODE === "selfhost")
     return (await slackBotWorkspace(config.SLACK_BOT_TOKEN)) === workspace;
   try {

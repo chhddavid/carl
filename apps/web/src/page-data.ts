@@ -1,4 +1,4 @@
-import { orgActivity, ownKeyEnabled, planStatus } from "@carl/billing";
+import { orgActivity, orgRunsOnOwnKey, planStatus } from "@carl/billing";
 import { workspaceId } from "@carl/core";
 import { slackAppId } from "@carl/slack";
 import { redirect } from "react-router";
@@ -35,10 +35,16 @@ const statuses = z.object({
     .optional(),
 });
 
-const cursor = z.object({
-  before: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().nonnegative()),
-  id: z.string().min(1).max(128),
-});
+const cursorTime = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().nonnegative());
+const cursorId = z.string().min(1).max(128);
+const cursor = z.union([
+  z.object({ before: cursorTime, after: z.null(), id: cursorId }),
+  z.object({ before: z.null(), after: cursorTime, id: cursorId }),
+]);
+const pageLink = (
+  direction: "before" | "after",
+  { createdAt, id }: { createdAt: number; id: string },
+) => `?${direction}=${String(createdAt)}&id=${encodeURIComponent(id)}`;
 const slackDestination = z.object({ app: slackAppId, team: workspaceId });
 
 export async function appPage(
@@ -55,7 +61,8 @@ export async function appPage(
   const [credits, plan, ownKey, workspaces, repositories, autoTopUp] = await Promise.all([
     ledger.balances(active.id),
     planStatus(db, active.id),
-    ownKeyEnabled(db, active.id),
+    // The org line reads "own key" only once every workspace runs on its own key.
+    orgRunsOnOwnKey(db, active.id),
     installations().then((store) => store.listForOrg(active.id)),
     github?.installations.listForOrg(active.id),
     autoTopUps.view(active.id, Date.now()),
@@ -91,19 +98,24 @@ export async function usagePage(request: Request, { auth, db, config }: Services
   const active = session.org;
   if (!active) return redirect("/app?error=not-allowed");
   const query = new URL(request.url).searchParams;
-  const before = cursor.safeParse({ before: query.get("before"), id: query.get("id") });
-  if (!before.success && (query.has("before") || query.has("id"))) {
+  const position = cursor.safeParse({
+    before: query.get("before"),
+    after: query.get("after"),
+    id: query.get("id"),
+  });
+  if (!position.success && ["before", "after", "id"].some((key) => query.has(key))) {
     return new Response("Invalid usage history cursor", { status: 400 });
   }
+  const at = position.success ? position.data : undefined;
   const page = await orgActivity(db, active.id, {
     limit: 25,
     feeBps: config.CARL_FEE_BPS,
-    ...(before.success && { before: { createdAt: before.data.before, id: before.data.id } }),
+    ...(at?.before != null && { before: { createdAt: at.before, id: at.id } }),
+    ...(at?.after != null && { after: { createdAt: at.after, id: at.id } }),
   });
   return {
     items: page.items,
-    older:
-      page.older &&
-      `?before=${String(page.older.createdAt)}&id=${encodeURIComponent(page.older.id)}`,
+    older: page.older && pageLink("before", page.older),
+    newer: page.newer && pageLink("after", page.newer),
   };
 }
