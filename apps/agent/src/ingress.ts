@@ -5,8 +5,9 @@ import { getAgentByName } from "agents";
 import { Hono } from "hono";
 import { mascotUrl, publishHome } from "./home-tab.js";
 import { routeInteraction } from "./interactivity/router.js";
-import { queueJob, threadAgentName, withinAckBudget } from "./job.js";
+import { isCodingMessage, queueJob, threadAgentName, withinAckBudget } from "./job.js";
 import { mcpRoutes } from "./mcp/routes.js";
+import { scheduleWebhooks } from "./schedule-webhooks.js";
 import { setup } from "./setup.js";
 import { agentConfig, agentLogger, errorCode } from "./wiring/config.js";
 import { modeServices } from "./wiring/mode.js";
@@ -17,6 +18,7 @@ const noRetry = { "x-slack-no-retry": "1" };
 export const ingress = new Hono<{ Bindings: Env }>();
 ingress.route("/", setup);
 ingress.route("/", mcpRoutes);
+ingress.route("/", scheduleWebhooks);
 
 async function readSignedBody(request: Request, secret: string) {
   const body = new TextDecoder().decode(await request.arrayBuffer());
@@ -119,18 +121,29 @@ ingress.post("/slack/events", async (context) => {
             () => modeServices(context.env, config).learningAllowed(workspaceId),
             startedAt,
           )));
-      const jobs = [
-        ...(event.kind === "message"
-          ? [queueJob.parse({ kind: "message", eventId, retryNum, message: event.message })]
-          : []),
-        ...(allowed ? [queueJob.parse({ kind: "knowledge", ...observation, retryNum })] : []),
-      ];
+      const message =
+        event.kind === "message"
+          ? queueJob.parse({ kind: "message", eventId, retryNum, message: event.message })
+          : undefined;
+      const knowledge = allowed
+        ? queueJob.parse({ kind: "knowledge", ...observation, retryNum })
+        : undefined;
+      // Hosted coding jobs run for minutes, so they get their own queue and consumers.
+      const coding =
+        event.kind === "message" && isCodingMessage(event.message)
+          ? context.env.CARL_CODING_JOBS
+          : undefined;
       const queue = context.env.CARL_JOBS;
-      const [job] = jobs;
-      if (!job) return context.text("OK");
+      const jobs = [...(message && !coding ? [message] : []), ...(knowledge ? [knowledge] : [])];
+      if (!message && !knowledge) return context.text("OK");
       await withinAckBudget(async () => {
-        if (jobs.length === 1) await queue.send(job);
-        else await queue.sendBatch(jobs.map((body) => ({ body })));
+        const [job] = jobs;
+        await Promise.all([
+          coding && message ? coding.send(message) : undefined,
+          jobs.length > 1
+            ? queue.sendBatch(jobs.map((body) => ({ body })))
+            : job && queue.send(job),
+        ]);
       }, startedAt);
     } catch (error) {
       logger.error("slack.event.enqueue_failed", {

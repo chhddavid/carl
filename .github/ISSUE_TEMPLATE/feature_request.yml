@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: >-
-        Check [the v0.1 scope](https://github.com/chhddavid/carl/blob/main/docs/SCOPE.md)
+        Check [the v0.1 scope](https://github.com/hirecarl/carl/blob/main/docs/SCOPE.md)
         first; it lists what is planned and what is not.
   - type: textarea
     id: problem

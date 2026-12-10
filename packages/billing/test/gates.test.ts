@@ -1,7 +1,9 @@
 import {
   InsufficientFundsError,
   ReservationError,
+  SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   ValidationError,
   backgroundTaskId,
   memberId,
@@ -49,6 +51,7 @@ function memoryLedger() {
     ),
     balance: vi.fn((): Promise<MicroUsd> => Promise.reject(new Error("No prepaid balance"))),
     recordStripeTopUp: vi.fn().mockResolvedValue(undefined),
+    spendCountSince: vi.fn((): Promise<number> => Promise.resolve(0)),
   };
 }
 
@@ -281,4 +284,115 @@ it("charges background work to the workspace cap but not to a member's limit", a
   await expect(gate.reserve({ ...request, maxCost: microUsd(50) })).resolves.toBeDefined();
   // The workspace cap still counts it: 80 settled + 50 open + 80 requested > 200.
   await expect(gate.reserve(background)).rejects.toMatchObject({ scope: "workspace" });
+});
+
+function ownKeyGate(
+  overrides: {
+    cap?: number;
+    toolCap?: number;
+    paid?: boolean;
+    logger?: { error: () => void };
+  } = {},
+) {
+  const ledger = memoryLedger();
+  const logger = overrides.logger ?? { error: vi.fn() };
+  const gate = new HostedBillingGate({
+    orgId: org,
+    ledger,
+    feeBps: 2_000,
+    logger,
+    ownKey: {
+      sandboxDailyCap: overrides.cap ?? 2,
+      toolDailyCap: overrides.toolCap ?? 2,
+      serverTimeFree: overrides.paid ?? true,
+    },
+    clock: () => Date.UTC(2026, 11, 9, 15, 30),
+  });
+  return { ledger, gate, logger };
+}
+
+it("on the workspace's own key, model calls and coding server time are held and settled at zero", async () => {
+  const { ledger, gate, logger } = ownKeyGate();
+  const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
+  const sandbox = await gate.reserve({ ...request, kind: "sandbox", maxCost: microUsd(9_000) });
+  expect(model.request.maxCost).toBe(0);
+  await gate.settle(model.id, microUsd(4_000));
+  await gate.settle(sandbox.id, microUsd(9_000));
+  expect(await ledger.entries(org, {})).toMatchObject([
+    { kind: "reserve", spendKind: "model", amount: 0 },
+    { kind: "reserve", spendKind: "sandbox", amount: 0 },
+    { kind: "settle", spendKind: "model", amount: 0 },
+    { kind: "settle", spendKind: "sandbox", amount: 0 },
+  ]);
+  // The zero hold is deliberate, so the provider's cost is not an overrun.
+  expect(logger.error).not.toHaveBeenCalled();
+});
+
+it("on the workspace's own key, paid tools are included and channel learning rides on the key", async () => {
+  const { ledger, gate } = ownKeyGate();
+  const tool = await gate.reserve({ ...request, kind: "tool", maxCost: microUsd(100) });
+  expect(tool.request.maxCost).toBe(0);
+  // Channel learning runs on the workspace's own key, so Carl's credits never pay for it.
+  const learning = await gate.reserve({
+    ...request,
+    taskId: taskId.parse(backgroundTaskId("learning")),
+    maxCost: microUsd(100),
+  });
+  expect(learning.request.maxCost).toBe(0);
+  await gate.settle(tool.id, microUsd(100));
+  await gate.settle(learning.id, microUsd(100));
+  expect((await ledger.entries(org, {})).map(({ amount }) => amount)).toEqual([0, 0, 0, 0]);
+});
+
+it("caps the paid tool calls a day on the workspace's own key", async () => {
+  const { ledger, gate } = ownKeyGate({ toolCap: 4 });
+  const tool = { ...request, kind: "tool" as const };
+  ledger.spendCountSince.mockResolvedValue(3);
+  await expect(gate.reserve(tool)).resolves.toBeDefined();
+  ledger.spendCountSince.mockResolvedValue(4);
+  await expect(gate.reserve(tool)).rejects.toThrow(new ToolLimitError(4));
+  expect(ledger.spendCountSince).toHaveBeenLastCalledWith(org, "tool", Date.UTC(2026, 11, 9));
+});
+
+it("charges paid tools from credits on own key when the plan is not paid up", async () => {
+  const { ledger, gate } = ownKeyGate({ paid: false });
+  const tool = await gate.reserve({ ...request, kind: "tool", maxCost: microUsd(100) });
+  expect(tool.request.maxCost).toBe(120);
+  expect(ledger.spendCountSince).not.toHaveBeenCalled();
+});
+
+it("charges coding server time from credits on own key when the plan is not paid up", async () => {
+  const { ledger, gate } = ownKeyGate({ paid: false });
+  const sandbox = await gate.reserve({ ...request, kind: "sandbox", maxCost: microUsd(1_000) });
+  // Cost plus the 20%, like model calls on credits, and no free-job counting.
+  expect(sandbox.request.maxCost).toBe(1_200);
+  expect(ledger.spendCountSince).not.toHaveBeenCalled();
+  // The workspace's own key still pays for its model calls.
+  const model = await gate.reserve({ ...request, maxCost: microUsd(5_000) });
+  expect(model.request.maxCost).toBe(0);
+});
+
+it("caps the coding jobs a day on the workspace's own key", async () => {
+  const { ledger, gate } = ownKeyGate({ cap: 3 });
+  const sandbox = { ...request, kind: "sandbox" as const };
+  ledger.spendCountSince.mockResolvedValue(2);
+  await expect(gate.reserve(sandbox)).resolves.toBeDefined();
+  ledger.spendCountSince.mockResolvedValue(3);
+  await expect(gate.reserve(sandbox)).rejects.toThrow(new SandboxLimitError(3));
+  // The count starts at midnight UTC.
+  expect(ledger.spendCountSince).toHaveBeenLastCalledWith(org, "sandbox", Date.UTC(2026, 11, 9));
+  // Model calls are not coding jobs.
+  await expect(gate.reserve(request)).resolves.toBeDefined();
+});
+
+it("does not count coding jobs for a workspace that pays with credits", async () => {
+  const ledger = memoryLedger();
+  const gate = new HostedBillingGate({
+    orgId: org,
+    ledger,
+    feeBps: 2_000,
+    logger: { error: vi.fn() },
+  });
+  await gate.reserve({ ...request, kind: "sandbox" });
+  expect(ledger.spendCountSince).not.toHaveBeenCalled();
 });

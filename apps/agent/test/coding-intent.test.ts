@@ -1,7 +1,7 @@
 import { memberId, workspaceId } from "@carl/core";
 import type { InboundMessage } from "@carl/core";
 import { expect, it } from "vitest";
-import { startsCodingTask } from "../src/thread-agent.js";
+import { startsCodingTask } from "../src/job.js";
 
 const link = "https://github.com/acme/app/issues/12";
 const message = (trigger: InboundMessage["trigger"]): InboundMessage => ({

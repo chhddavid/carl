@@ -19,10 +19,14 @@ Use Node 22.22 or newer. Install the workspace dependencies from the repository 
 2. Set `STRIPE_SECRET_KEY` to your test secret key. With the Stripe CLI signed into the same test environment, start the listener and copy the printed signing secret to `STRIPE_WEBHOOK_SECRET`.
 
    ```sh
-   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,charge.dispute.created --forward-to http://localhost:5173/webhooks/stripe
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,charge.refunded,charge.dispute.created,charge.dispute.closed,invoice.paid,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted --forward-to http://localhost:5173/webhooks/stripe
    ```
 
-   A deployed endpoint (`https://hirecarl.com/webhooks/stripe`) must subscribe to the same six events. Without `payment_intent.succeeded` and `payment_intent.payment_failed`, auto top-up credits wait for the 10-minute reconcile and failed cards are noticed late. Without `charge.refunded` and `charge.dispute.created`, refunds and disputes never take credits back.
+   A deployed endpoint (`https://hirecarl.com/webhooks/stripe`) must subscribe to the same eleven events. Without `invoice.paid` and the three `customer.subscription.*` events, the plan never grants its monthly credits and its status goes stale. Without `payment_intent.succeeded` and `payment_intent.payment_failed`, auto top-up credits wait for the 10-minute reconcile and failed cards are noticed late. Without `charge.refunded` and `charge.dispute.created`, refunds and disputes never take credits back; without `charge.dispute.closed`, a won dispute never gives the plan back.
+
+   To sell the plan, create a $39 monthly Price in the same test environment and set `STRIPE_PLAN_PRICE_ID` to its ID (`price_...`). The code never creates Stripe objects.
+
+   The plan can run on its own Stripe account. Set `STRIPE_PLAN_SECRET_KEY` and `STRIPE_PLAN_WEBHOOK_SECRET` (both or neither) and the plan (subscription Checkout, invoices, subscription events, plan refunds and disputes, the Customer portal, `STRIPE_PLAN_PRICE_ID`, `STRIPE_PLAN_PORTAL_CONFIG_ID`) lives on that account, with its webhook at `/webhooks/stripe-plan`. `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` then serve credits only (packs, auto top-up, their refunds and disputes) at `/webhooks/stripe`. Each endpoint ignores the other's events. The credits endpoint needs `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `charge.dispute.created`; the plan endpoint needs `invoice.paid`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `checkout.session.completed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`. An organization then has a customer on each account (`orgs.stripe_customer_id` for credits, `orgs.plan_stripe_customer_id` for the plan).
 
    Generate `BETTER_AUTH_SECRET` and `SLACK_TOKEN_ENCRYPTION_KEY` separately with `openssl rand -base64 32`. Set the same Slack token key and `CARL_FEE_BPS` (hosted production uses `2000`, a 20% fee) in both Workers.
 
@@ -40,7 +44,7 @@ Open the web tunnel URL, sign in with Slack, buy a test credit pack and choose *
 
 ## Visitor country behind the edge
 
-In production a public edge Worker (not part of this repository) forwards to this Worker, so Cloudflare reports its own egress here, not the visitor. The edge sends the visitor country and IP in `X-Visitor-Country` and `X-Visitor-IP` with `X-Edge-Secret`, and drops any copies a visitor sends. This Worker believes them only when `X-Edge-Secret` equals its `EDGE_SHARED_SECRET`, and otherwise falls back to Cloudflare's own country. The UAE block and its `checkout_attempts` proof depend on this. A country that is missing, `XX` or `T1` (Tor) is refused at checkout.
+In production a public edge Worker (not part of this repository) forwards to this Worker, so Cloudflare reports its own egress here, not the visitor. The edge sends the visitor country and IP in `X-Visitor-Country` and `X-Visitor-IP` with `X-Edge-Secret`, and drops any copies a visitor sends. This Worker believes them only when `X-Edge-Secret` equals its `EDGE_SHARED_SECRET`, and otherwise falls back to Cloudflare's own country. The UAE block and its `checkout_attempts` proof depend on this. Only a known `AE` IP country or `AE` billing country is refused; a visitor whose country is unknown (missing, `XX` or `T1`) can check out, and `checkout_attempts` records the country as null.
 
 Set the same random value as a secret on this Worker and on the edge Worker, which must send the headers above (generate it with `openssl rand -base64 32`; leave it unset locally):
 
@@ -74,3 +78,14 @@ pnpm deploy:hosted agent
 ```
 
 Each command writes `wrangler.hosted.jsonc` next to the app's config, applies pending D1 migrations, then uploads and deploys a new version. Add `--dry-run` to check the bindings without deploying. Set secrets with `wrangler secret put` against the hosted Worker name.
+
+The agent's coding jobs use their own queue. Create it once before the first deploy that includes it: `npx wrangler queues create carl-hosted-coding-jobs && npx wrangler queues create carl-hosted-coding-jobs-dlq`.
+
+**Pause hosted Carl** (new tasks get a "paused, nothing was charged" note, running tasks finish, learning stops): `echo 1 | npx wrangler secret put CARL_PAUSED --name <agent Worker name>`; resume with `npx wrangler secret delete CARL_PAUSED --name <agent Worker name>`.
+
+## Launch integrations
+
+- **Feedback.** Register `hirecarl` with the shared collector for both public hosts, with automatic deploy and proactive invites off. Set the hosted web Worker's `FB_ORIGIN` to the collector origin. The tag is off without that binding, and the browser only calls Carl's own `/_fb/*` routes. After deployment, run the shared `scripts/live-check.mjs` for both hosts without `--submit`.
+- **Cloudflare Web Analytics.** Use either Cloudflare's auto-injection or a manual `CF_WEB_ANALYTICS_TOKEN` binding, never both. If the front Worker does not inject the snippet, switch to manual mode and use the public RUM site token. Check both hosts and confirm that the browser's CSP allows the beacon response.
+- **Google Analytics 4.** Off unless the Worker has `GA4_MEASUREMENT_ID`. Hosted deploys take it from the repository variable of the same name; nothing is committed, so self-hosted copies load no Google script. The page tag sends page views. Three conversions come only from the server, once each: `sign_up` when a Slack sign-in creates the user, `add_to_slack` once a workspace link is stored, and `purchase` (USD value, transaction ID) after a webhook-verified credit pack, auto top-up or paid plan invoice. They need the Worker secret `GA4_API_SECRET` (a Measurement Protocol API secret from the GA4 web stream) and are skipped without it. Mark the three as key events in GA4.
+- **Checkout region.** The app requires billing country ahead of both credit pack and plan Checkout. Known AE IP, declared billing country or Stripe customer address is refused before a Checkout Session. A different address entered inside Stripe-hosted Checkout is not visible until after session creation. The existing webhook refusal/refund remains a backstop, not a pre-session guarantee for that later address. Saved-card auto top-up checks billing country again before retrying an unconfirmed charge. Neither path uses the card's issuing country.

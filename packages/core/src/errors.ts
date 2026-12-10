@@ -6,9 +6,13 @@ export type ErrorCode =
   | "installation_conflict"
   | "not_installed"
   | "spend_limit"
+  | "plan_inactive"
+  | "sandbox_limit"
+  | "tool_limit"
   | "model_price_unavailable"
   | "reservation"
   | "upstream"
+  | "provider_busy"
   | "signature";
 
 export class CarlError<Code extends ErrorCode = ErrorCode> extends Error {
@@ -75,6 +79,27 @@ export class SpendLimitError extends CarlError<"spend_limit"> {
   }
 }
 
+/** The workspace has no working hosted plan, so Carl takes no new tasks until it has one. */
+export class PlanInactiveError extends CarlError<"plan_inactive"> {
+  constructor() {
+    super("plan_inactive", "The workspace has no active plan");
+  }
+}
+
+/** A workspace on its own key used up its coding server jobs for the day. */
+export class SandboxLimitError extends CarlError<"sandbox_limit"> {
+  constructor(readonly limit: number) {
+    super("sandbox_limit", `Daily limit of ${String(limit)} coding jobs reached`);
+  }
+}
+
+/** A workspace on its own key used up its included paid-tool calls (web search and the like) for the day. */
+export class ToolLimitError extends CarlError<"tool_limit"> {
+  constructor(readonly limit: number) {
+    super("tool_limit", `Daily limit of ${String(limit)} tool calls reached`);
+  }
+}
+
 export class ModelPriceUnavailableError extends CarlError<"model_price_unavailable"> {
   constructor() {
     super(
@@ -93,6 +118,16 @@ export class ReservationError extends CarlError<"reservation"> {
 export class UpstreamError extends CarlError<"upstream"> {
   constructor(message: string, options?: ErrorOptions) {
     super("upstream", message, options);
+  }
+}
+
+/**
+ * The AI provider or the coding servers are at capacity (rate limit, quota, overload) after Carl's
+ * own retries. Nothing was charged for the call that failed.
+ */
+export class ProviderBusyError extends CarlError<"provider_busy"> {
+  constructor(options?: ErrorOptions) {
+    super("provider_busy", "Carl is busy right now, try again in a minute.", options);
   }
 }
 

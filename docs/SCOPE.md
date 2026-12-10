@@ -2,7 +2,7 @@
 
 Status: **Proposed** (2026-12-02). Owner: Maintainers. Review together, then mark Accepted.
 
-Carl is an open-source AI coworker. You tag `@carl` in Slack, he does the work across your tools, and he posts the result in the thread. He runs on Cloudflare and you bring your own model key, or use our hosted version and pay for AI usage at near cost.
+Carl is an open-source AI employee. You tag `@carl` in Slack, he does the work across your tools, and he posts the result in the thread. He runs on Cloudflare and you bring your own model key, or use our hosted version and pay for AI usage at near cost.
 
 This file says **what** Carl does on launch day. The **how** lives in [`docs/adr`](./adr).
 
@@ -30,7 +30,7 @@ Each of these must work end to end in a fresh workspace, with a written demo pro
 | 4 | **GitHub** | A GitHub App the team installs once. Read repos, issues and PRs. Push branches and open PRs. **Never pushes to the default branch and never merges.** | Highest-value engineering job |
 | 5 | **Integrations via remote MCP** | Connect any remote MCP server by URL (with OAuth). We ship a curated, tested list of official servers (target: Linear, Notion, Stripe, Sentry, Atlassian; verified during the build). Connections are workspace-wide by default, or private to one person. | Replaces a 9,800-tool catalog with an open standard |
 | 6 | **Web** | Search and fetch, with sources cited | Table stakes |
-| 7 | **Slack context** | Reads the current thread and recent messages where he is present. Joins public channels to learn how the team works | Privacy expectations (HN) |
+| 7 | **Slack context** | Reads the current thread and recent messages where he is present. Joins the public channels an admin picks, quietly, to learn how the team works | Privacy expectations (HN) |
 | 8 | **Memory** | Remembers facts and preferences per workspace and per channel ("remember that our fiscal year starts in April"). Members can see, edit and delete saved facts. Carl also learns short facts from public channels, cites Slack permalinks, and lets members see and forget learned facts. | "Company brain" praise plus forgetting complaints |
 | 9 | **Scheduled tasks** | Create, list, pause and delete from chat. Each runs as a normal Carl task and posts to a channel. Dry run on creation. Cost per run shown. | Recurring work (4 sources) |
 | 10 | **Approvals** | Each tool is set to Off, Ask or Auto per workspace. Anything that writes outside Slack defaults to **Ask**, with Approve and Reject buttons in the thread. | Security objection, and admins |

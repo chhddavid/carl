@@ -5,6 +5,7 @@ import type { BillingGate } from "../billing.js";
 import type { CodeWorkspace } from "../code-workspace.js";
 import type { ModelKeyProvider } from "../model.js";
 import {
+  ProviderBusyError,
   createLogger,
   memberId,
   microUsd,
@@ -123,9 +124,11 @@ it.each(["missing", "reported", "unpriced"])(
       expect(deps.billing.settle).not.toHaveBeenCalledWith(modelHold, expect.anything());
     } else {
       expect(deps.billing.release).not.toHaveBeenCalled();
+      // The tokens are kept even when the usage could not be priced.
       expect(deps.billing.settle).toHaveBeenCalledWith(
         modelHold,
         usageState === "reported" ? 10 : 30,
+        { input: 9, output: 4 },
       );
     }
   },
@@ -152,8 +155,8 @@ it("retries a step after a provider error and charges only the attempt that answ
   await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
   expect(calls).toBe(2);
   expect(deps.billing.release).toHaveBeenCalledTimes(1);
-  expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 10);
-  expect(deps.billing.settle).not.toHaveBeenCalledWith(modelHold, 30);
+  expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 10, { input: 9, output: 4 });
+  expect(deps.billing.settle).not.toHaveBeenCalledWith(modelHold, 30, expect.anything());
 });
 
 it("settles the full hold when the task aborts during a provider request", async () => {
@@ -169,7 +172,7 @@ it("settles the full hold when the task aborts during a provider request", async
   try {
     await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
     expect(deps.billing.release).not.toHaveBeenCalled();
-    expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 30);
+    expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 30, undefined);
     expect(deps.chat.updateMessage).toHaveBeenLastCalledWith(
       task.ref,
       "1.2",
@@ -216,7 +219,7 @@ it("stops a pending test re-run at the task deadline", async () => {
     expect(workspace.run).toHaveBeenCalledOnce();
     expect(workspace.changedFiles).not.toHaveBeenCalled();
     expect(workspace.destroy).toHaveBeenCalledOnce();
-    expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 10);
+    expect(deps.billing.settle).toHaveBeenCalledWith(modelHold, 10, { input: 9, output: 4 });
   } finally {
     timeout.mockRestore();
   }
@@ -262,3 +265,19 @@ it.each([true, false])(
     expect(deps.chat.setStatus).toHaveBeenLastCalledWith(task.ref, "");
   },
 );
+
+it("says Carl is busy and releases the sandbox hold when no coding server is free", async () => {
+  const model = new MockLanguageModelV4({ doStream: () => Promise.reject(new Error("unused")) });
+  const deps = setup(model);
+  const workspace = deps.workspace();
+  workspace.start.mockRejectedValueOnce(new ProviderBusyError());
+  await expect(runCodeTask(task, deps)).resolves.toBeUndefined();
+  expect(deps.billing.release).toHaveBeenCalledExactlyOnceWith(reservationId.parse("sandbox-hold"));
+  expect(deps.billing.settle).not.toHaveBeenCalled();
+  expect(model.doStreamCalls).toHaveLength(0);
+  expect(deps.chat.updateMessage).toHaveBeenLastCalledWith(
+    task.ref,
+    "1.2",
+    "Carl is busy right now, try again in a minute.",
+  );
+});

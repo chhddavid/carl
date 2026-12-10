@@ -6,21 +6,34 @@ import {
   HOME_MODALS,
   autoTopUpModal,
   defaultLimitModal,
+  instructionsModal,
   memberLimitModal,
   modelKeyModal,
+  readKeyModalMetadata,
+  switchToOwnKeyModal,
 } from "@carl/slack";
+import type { KeyProvider } from "@carl/slack";
 import { getAgentByName } from "agents";
 import { z } from "zod";
 import { publishHome } from "../home-tab.js";
+import { learningChannelIds } from "../knowledge-runtime.js";
 import { limitAmountHelp, readLimitAmount } from "../limit-amount.js";
+import { checkModelKey } from "../model-key-check.js";
 import { slackPlatform } from "../wiring/slack.js";
-import { keyProvider, modelKeyInput } from "../workspace-settings.js";
+import { keyProvider, modelKeyInput, workspaceInstructionsInput } from "../workspace-settings.js";
 import { inputValue, interactionKey, readField } from "./payloads.js";
 import type { BlockActions, Interaction, ViewSubmission } from "./payloads.js";
-import { acknowledged, inputErrors } from "./types.js";
+import { acknowledged, inputErrors, updateModal } from "./types.js";
 import type { InteractionContext, InteractionRoute } from "./types.js";
 
 const adminsOnly = "Only workspace admins and owners can change Carl's settings.";
+const aiMode = z.enum(["credits", "own"]);
+const keySite: Record<KeyProvider, string> = {
+  anthropic: "Anthropic console",
+  openai: "OpenAI platform",
+  google: "Google AI Studio",
+  openrouter: "OpenRouter",
+};
 const factValue = z
   .string()
   .regex(/^[A-Z0-9]{1,32}:\d{1,12}$/)
@@ -65,6 +78,11 @@ async function handleAction(actor: Actor, payload: BlockActions) {
         payload.trigger_id,
         modelKeyModal(readField(keyProvider, action.value)),
       );
+    case HOME_ACTIONS.removeKey: {
+      const provider = readField(keyProvider, action.value);
+      await (await workspaceOf(actor)).removeModelKey({ workspaceId, removedBy: member, provider });
+      break;
+    }
     case HOME_ACTIONS.openLimit:
       return openModal(actor, payload.trigger_id, memberLimitModal());
     case HOME_ACTIONS.openDefaultLimit:
@@ -76,9 +94,33 @@ async function handleAction(actor: Actor, payload: BlockActions) {
       if (!current) return acknowledged();
       return openModal(actor, payload.trigger_id, autoTopUpModal(current));
     }
+    case HOME_ACTIONS.openInstructions: {
+      const instructions = await (await workspaceOf(actor)).workspaceInstructions(workspaceId);
+      return openModal(actor, payload.trigger_id, instructionsModal(instructions));
+    }
     case HOME_ACTIONS.selectModel: {
       const value = readField(z.string().min(1), action.selected_option?.value);
       await (await workspaceOf(actor)).setDefaultModel({ workspaceId, setBy: member, value });
+      break;
+    }
+    case HOME_ACTIONS.learningChannels: {
+      const channels = readField(learningChannelIds, action.selected_conversations ?? []);
+      await (
+        await workspaceOf(actor)
+      ).chooseLearningChannels({ workspaceId, setBy: member, channels });
+      break;
+    }
+    case HOME_ACTIONS.selectAiMode: {
+      const mode = readField(aiMode, action.selected_option?.value);
+      const result = await (
+        await workspaceOf(actor)
+      ).setAiMode({ workspaceId, setBy: member, mode });
+      if (result.kind === "no_key") {
+        // Slack has already moved the switch, so Home is published again to put it back until
+        // a key is saved. The add-key step opens right away and switches once the key is in.
+        refreshLater(actor);
+        return openModal(actor, payload.trigger_id, modelKeyModal(undefined, true));
+      }
       break;
     }
     case HOME_ACTIONS.deleteMemory: {
@@ -102,8 +144,9 @@ async function handleAction(actor: Actor, payload: BlockActions) {
 }
 
 async function saveKey(actor: Actor, view: ViewSubmission["view"]) {
+  const { provider, switchToOwn } = readKeyModalMetadata(view.private_metadata);
   const input = modelKeyInput.safeParse({
-    provider: view.private_metadata,
+    provider: provider ?? inputValue(view, HOME_INPUTS.provider),
     key: inputValue(view, HOME_INPUTS.key) ?? "",
   });
   if (!input.success) {
@@ -111,14 +154,33 @@ async function saveKey(actor: Actor, view: ViewSubmission["view"]) {
     const message = input.error.issues[0]?.message ?? "Enter a valid key.";
     return inputErrors({ [HOME_INPUTS.key]: message });
   }
+  // A typo shows here, before the key is saved, rather than on the first task.
+  const check = await checkModelKey(input.data.provider, input.data.key);
+  if (check === "rejected") {
+    return inputErrors({
+      [HOME_INPUTS.key]: `That key didn't work. Check it in the ${keySite[input.data.provider]} and paste it again.`,
+    });
+  }
+  if (check === "unchecked") {
+    actor.context.logger.warn("model_key.check_skipped", {
+      workspaceId: actor.workspaceId,
+      provider: input.data.provider,
+    });
+  }
   const { workspaceId, member } = actor;
-  const saved = await (
-    await workspaceOf(actor)
-  ).saveModelKey({ workspaceId, setBy: member, input: input.data });
+  const workspace = await workspaceOf(actor);
+  const saved = await workspace.saveModelKey({ workspaceId, setBy: member, input: input.data });
   if (!saved) {
     return inputErrors({
       [HOME_INPUTS.key]: "Set MCP_TOKEN_ENCRYPTION_KEY to store model keys from Slack.",
     });
+  }
+  if (switchToOwn) {
+    await workspace.setAiMode({ workspaceId, setBy: member, mode: "own" });
+  } else if ((await workspace.aiMode(workspaceId)) === "credits") {
+    // On Carl's AI a saved key does nothing yet, so the admin is asked whether to switch now.
+    refreshLater(actor);
+    return updateModal(switchToOwnKeyModal());
   }
   return undefined;
 }
@@ -140,10 +202,24 @@ async function saveLimit(actor: Actor, view: ViewSubmission["view"], isDefault: 
   return undefined;
 }
 
+async function saveInstructions(actor: Actor, view: ViewSubmission["view"]) {
+  const text = workspaceInstructionsInput.safeParse(
+    inputValue(view, HOME_INPUTS.instructions) ?? "",
+  );
+  if (!text.success) {
+    const message = text.error.issues[0]?.message ?? "Shorten the instructions.";
+    return inputErrors({ [HOME_INPUTS.instructions]: message });
+  }
+  const { workspaceId, member } = actor;
+  await (
+    await workspaceOf(actor)
+  ).setWorkspaceInstructions({ workspaceId, setBy: member, text: text.data });
+  return undefined;
+}
+
 const autoTopUpRefusals = {
   no_card: "Buy a credit pack in the dashboard once to save a card first.",
   blocked_region: "Carl credits are not available in your billing region.",
-  needs_web: "Turn auto top-up on once in the dashboard first. After that you can change it here.",
   not_installed: "Connect this workspace to a Carl organization first.",
 };
 
@@ -190,6 +266,14 @@ async function handleSubmission(actor: Actor, { view }: ViewSubmission) {
     case HOME_MODALS.autoTopUp:
       failed = await saveAutoTopUp(actor, view);
       break;
+    case HOME_MODALS.instructions:
+      failed = await saveInstructions(actor, view);
+      break;
+    case HOME_MODALS.switchToOwn: {
+      const { workspaceId, member: setBy } = actor;
+      await (await workspaceOf(actor)).setAiMode({ workspaceId, setBy, mode: "own" });
+      break;
+    }
     default:
       actor.context.logger.debug("home.submission.unknown", { workspaceId: actor.workspaceId });
       return acknowledged();
