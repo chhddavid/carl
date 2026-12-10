@@ -34,7 +34,7 @@ export async function orgSpendSinceTopUp(
       ORDER BY created_at DESC, id DESC LIMIT 1
     )
     SELECT
-      COALESCE((SELECT available_micro_usd FROM balances WHERE org_id = ?1), 0) AS available,
+      COALESCE((SELECT included_micro_usd + purchased_micro_usd FROM balances WHERE org_id = ?1), 0) AS available,
       (SELECT idempotency_key FROM latest) AS topUpKey,
       COALESCE((
         SELECT SUM(amount_micro_usd) FROM ledger_entries

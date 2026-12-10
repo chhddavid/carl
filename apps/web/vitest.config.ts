@@ -16,6 +16,8 @@ export default defineConfig({
           SLACK_TOKEN_ENCRYPTION_KEY: btoa("x".repeat(32)),
           STRIPE_SECRET_KEY: "sk_test_fixture",
           STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+          STRIPE_PLAN_PRICE_ID: "price_fixture_plan",
+          STRIPE_PLAN_PORTAL_CONFIG_ID: "bpc_fixture_cancel_only",
           CARL_FEE_BPS: "1000",
           EDGE_SHARED_SECRET: "edge-secret-fixture",
           GITHUB_APP_ID: "123",

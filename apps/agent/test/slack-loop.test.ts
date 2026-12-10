@@ -9,7 +9,7 @@ import {
 } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
-import { simulateReadableStream } from "ai";
+import { APICallError, simulateReadableStream } from "ai";
 import {
   createExecutionContext,
   createMessageBatch,
@@ -1004,4 +1004,124 @@ it("retries a run the thread agent could not finish, then gives up after three a
   const last = await attempt(3);
   expect(last.retryMessages).toEqual([]);
   expect(last.explicitAcks).toEqual(["d"]);
+});
+
+it("sends a coding request to the coding queue and the rest to the chat queue", async () => {
+  const context = createExecutionContext();
+  const chat = ingress(context);
+  const codingSend = vi.fn<Queue["send"]>();
+  const bindings = {
+    ...env,
+    CARL_JOBS: { send: chat.send, sendBatch: chat.sendBatch },
+    CARL_CODING_JOBS: { send: codingSend, sendBatch: vi.fn<Queue["sendBatch"]>() },
+  };
+  const coding = {
+    ...slackMention,
+    event_id: "Ev_coding_route",
+    event: {
+      ...slackMention.event,
+      channel: "CCODING",
+      channel_type: "channel",
+      text: "<@U_carl> fix https://github.com/acme/app/issues/12",
+    },
+  };
+  const response = await worker.fetch(await signedRequest(coding), bindings, context);
+  expect(response.status).toBe(200);
+  expect(codingSend).toHaveBeenCalledOnce();
+  expect(codingSend.mock.calls[0]?.[0]).toMatchObject({
+    kind: "message",
+    eventId: "Ev_coding_route",
+  });
+  // The channel observation stays on the chat queue.
+  expect(chat.sendBatch).not.toHaveBeenCalled();
+  expect(chat.send).toHaveBeenCalledOnce();
+  expect(chat.send.mock.calls[0]?.[0]).toMatchObject({ kind: "knowledge" });
+
+  const plain = { ...slackMention, event_id: "Ev_chat_route" };
+  expect((await worker.fetch(await signedRequest(plain), bindings, context)).status).toBe(200);
+  expect(codingSend).toHaveBeenCalledOnce();
+  expect(chat.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "message", eventId: "Ev_chat_route" }),
+  );
+});
+
+it("keeps coding requests on the one queue where no coding queue is bound", async () => {
+  const { fetch, send } = ingress();
+  const coding = {
+    ...slackMention,
+    event_id: "Ev_coding_selfhost",
+    event: { ...slackMention.event, text: "<@U_carl> fix https://github.com/acme/app/issues/12" },
+  };
+  expect((await fetch(await signedRequest(coding))).status).toBe(200);
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "message", eventId: "Ev_coding_selfhost" }),
+  );
+});
+
+it("tells the thread Carl is paused, without calling the model or charging", async () => {
+  const job = await ingest("T_paused", "Ev_paused");
+  const { requests, model } = await observeThread(job);
+  const stub = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  await runInDurableObject(stub, (agent) => {
+    Object.defineProperty(agent, "env", { value: { ...env, CARL_PAUSED: "1" } });
+  });
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(0);
+  const posts = requests.filter(({ method }) => method === "chat.postMessage");
+  expect(posts.map(({ body }) => body.get("text"))).toEqual([
+    "Carl is paused for a few minutes, nothing was charged.",
+  ]);
+  expect(await inspectLedger(job.message.workspaceId)).toEqual({ rows: [], total: 0 });
+});
+
+it("retries a busy provider, then says Carl is busy and refunds every hold", async () => {
+  const job = await ingest("T_busy", "Ev_busy");
+  const model = new FakeLanguageModel({
+    doStream: () =>
+      Promise.reject(
+        new APICallError({
+          message: "Resource has been exhausted (e.g. check quota).",
+          url: "https://provider.test/v1",
+          requestBodyValues: {},
+          statusCode: 429,
+          isRetryable: true,
+        }),
+      ),
+  });
+  const { requests } = await observeThread(job, { model });
+  const stub = await getAgentByName(env.THREAD_AGENT, threadAgentName(job.message));
+  const waits: number[] = [];
+  await runInDurableObject(stub, (agent) => {
+    const wire = (agent as unknown as { wireTask: typeof wireThread }).wireTask;
+    Object.defineProperty(agent, "wireTask", {
+      value: (async (...args) => {
+        const wiring = await wire(...args);
+        const sleep = (ms: number) => {
+          waits.push(ms);
+          return Promise.resolve();
+        };
+        return { ...wiring, deps: { ...wiring.deps, sleep } };
+      }) satisfies typeof wireThread,
+    });
+  });
+  await deliver(job);
+  expect(model.doStreamCalls).toHaveLength(4);
+  expect(waits).toHaveLength(3);
+  const failures = requests.filter(({ method }) => method === "chat.stopStream");
+  expect(failures).toHaveLength(1);
+  expect(failures[0]?.body.get("markdown_text")).toContain(
+    "Carl is busy right now, try again in a minute.",
+  );
+  const { rows, total } = await inspectLedger(job.message.workspaceId);
+  expect(rows.map(({ kind }) => kind)).toEqual([
+    "reserve",
+    "release",
+    "reserve",
+    "release",
+    "reserve",
+    "release",
+    "reserve",
+    "release",
+  ]);
+  expect(total).toBe(0);
 });

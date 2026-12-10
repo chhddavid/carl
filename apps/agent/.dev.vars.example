@@ -24,6 +24,9 @@ GOOGLE_GENERATIVE_AI_API_KEY=
 # MODEL_PROVIDER=openrouter
 # MODEL_ID=google/gemma-4-31b-it:free
 
+# Operator kill-switch (either mode). Set to 1 to stop new tasks and learning; running tasks finish.
+CARL_PAUSED=
+
 # Hosted settings (use .dev.vars.hosted and leave SLACK_BOT_TOKEN empty)
 # Shared Slack token key. Generate with openssl rand -base64 32.
 SLACK_TOKEN_ENCRYPTION_KEY=

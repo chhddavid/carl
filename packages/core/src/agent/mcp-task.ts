@@ -4,7 +4,7 @@ import { withAbort } from "../abort.js";
 import { replyPrivately } from "../chat.js";
 import { commandInstruction } from "../commands.js";
 import type { ChatFile } from "../chat.js";
-import { ValidationError } from "../errors.js";
+import { ProviderBusyError, ValidationError } from "../errors.js";
 import type { TaskId } from "../ids.js";
 import type { Logger } from "../log.js";
 import type {
@@ -285,7 +285,7 @@ export async function runMcpTask(
       (stop?.aborted ? stoppedMessage : message) ??
       (expired()
         ? limit
-        : error instanceof ValidationError
+        : error instanceof ValidationError || error instanceof ProviderBusyError
           ? error.message
           : "Carl couldn't finish this MCP reply.");
     logger.warn("mcp.task.stopped", { taskId: id, ...upstreamFields(error) });

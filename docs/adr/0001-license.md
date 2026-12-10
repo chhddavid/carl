@@ -1,20 +1,22 @@
-# 0001: Apache-2.0 license
+# 0001: FSL-1.1-ALv2 license
 
-- Status: Proposed
-- Date: 2026-12-02
-- Deciders: Maintainers
+- Status: Accepted
+- Date: 2026-12-09
+- Deciders: Daniel
 
 ## Context
-Carl's growth plan is GitHub stars, self-hosting and contributors, and the money comes from hosted AI usage, not from license fees. Companies adopt permissive licenses most easily. AGPL stops competitors hosting a closed fork, but many companies ban it and it slows contributions. Most viral open-source agent projects (OpenClaw, Codex CLI, Hermes Agent) use MIT or Apache-2.0.
+Carl's growth plan is GitHub stars, self-hosting and contributors, and the money comes from hosted AI usage, not from license fees. Self-hosting must stay free. Apache-2.0 (our first choice, proposed 2026-12-02) also lets anyone resell a hosted Carl, including competitors.
 
 ## Decision
-Apache-2.0 for the whole repo.
+Functional Source License, Version 1.1, Apache 2.0 Future License (FSL-1.1-ALv2) for the whole repo, licensor David Ch. Each version converts to Apache-2.0 two years after its release. Commits made before this change stay under Apache-2.0.
 
 ## Consequences
-- Same reach as MIT, plus an explicit patent grant, which enterprise legal teams prefer.
-- Anyone can host Carl commercially, including competitors. We accept that: our edge is the hosted product, the brand and speed.
+- Reason: stops others reselling hosted Carl while self-host stays free.
+- Anyone can read, fork, modify and self-host Carl for any permitted purpose, including internal use.
+- Offering a competing hosted product or service is not a permitted purpose until the two-year conversion to Apache-2.0.
 - Contributions are accepted under the same license (inbound = outbound), with a DCO sign-off and no CLA.
 
 ## Alternatives considered
-- MIT: equally simple, but no patent grant. A fine fallback.
-- AGPL-3.0: protects against closed hosted forks, but adds adoption friction we can't afford at launch.
+- Apache-2.0: maximum reach and patent grant, but anyone can host Carl commercially.
+- AGPL-3.0: protects against closed hosted forks, but many companies ban it and it slows contributions.
+- MIT: equally simple, but no patent grant and no protection against resale.

@@ -4,14 +4,15 @@ import type { KeyProvider } from "@carl/slack";
 import type { Agent } from "agents";
 import { z } from "zod";
 
-export const keyProvider = z.enum(["anthropic", "openai", "openrouter"]);
+export const keyProvider = z.enum(["anthropic", "openai", "google", "openrouter"]);
 const keyPrefix: Record<KeyProvider, string> = {
   anthropic: "sk-ant-",
   openai: "sk-",
+  google: "AIza",
   openrouter: "sk-or-",
 };
 
-/** A key typed into App Home. Not tested against the provider: tests and setup stay offline. */
+/** A key typed into App Home. App Home also checks it with the provider before saving it. */
 export const modelKeyInput = z
   .object({
     provider: keyProvider,
@@ -60,6 +61,10 @@ export class WorkspaceSettings {
 
   setSealedKey(provider: KeyProvider, sealed: string, setBy: MemberId, now: number) {
     this.set(sealedKey(provider), sealed, setBy, now);
+  }
+
+  removeSealedKey(provider: KeyProvider) {
+    this.sql`DELETE FROM workspace_settings WHERE key = ${sealedKey(provider)}`;
   }
 
   private get(key: string) {

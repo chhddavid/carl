@@ -125,13 +125,14 @@ class SdkModelKeyProvider implements ModelKeyProvider {
 export class ByokModelKeyProvider extends SdkModelKeyProvider {
   constructor(
     environment: ModelKeys,
-    stored: Partial<Record<"anthropic" | "openai" | "openrouter", string>>,
+    stored: Partial<Record<"anthropic" | "google" | "openai" | "openrouter", string>>,
     fetcher?: typeof fetch,
   ) {
     super(
       {
         ...environment,
         anthropic: stored.anthropic ?? environment.anthropic,
+        google: stored.google ?? environment.google,
         openai: stored.openai ?? environment.openai,
         openrouter: stored.openrouter ?? environment.openrouter,
       },

@@ -20,3 +20,8 @@ export const acknowledged = () => new Response(null, { status: 200 });
 export function inputErrors(errors: Record<string, string>) {
   return Response.json({ response_action: "errors", errors });
 }
+
+/** Replaces the open modal with the next step. */
+export function updateModal(view: unknown) {
+  return Response.json({ response_action: "update", view });
+}

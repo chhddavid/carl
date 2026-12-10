@@ -53,7 +53,7 @@ export function slackRoutes(now: () => number) {
   });
 
   routes.get("/oauth/callback", state.clear, requireInstaller, async (context) => {
-    const { config, installations } = context.var.services();
+    const { analytics, config, installations } = context.var.services();
     const { orgId } = context.var.installer;
     const query = await state.verify(context);
     if (!query) return context.redirect("/app?error=slack-state");
@@ -89,10 +89,18 @@ export function slackRoutes(now: () => number) {
       now(),
       channelLearning,
     ).catch(logRequestError);
+    // Counted once per workspace, now that its link is stored.
+    const counted = analytics.track({
+      key: `add_to_slack:${install.teamId}`,
+      name: "add_to_slack",
+      headers: context.req.raw.headers,
+      orgId,
+    });
+    const background = Promise.all([welcome, counted]);
     try {
-      context.executionCtx.waitUntil(welcome);
+      context.executionCtx.waitUntil(background);
     } catch {
-      await welcome;
+      await background;
     }
     const params = new URLSearchParams({
       installed: "1",

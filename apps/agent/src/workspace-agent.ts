@@ -2,8 +2,11 @@ import {
   ConfigError,
   InsufficientFundsError,
   NotInstalledError,
+  PlanInactiveError,
   ReservationError,
+  SandboxLimitError,
   SpendLimitError,
+  ToolLimitError,
   ValidationError,
   memberId,
   microUsd,
@@ -11,6 +14,7 @@ import {
   reservationId,
   taskId,
   workspaceId,
+  graceNudge,
 } from "@carl/core";
 import type {
   DeferredStoppedCharge,
@@ -24,10 +28,11 @@ import type {
   Reservation,
   ReservationId,
   SpendRequest,
+  TokenCount,
   WorkspaceId,
 } from "@carl/core";
 import { monthlyPeriod, quoteModelCost } from "@carl/metering";
-import { SlackChatPlatform, channelObservation } from "@carl/slack";
+import { MAX_HOME_RECEIPTS, SlackChatPlatform, channelObservation } from "@carl/slack";
 import type { ChannelObservation } from "@carl/slack";
 import { Agent } from "agents";
 import { z } from "zod";
@@ -73,6 +78,7 @@ import { workspaceAdmins } from "./wiring/admins.js";
 import { agentConfig, agentLogger } from "./wiring/config.js";
 import { selfHostGeneration } from "./wiring/knowledge-install.js";
 import { modeServices } from "./wiring/mode.js";
+import { carlPaused } from "./pause.js";
 import { bedrockCredentials } from "./wiring/model.js";
 import { generationId, lookupGeneration } from "./wiring/openrouter-stopped.js";
 import type { BillingAccount, WorkspaceBilling } from "./wiring/workspace.js";
@@ -80,10 +86,12 @@ import { WorkspaceAutoTopUp, autoTopUpChange } from "./workspace-auto-top-up.js"
 import { WorkspaceContext } from "./workspace-context.js";
 import {
   WorkspaceHome,
+  aiModeChange,
   homeRequest,
   memoryDeletion,
   modelChange,
   modelKeyChange,
+  modelKeyRemoval,
 } from "./workspace-home.js";
 import { WorkspaceLedger } from "./workspace-ledger.js";
 import {
@@ -121,7 +129,19 @@ type ReserveResult =
   | { kind: "reserved"; reservation: Reservation }
   | { kind: "spend_limit"; scope: SpendLimitError["scope"] }
   | { kind: "insufficient_funds" }
+  | { kind: "plan_inactive" }
+  | { kind: "sandbox_limit"; limit: number }
+  | { kind: "tool_limit"; limit: number }
   | { kind: "not_installed" };
+
+/** Whether a member's task may start, answered before anything is reserved. */
+export type TaskAdmission =
+  { kind: "ok" } | { kind: "plan_inactive" } | { kind: "no_key" } | { kind: "not_installed" };
+
+const receiptRequest = z.object({ workspaceId, taskId });
+const tokenCount = z
+  .object({ input: z.int().nonnegative(), output: z.int().nonnegative() })
+  .optional();
 
 export class WorkspaceAgent extends Agent<Env> {
   private services?: {
@@ -129,6 +149,7 @@ export class WorkspaceAgent extends Agent<Env> {
     logger: Logger;
     lookupStoppedUsage: (id: string) => ReturnType<typeof lookupGeneration>;
   };
+  private planUrl: string | undefined;
   private spending?: { ledger: WorkspaceLedger; limits: WorkspaceLimits; notices: SpendNotices };
   private memory?: WorkspaceMemory;
   private knowledge?: KnowledgeRuntime;
@@ -188,6 +209,7 @@ export class WorkspaceAgent extends Agent<Env> {
       installer: () => mode.installer(account),
       logger,
     });
+    this.planUrl = mode.topUpUrl;
     this.spending = {
       ledger,
       limits,
@@ -220,10 +242,21 @@ export class WorkspaceAgent extends Agent<Env> {
         storage,
         logger,
         workspaceId: account,
+        paused: () => carlPaused(this.env),
         models: mode.models(),
         spec: { provider: config.MODEL_PROVIDER, id: config.KNOWLEDGE_MODEL_ID ?? config.MODEL_ID },
+        // On its own key a workspace learns on that key, never on Carl's keys or credits.
+        ownKey: async () => {
+          const chosen = await this.settingsFor(account).home.threadModel();
+          if (!chosen.ownKey) return undefined;
+          if (!chosen.model) return "no_key";
+          return {
+            models: mode.models(undefined, chosen.keys, true),
+            spec: { provider: chosen.model.provider, id: chosen.model.id },
+          };
+        },
         billing: {
-          reserve: (request, org, id) => this.reserve(request, org, id),
+          reserve: (request, org, id, ownKey) => this.reserve(request, org, id, ownKey),
           close: async (id, org, actual) => {
             const { billing } = this.ready();
             const original = await billing.accountForReservation(id, org);
@@ -289,6 +322,9 @@ export class WorkspaceAgent extends Agent<Env> {
           config.GITHUB_APP_SLUG,
         ),
         currentOrg: async () => (await mode.credentials(account)).orgId,
+        access: mode.access,
+        sandboxDailyCap: config.CARL_MODE === "hosted" ? config.BYOK_SANDBOX_DAILY_CAP : undefined,
+        feeBps: config.CARL_MODE === "hosted" ? config.CARL_FEE_BPS : undefined,
         logger,
       }),
     };
@@ -627,6 +663,7 @@ export class WorkspaceAgent extends Agent<Env> {
     request: SpendRequest,
     expectedOrg?: OrgId,
     id?: ReservationId,
+    ownKey?: boolean,
   ): Promise<ReserveResult> {
     const { billing, logger } = this.ready();
     const spend = spendRequest.parse(request);
@@ -638,6 +675,7 @@ export class WorkspaceAgent extends Agent<Env> {
         spend,
         expectedOrgId.parse(expectedOrg),
         reservationId.optional().parse(id),
+        z.boolean().optional().parse(ownKey),
       );
       logger.info("billing.reserved", {
         reservationId: reservation.id,
@@ -654,15 +692,48 @@ export class WorkspaceAgent extends Agent<Env> {
         this.checkSpendAlerts(true);
         return { kind: "insufficient_funds" };
       }
+      if (error instanceof PlanInactiveError) return { kind: "plan_inactive" };
+      if (error instanceof SandboxLimitError) return { kind: "sandbox_limit", limit: error.limit };
+      if (error instanceof ToolLimitError) return { kind: "tool_limit", limit: error.limit };
       if (error instanceof NotInstalledError) return { kind: "not_installed" };
       throw error;
     }
   }
 
-  async settle(id: ReservationId, actual: MicroUsd, backgroundOrg?: OrgId): Promise<void> {
+  /**
+   * The check a task passes before it starts: a working plan and, on the workspace's own key, a
+   * saved key. Refusing here keeps the reason private and starts no work.
+   */
+  async admit(workspace: WorkspaceId): Promise<TaskAdmission> {
+    const { home } = this.settingsFor(workspace);
+    const admission = await this.ready().billing.admit();
+    if (admission.kind !== "ok") return admission;
+    if (admission.graceEnds !== undefined) {
+      // One note a week to the admins, off the task's path.
+      const text = graceNudge(admission.graceEnds, this.planUrl);
+      this.ctx.waitUntil(
+        this.owned(workspace, this.spending, "Workspace spend").notices.planNudge(Date.now(), text),
+      );
+    }
+    return admission.ownKey && !home.hasStoredKey() ? { kind: "no_key" } : { kind: "ok" };
+  }
+
+  /** Hosted only: what a finished task cost, for the receipt sent to the member who asked. */
+  taskReceipt(request: z.input<typeof receiptRequest>) {
+    const { workspaceId: workspace, taskId: task } = receiptRequest.parse(request);
+    this.settingsFor(workspace);
+    return this.ready().billing.receipt(task);
+  }
+
+  async settle(
+    id: ReservationId,
+    actual: MicroUsd,
+    backgroundOrg?: OrgId,
+    tokens?: TokenCount,
+  ): Promise<void> {
     const reservation = reservationId.parse(id);
     const account = await this.billingAccount(reservation, backgroundOrg);
-    await this.settleReservation(reservation, microUsd(actual), account);
+    await this.settleReservation(reservation, microUsd(actual), account, tokenCount.parse(tokens));
   }
 
   async deferStoppedCharge(input: DeferredStoppedCharge): Promise<void> {
@@ -722,9 +793,10 @@ export class WorkspaceAgent extends Agent<Env> {
     reservation: ReservationId,
     actual: MicroUsd,
     { gate, ledger, account }: BillingAccount,
+    tokens?: TokenCount,
   ): Promise<void> {
     const { billing, logger } = this.ready();
-    await gate.settle(reservation, actual);
+    await gate.settle(reservation, actual, tokens);
     await billing.forget(reservation);
     this.checkSpendAlerts(false);
     const rows = await ledger.entries(account, { reservationId: reservation });
@@ -812,7 +884,14 @@ export class WorkspaceAgent extends Agent<Env> {
     });
     const state = await home.state(member, isAdmin, spend);
     const autoTopUp = isAdmin ? await this.autoTopUp?.home(Date.now()) : undefined;
-    return autoTopUp ? { ...state, autoTopUp } : state;
+    const withTopUp = autoTopUp ? { ...state, autoTopUp } : state;
+    // Receipts are hosted only, and each member sees their own.
+    return state.aiMode
+      ? {
+          ...withTopUp,
+          receipts: await this.ready().billing.receipts(member, MAX_HOME_RECEIPTS),
+        }
+      : withTopUp;
   }
 
   /** Hosted only: the auto top-up settings an admin edits in App Home. */
@@ -842,10 +921,27 @@ export class WorkspaceAgent extends Agent<Env> {
     return this.settingsFor(parsed.workspaceId).home.setModel(parsed);
   }
 
+  /** Hosted only: switches between Carl's credits and the workspace's own key. */
+  setAiMode(change: z.input<typeof aiModeChange>) {
+    const parsed = aiModeChange.parse(change);
+    return this.settingsFor(parsed.workspaceId).home.setAiMode(parsed);
+  }
+
+  /** Hosted only: `credits` or `own`, so a key saved on Carl's AI can offer the switch. */
+  aiMode(workspace: WorkspaceId) {
+    return this.settingsFor(workspaceId.parse(workspace)).home.aiMode();
+  }
+
   /** Returns only whether the key was saved. */
   saveModelKey(change: z.input<typeof modelKeyChange>) {
     const parsed = modelKeyChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.saveKey(parsed);
+  }
+
+  /** Returns only whether a saved key was removed. */
+  removeModelKey(removal: z.input<typeof modelKeyRemoval>) {
+    const parsed = modelKeyRemoval.parse(removal);
+    return this.settingsFor(parsed.workspaceId).home.removeKey(parsed);
   }
 
   deleteMemoryFact(deletion: z.input<typeof memoryDeletion>) {
