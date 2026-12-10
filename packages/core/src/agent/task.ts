@@ -22,6 +22,22 @@ export interface TaskInput {
   readonly commands?: CarlCommands;
   /** Continues a task that waited for an approval, instead of reading the conversation. */
   readonly resume?: TaskResume;
+  /** Set for a run of a saved schedule (ADR 0034). */
+  readonly schedule?: ScheduledRun;
+}
+
+/** One run of a saved schedule. The schedule comes from the task, never from the model. */
+export interface ScheduledRun {
+  /** What earlier runs saved for this one. Empty when there are none. */
+  readonly notes: string;
+  /** The JSON body of the webhook request that started this run. */
+  readonly payload?: string | undefined;
+  /** A webhook-only schedule's run without a payload, such as its test run. */
+  readonly noPayload?: boolean | undefined;
+  /** The run after `confirm`: tools that change other systems are refused and notes aren't saved. */
+  readonly testRun: boolean;
+  /** Replaces the schedule's notes. */
+  saveNotes(notes: string): Promise<void>;
 }
 
 /** `waiting`: the task stopped on an Ask call and resumes when a member decides it. */

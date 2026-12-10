@@ -15,6 +15,8 @@ export const mcpToolRequest = z.object({
   deadline: z.int().positive().optional(),
   /** A member approved this exact call, so an Ask tool may run. */
   approved: z.boolean().optional(),
+  /** A schedule's test run: only known read tools run (ADR 0034). */
+  readOnly: z.literal(true).optional(),
 });
 export type McpToolRequest = z.input<typeof mcpToolRequest>;
 export type McpToolResult =

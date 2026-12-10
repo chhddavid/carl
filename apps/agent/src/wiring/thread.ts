@@ -187,5 +187,6 @@ export async function wireThread(
     analysis,
     coding: coding && { ...coding, verifyWorkspace },
     maxOutputTokens: config.MAX_OUTPUT_TOKENS,
+    agentUrl: config.agentUrl,
   };
 }

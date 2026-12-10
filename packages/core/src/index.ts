@@ -31,6 +31,7 @@ export { compactInput, searchDescription, searchWords, toolSearchText } from "./
 export * from "./sealed-envelope.js";
 export * from "./agent/mcp-task.js";
 export { readPage, resultHandle, taskResultLimit } from "./agent/task-results.js";
+export { scheduleNotesLimit, scheduleWebhookBodyLimit } from "./agent/schedule-tools.js";
 export type { ResultReadOptions, ResultStore } from "./agent/task-results.js";
 export type { CarlCommands } from "./agent/carl-tools.js";
 export { runApprovedCarlCall } from "./agent/carl-tools.js";

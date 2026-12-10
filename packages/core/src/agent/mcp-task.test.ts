@@ -792,3 +792,20 @@ it("delivers prepared CSV files before it waits for approval", async () => {
     request.mock.invocationCallOrder[0] ?? 0,
   );
 });
+
+it("marks a test run's tool calls read-only and offers the notes tool", async () => {
+  const { deps, model } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+  const saveNotes = vi.fn(() => Promise.resolve());
+  const schedule = { notes: "", testRun: true, saveNotes };
+  await runMcpTask({ ...task, schedule }, deps);
+  expect(deps.callTool).toHaveBeenCalledWith(expect.objectContaining({ readOnly: true }));
+  expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toContain(
+    "update_schedule_notes",
+  );
+});
+
+it("leaves real runs' tool calls without the read-only flag", async () => {
+  const { deps } = fixture(scripted([() => callTool(`${linear}/list_issues`)]));
+  await runMcpTask(task, deps);
+  expect(deps.callTool).toHaveBeenCalledWith(expect.not.objectContaining({ readOnly: true }));
+});

@@ -177,6 +177,7 @@ export function approvalArgumentChunks(args: Readonly<Record<string, JSONValue>>
 const subjects: Partial<Record<CarlToolName, string>> = {
   manage_connection: "connection",
   manage_schedule: "schedule",
+  schedule_webhook: "the webhook of schedule",
   change_memory: "saved fact",
 };
 

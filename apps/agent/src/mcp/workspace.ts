@@ -4,6 +4,7 @@ import {
   connectionId,
   decideToolPolicy,
   findMcpPreset,
+  isKnownRead,
   mcpActor,
   mcpInputSchema,
   mcpPreset,
@@ -733,6 +734,19 @@ export class WorkspaceMcp {
     return result;
   }
 
+  /** One cached tool's policy facts, from the admin's overrides. */
+  private policyTool(
+    tool: Pick<McpToolRow, "name" | "input_schema" | "annotations">,
+    access: ReadonlyMap<string, "allow" | "deny">,
+  ) {
+    return {
+      name: tool.name,
+      destructiveHint: destructive(tool.annotations),
+      usableSchema: tool.input_schema !== "",
+      access: access.get(tool.name) ?? null,
+    };
+  }
+
   /** One cached tool's policy, from the current preset list and the admin's overrides. */
   private policy(
     row: McpConnection,
@@ -740,12 +754,7 @@ export class WorkspaceMcp {
     access: ReadonlyMap<string, "allow" | "deny">,
   ) {
     return decideToolPolicy(
-      {
-        name: tool.name,
-        destructiveHint: destructive(tool.annotations),
-        usableSchema: tool.input_schema !== "",
-        access: access.get(tool.name) ?? null,
-      },
+      this.policyTool(tool, access),
       { preset: row.preset },
       // Tools that aren't known reads ask anyway, so untrusted content changes nothing here.
       { readUntrusted: false },
@@ -761,14 +770,26 @@ export class WorkspaceMcp {
   }
 
   /**
-   * The enforcement point: Off never runs, and Ask runs only a call a member approved. Arguments
-   * are checked first, so a member is never asked to approve a call that can't run.
+   * The enforcement point: Off never runs, a test run calls only known reads, and Ask runs only a
+   * call a member approved. Arguments are checked first, so a member is never asked to approve a
+   * call that can't run.
    */
   private checkTool(row: McpConnection, request: z.output<typeof mcpToolRequest>) {
     const tool = this.toolsFor(row).find(({ name }) => name === request.tool);
     if (!tool) return refused("unknown_tool", "Carl refused a tool the server did not advertise.");
     if (tool.policy === "off")
       return refused("tool_off", "Carl refused a tool that is turned off.");
+    const facts = this.policyTool(tool, this.store.toolAccess(row.id));
+    if (request.readOnly && !isKnownRead(facts, { preset: row.preset })) {
+      const real =
+        tool.policy === "ask"
+          ? `would ask <@${request.actor.memberId}> to approve it first`
+          : "would call it";
+      return refused(
+        "test_run",
+        `Test run: Carl didn't call this tool because test runs only use read tools. A real run ${real}.`,
+      );
+    }
     const problem = argumentProblem(tool.input_schema, request.args);
     if (problem) return refused("invalid_arguments", problem);
     if (tool.policy === "ask" && request.approved !== true)

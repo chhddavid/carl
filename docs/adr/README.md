@@ -39,6 +39,7 @@ Facts quoted in these ADRs were verified against official docs on 2026-12-02.
 | [0031](0031-analysis-sandbox.md) | Run Python for analysis in the code sandbox, offline, with files back in the thread | Proposed |
 | [0032](0032-hosted-domain-app-hirecarl.md) | Serve hosted Carl on app.hirecarl.com | Superseded by 0033 |
 | [0033](0033-one-site-hirecarl.md) | One site: the landing page and the app on hirecarl.com | Accepted |
+| [0034](0034-schedule-test-runs-notes-history-webhooks.md) | Schedule test runs, notes, run history and webhook triggers | Proposed |
 | [0035](0035-auto-top-up.md) | Optional auto top-up for hosted credits | Proposed |
 | [0036](0036-hosted-plan.md) | The hosted plan: $39 a month per workspace | Proposed |
 | [0037](0037-plan-gate-and-own-key.md) | The plan gate and the workspace's own AI key | Proposed |

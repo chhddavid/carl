@@ -58,8 +58,13 @@ import {
   scheduleFinish,
   scheduleList,
   scheduleLookup,
+  scheduleNotes,
   scheduleOccurrence,
   scheduleRunKey,
+  scheduleRunsRequest,
+  scheduleTestReport,
+  scheduleWebhookCall,
+  webhookChange,
 } from "./schedule-records.js";
 import type {
   DraftOwner,
@@ -69,8 +74,13 @@ import type {
   ScheduleFinish,
   ScheduleList,
   ScheduleLookup,
+  ScheduleNotes,
   ScheduleOccurrence,
   ScheduleRunKey,
+  ScheduleRunsRequest,
+  ScheduleTestReport,
+  ScheduleWebhookCall,
+  WebhookChange,
 } from "./schedule-records.js";
 import { SpendNotices } from "./spend-notices.js";
 import { reportWindow, usageSummary, weeklyUsage } from "./spend-summary.js";
@@ -500,6 +510,33 @@ export class WorkspaceAgent extends Agent<Env> {
   finishScheduleRun(request: ScheduleFinish) {
     const parsed = scheduleFinish.parse(request);
     return this.schedulesFor(parsed.workspaceId).finish(parsed);
+  }
+
+  /** Adds a test run to its schedule's history. A test run changes no schedule state. */
+  recordScheduleTest(report: ScheduleTestReport) {
+    const { workspaceId, ...parsed } = scheduleTestReport.parse(report);
+    this.schedulesFor(workspaceId).recordHistory(parsed, "test");
+  }
+
+  listScheduleRuns(request: ScheduleRunsRequest) {
+    const parsed = scheduleRunsRequest.parse(request);
+    return Promise.resolve(this.schedulesFor(parsed.workspaceId).history(parsed));
+  }
+
+  saveScheduleNotes(request: ScheduleNotes) {
+    const parsed = scheduleNotes.parse(request);
+    this.schedulesFor(parsed.workspaceId).saveNotes(parsed);
+  }
+
+  /** Returns a new secret only on create; the caller sends it to the member privately. */
+  changeScheduleWebhook(change: WebhookChange) {
+    const parsed = webhookChange.parse(change);
+    return this.schedulesFor(parsed.workspaceId).changeWebhook(parsed);
+  }
+
+  acceptScheduleWebhook(call: ScheduleWebhookCall) {
+    const parsed = scheduleWebhookCall.parse(call);
+    return this.schedulesFor(parsed.workspaceId).acceptWebhook(parsed);
   }
 
   private schedulesFor(workspace = workspaceId.parse(this.name)) {

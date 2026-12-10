@@ -93,6 +93,16 @@ describe("parseSchedule", () => {
     expect(parse(text)).toBeUndefined();
   });
 
+  it.each([
+    "on webhook summarize the Linear issue",
+    "<@UCARL> On Webhook: summarize the Linear issue",
+  ])("parses %s as a webhook trigger", (text) => {
+    expect(parse(text)).toEqual({
+      prompt: "summarize the Linear issue",
+      rule: { kind: "webhook" },
+    });
+  });
+
   it("keeps the rest of the prompt including line breaks and Slack links", () => {
     const prompt = "post a summary\nand include <https://example.com|the invoice>";
     expect(parse(`every day at 9 to ${prompt}`)).toMatchObject({ prompt });
