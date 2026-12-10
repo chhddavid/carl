@@ -61,6 +61,8 @@ interface HomeServices {
   readonly memory: WorkspaceMemory;
   readonly connections: (org: OrgId | undefined, member: MemberId, admin: boolean) => Connections;
   readonly github: boolean;
+  /** Hosted only: the web app's Connections page for this workspace. */
+  readonly connectionsUrl?: string | undefined;
   readonly currentOrg: () => Promise<OrgId | undefined>;
   /** Hosted only: the organization's own-key switch. */
   readonly access?: HostedAccess | undefined;
@@ -192,7 +194,11 @@ export class WorkspaceHome {
       ...(access && sandboxDailyCap !== undefined
         ? { aiMode: { mode: ownKey ? ("own" as const) : ("credits" as const), sandboxDailyCap } }
         : {}),
-      connections: { mcp: connections(org, member, isAdmin), github },
+      connections: {
+        mcp: connections(org, member, isAdmin),
+        github,
+        ...(this.services.connectionsUrl ? { webUrl: this.services.connectionsUrl } : {}),
+      },
       spend,
       memory: memory.listAll(org, MAX_HOME_FACTS),
     };

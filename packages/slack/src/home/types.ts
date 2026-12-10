@@ -42,6 +42,8 @@ export interface ConnectionsHome {
   /** Undefined when MCP is not configured for this deployment. */
   readonly mcp: readonly { readonly name: string; readonly status: string }[] | undefined;
   readonly github: boolean;
+  /** Hosted only: the web app's Connections page. */
+  readonly webUrl?: string | undefined;
 }
 
 export type BudgetView =

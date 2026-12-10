@@ -17,6 +17,8 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createWebAuth } from "../src/auth.js";
 import { authForm } from "../src/auth-form.js";
 import { wireWeb } from "../src/index.js";
+import { connectionsAction, connectionsPage } from "../src/connections.js";
+import type { ConnectionsBinding } from "../src/connections-binding.js";
 import { appPage, usagePage } from "../src/page-data.js";
 import { webServices } from "../src/services.js";
 
@@ -1480,4 +1482,92 @@ it("keeps the plan routes owner-only and off when no price is configured", async
     off,
   );
   expect(response.headers.get("Location")).toBe("/app?error=plan-unavailable");
+});
+
+it("lists and starts connections for the signed-in Slack member through the agent", async () => {
+  const owner = await signIn("WebConnect");
+  const stranger = await signIn("WebStranger");
+  mockSlackInstall(
+    "TCONNECT",
+    vi.fn(() => HttpResponse.json({ ok: true })),
+  );
+  const install = await startInstall(owner);
+  await installCallback(install.cookie, install.state);
+  const list = vi.fn<ConnectionsBinding["list"]>().mockResolvedValue({
+    role: "admin",
+    connections: [
+      {
+        id: "c_aaaaaaaa",
+        name: "Linear",
+        preset: "linear",
+        host: "mcp.linear.app",
+        status: "active",
+        private: false,
+      },
+    ],
+  });
+  const run = vi
+    .fn<ConnectionsBinding["run"]>()
+    .mockResolvedValueOnce({ kind: "redirect", url: "https://carl.example.test/mcp/connect/t" })
+    .mockResolvedValueOnce({
+      kind: "message",
+      text: "Only a Slack workspace admin can use `connect`.",
+    });
+  const services = () => webServices({ ...env, CARL_AGENT: { list, run } }, Date.now);
+  const page = (cookie: string, query = "") =>
+    connectionsPage(
+      new Request(`${origin}/app/connections${query}`, { headers: { Cookie: cookie } }),
+      services(),
+    );
+
+  const shown = await page(owner.cookie, "?team=TCONNECT&connected=c_aaaaaaaa");
+  if (shown instanceof Response) throw new Error("Expected connections data");
+  expect(shown).toMatchObject({ team: "TCONNECT", role: "admin", connected: "Linear" });
+  expect(shown.presets.map(({ preset }) => preset)).toContain("linear");
+  expect(list).toHaveBeenCalledWith({
+    workspaceId: "TCONNECT",
+    memberId: "UWebConnect",
+    orgId: owner.org,
+  });
+  // Another organization never reaches the agent with this workspace.
+  const elsewhere = await page(stranger.cookie, "?team=TCONNECT");
+  if (elsewhere instanceof Response) throw new Error("Expected connections data");
+  expect(elsewhere).toMatchObject({ team: undefined, role: "ineligible", connections: [] });
+  expect(list).toHaveBeenCalledOnce();
+
+  const submit = (body: Record<string, string>, requestOrigin = origin) =>
+    connectionsAction(
+      new Request(`${origin}/app/connections`, {
+        method: "POST",
+        headers: { Cookie: owner.cookie, Origin: requestOrigin },
+        body: new URLSearchParams(body),
+      }),
+      services(),
+    );
+  const connect = { intent: "connect", team: "TCONNECT", target: "linear", private: "on" };
+  expect((await submit(connect, "https://evil.example")) as Response).toMatchObject({
+    status: 403,
+  });
+  const redirected = await submit(connect);
+  if (!(redirected instanceof Response)) throw new Error("Expected a redirect");
+  expect(redirected.status).toBe(303);
+  expect(redirected.headers.get("Location")).toBe("https://carl.example.test/mcp/connect/t");
+  expect(run).toHaveBeenLastCalledWith({
+    workspaceId: "TCONNECT",
+    memberId: "UWebConnect",
+    orgId: owner.org,
+    action: { kind: "connect", target: "linear", private: true },
+  });
+  await expect(submit({ ...connect, private: "" })).resolves.toEqual({
+    notice: "Choose a service, or enter a public HTTPS MCP server URL.",
+  });
+  await expect(
+    submit({ intent: "disconnect", team: "TCONNECT", id: "c_aaaaaaaa" }),
+  ).resolves.toEqual({
+    notice: "Only a Slack workspace admin can use connect.",
+  });
+  await expect(submit({ ...connect, target: "http://plain.example/mcp" })).resolves.toMatchObject({
+    notice: expect.stringContaining("HTTPS") as unknown,
+  });
+  expect(run).toHaveBeenCalledTimes(2);
 });
