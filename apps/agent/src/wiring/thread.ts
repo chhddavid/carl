@@ -142,6 +142,7 @@ export async function wireThread(
       return [...saved, ...learned];
     },
     ...(services.topUpUrl === undefined ? {} : { topUpUrl: services.topUpUrl }),
+    ...(chosen.instructions ? { workspaceInstructions: chosen.instructions } : {}),
     ...(env.CODE_SANDBOX ? {} : { analysisUnavailable }),
   };
   const sandbox = env.CODE_SANDBOX;

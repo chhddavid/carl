@@ -97,6 +97,17 @@ Use these commands in a channel mention or a DM:
 - `@Carl memory` lists the saved facts and their IDs.
 - `@Carl memory edit 1 we deploy on Fridays` updates fact 1. `@Carl memory delete 1` removes it. Only the person who saved a fact can edit or delete it.
 
+## Workspace instructions
+
+Workspace instructions are a custom prompt that Carl follows for everyone in the workspace, in every reply, scheduled task, connection task and coding task. Use them for tone, format, language and how your team works, for example "Reply in British English" or "Keep summaries to five bullets". They can be up to 4,000 characters.
+
+Workspace admins and owners set them in Carl's App Home under **Workspace instructions**, or in a mention or DM:
+
+- `@Carl instructions` shows them. Anyone in the workspace can use it.
+- `@Carl instructions set <text>` replaces them. `@Carl instructions clear` removes them.
+
+Carl adds them after its own rules, so they cannot turn off its safety rules. Content labeled untrusted stays data, and tools keep their approvals. Changing the instructions changes the cached prompt, so the next request in each thread pays one cache write.
+
 ## Scheduled tasks
 
 Mention `@carl` in Slack or send a DM with `remind me tomorrow at 9am to send the invoice` or `every Monday at 9 post a summary`. Carl shows what will run, where it will post, the next run in your Slack time zone, and an estimated cost. Reply `confirm` or `cancel` in that thread within 30 minutes.

@@ -3,7 +3,8 @@ import type { TaskReceipt } from "@carl/core";
 import type { AnyHomeTabBlock } from "slack-web-api-client";
 import { expect, it } from "vitest";
 import { autoTopUpModal } from "./auto-top-up.js";
-import { HOME_ACTIONS, HOME_MODALS } from "./ids.js";
+import { HOME_ACTIONS, HOME_INPUTS, HOME_MODALS } from "./ids.js";
+import { instructionsModal } from "./instructions.js";
 import { memorySection } from "./memory.js";
 import { receiptText } from "../receipt-lines.js";
 import {
@@ -83,11 +84,19 @@ it("starts with the unchanged intro and lists every settings section for admins"
     "Hey, I’m Carl",
     "Model",
     "Model keys",
+    "Workspace instructions",
     "Connections",
     "Spend",
     "Channel memory",
   ]);
-  expect(controls(blocks)).toEqual(["static_select", "actions", "button", "actions", "button"]);
+  expect(controls(blocks)).toEqual([
+    "static_select",
+    "actions",
+    "button",
+    "button",
+    "actions",
+    "button",
+  ]);
   const text = json(blocks);
   // Auto top-up is hosted only, so a self-hosted view has none of its actions,
   // and the channel picker appears only when channel learning is on.
@@ -549,6 +558,48 @@ it("builds a notice modal with nothing to submit", () => {
     title: { text: "OpenAI key" },
     private_metadata: "openai",
   });
+});
+
+it("shows the workspace instructions quoted and escaped, with Edit for admins only", () => {
+  const instructions = "Reply in <!channel> English.\nKeep it short.";
+  const admin = json(view(state({ instructions })).blocks);
+  expect(admin).toContain(">Reply in &lt;!channel&gt; English.\\n>Keep it short.");
+  expect(admin).toContain(HOME_ACTIONS.openInstructions);
+  expect(admin).toContain('"text":"Edit"');
+
+  const member = json(view(state({ isAdmin: false, instructions })).blocks);
+  expect(member).toContain("Keep it short.");
+  expect(member).not.toContain(HOME_ACTIONS.openInstructions);
+  expect(member).toContain("Workspace admins can change them.");
+});
+
+it("offers to add instructions when there are none, and cuts long ones short", () => {
+  const empty = json(view(state()).blocks);
+  expect(empty).toContain("_No instructions yet._");
+  expect(empty).toContain('"text":"Add"');
+  const long = json(view(state({ instructions: "a".repeat(4_000) })).blocks);
+  expect(long).toContain(`${"a".repeat(599)}…`);
+  expect(long).not.toContain("a".repeat(600));
+});
+
+it("prefills the instructions modal and lets an empty value clear them", () => {
+  const modal = instructionsModal("Be brief.");
+  expect(modal.callback_id).toBe(HOME_MODALS.instructions);
+  expect(modal.blocks).toMatchObject([
+    {
+      type: "input",
+      block_id: HOME_INPUTS.instructions,
+      optional: true,
+      element: {
+        type: "plain_text_input",
+        action_id: HOME_INPUTS.instructions,
+        multiline: true,
+        max_length: 4_000,
+        initial_value: "Be brief.",
+      },
+    },
+  ]);
+  expect(JSON.stringify(instructionsModal(undefined))).not.toContain("initial_value");
 });
 
 it("names models the way people say them", () => {

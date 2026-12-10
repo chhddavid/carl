@@ -54,6 +54,7 @@ import { scheduleCommand } from "./schedule-commands.js";
 import type { ScheduleLookup, ScheduleRecord, ScheduleTestReport } from "./schedule-records.js";
 import { meterRun, threadLink } from "./schedule-report.js";
 import { shortSlackPrompt } from "./slack-text.js";
+import { instructionsCommand } from "./instructions-commands.js";
 import { usageCommand } from "./usage-commands.js";
 import { TaskResults } from "./task-results.js";
 import { agentLogger, errorCode } from "./wiring/config.js";
@@ -181,8 +182,17 @@ export class ThreadAgent extends Agent<Env> {
               store: workspace,
               isAdmin: (member) => admins.isAdmin(member),
             });
+        const instructions =
+          command || usage
+            ? undefined
+            : await instructionsCommand(message, {
+                store: workspace,
+                isAdmin: (member) => admins.isAdmin(member),
+              });
         if (usage) {
           await replyPrivately(deps.chat, ref, userId, usage);
+        } else if (instructions) {
+          await chat.postMessage(ref, instructions);
         } else if (command) {
           if (!mcp) await deps.chat.postMessage(ref, mcpSetupRequired);
           else if (command === "help") await deps.chat.postMessage(ref, commandHelp);

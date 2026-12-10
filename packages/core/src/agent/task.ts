@@ -55,6 +55,8 @@ export interface TaskDependencies extends StoppedBilling {
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly topUpUrl?: string;
   readonly recall?: (ref: ThreadRef, request: string) => Promise<readonly string[]>;
+  /** What the workspace's admins told Carl to always follow, added to every task's prompt. */
+  readonly workspaceInstructions?: string;
   /** Runs Python for analysis. Without it, the run_python tool is not offered. */
   readonly analysis?: AnalysisServices;
   /** Without `analysis`: one sentence on how an admin turns code runs on, for the model. */

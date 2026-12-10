@@ -1,6 +1,7 @@
 import { aiModeSection } from "./ai-mode.js";
 import { autoTopUpSection } from "./auto-top-up.js";
 import { connectionsSection } from "./connections.js";
+import { instructionsSection } from "./instructions.js";
 import { introSection } from "./intro.js";
 import type { HomeLearning } from "./intro.js";
 import { modelKeySection } from "./keys.js";
@@ -29,6 +30,7 @@ export function homeSections(
     ...(aiMode ? [aiModeSection(aiMode, isAdmin, modelKeys)] : []),
     modelSection(state.model, isAdmin, ownKeys, aiMode !== undefined),
     ...(modelKeys && !aiMode ? [modelKeySection(modelKeys, isAdmin)] : []),
+    instructionsSection(state.instructions, isAdmin),
     connectionsSection(state.connections),
     spendSection(state.spend, isAdmin),
     ...(isAdmin && state.autoTopUp ? [autoTopUpSection(state.autoTopUp)] : []),

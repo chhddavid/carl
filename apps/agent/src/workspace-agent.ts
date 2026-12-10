@@ -97,6 +97,7 @@ import { WorkspaceContext } from "./workspace-context.js";
 import {
   WorkspaceHome,
   aiModeChange,
+  instructionsChange,
   homeRequest,
   memoryDeletion,
   modelChange,
@@ -956,6 +957,15 @@ export class WorkspaceAgent extends Agent<Env> {
   setDefaultModel(change: z.input<typeof modelChange>) {
     const parsed = modelChange.parse(change);
     return this.settingsFor(parsed.workspaceId).home.setModel(parsed);
+  }
+
+  workspaceInstructions(workspace: WorkspaceId) {
+    return this.settingsFor(workspace).home.instructions();
+  }
+
+  setWorkspaceInstructions(change: z.input<typeof instructionsChange>) {
+    const parsed = instructionsChange.parse(change);
+    this.settingsFor(parsed.workspaceId).home.setInstructions(parsed);
   }
 
   /** Hosted only: switches between Carl's credits and the workspace's own key. */
