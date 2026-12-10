@@ -10,7 +10,7 @@ import { Validator } from "@cfworker/json-schema";
 import { MCPAuthorizationRequiredError } from "agents/mcp/client";
 import type { MCPClientManager } from "agents/mcp/client";
 import { safeMcpHttpResponse } from "./http.js";
-import { EncryptedMcpOAuthProvider } from "./oauth.js";
+import { EncryptedMcpOAuthProvider, keyRejected } from "./oauth.js";
 import { toolAnnotations } from "./store.js";
 import type { McpConnection, McpStore, McpToolRow } from "./store.js";
 
@@ -119,7 +119,7 @@ export class WorkspaceMcpClient {
           const response = await this.guardedFetch(input, init);
           if (row.auth === "bearer" && [401, 403].includes(response.status)) {
             await response.body?.cancel();
-            throw new BearerRejected("Tavily rejected the API key.");
+            throw new BearerRejected(keyRejected);
           }
           return safeMcpHttpResponse(response);
         },
@@ -192,8 +192,7 @@ export class WorkspaceMcpClient {
       (error instanceof Error && error.name === "UnauthorizedError") ||
       connection?.connectionState === "authenticating" ||
       connection?.accessRefused === true ||
-      (row.auth === "bearer" &&
-        connection?.connectionError?.includes("Tavily rejected the API key.") === true)
+      (row.auth === "bearer" && connection?.connectionError?.includes(keyRejected) === true)
     );
   }
 

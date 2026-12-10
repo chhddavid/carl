@@ -85,7 +85,7 @@ These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the
 
 Carl makes the change on a new branch, opens a pull request, and posts the link and test result in the thread.
 
-**2. Linear summary.** Needs a [Linear connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server).
+**2. Linear summary.** Needs a [Linear connection](apps/agent/README.md#connect-services-with-mcp).
 
 ```text
 @Carl summarize this week's Linear issues: what shipped, what is in progress, what is blocked
@@ -114,7 +114,7 @@ Reply `confirm` in the thread to create it. Scheduled tasks can also read your c
 @Carl use tavily to research <topic> and give me a table with sources, attached as a CSV
 ```
 
-Needs a [Tavily connection](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server) with your own API key. Carl searches the web, answers with source links, and attaches the table as a CSV file.
+Needs a [Tavily connection](apps/agent/README.md#connect-services-with-mcp) with your own API key. Carl searches the web, answers with source links, and attaches the table as a CSV file.
 
 ## Set up Carl
 
@@ -123,7 +123,7 @@ Needs a [Tavily connection](apps/agent/README.md#connect-linear-tavily-or-anothe
 - **Self-host on Cloudflare.** Use your own model key. Follow the [agent setup guide](apps/agent/README.md) to create your Slack app, deploy Carl, and optionally enable coding.
 - **Develop the hosted version.** Run the [web control plane](apps/web/README.md) alongside the [Slack agent](apps/agent/README.md) to work on sign-in, prepaid credits, or usage history.
 
-Slack workspace admins can also connect Linear or Tavily for read-only requests. [Set up MCP connections](apps/agent/README.md#connect-linear-tavily-or-another-mcp-server).
+Slack workspace admins can also connect Linear, Notion, GitHub, Stripe, Atlassian or Tavily for read-only requests. [Set up MCP connections](apps/agent/README.md#connect-services-with-mcp).
 
 ## Contribute
 
