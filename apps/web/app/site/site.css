@@ -149,6 +149,50 @@ img {
 .nav-links a:hover {
   color: var(--ink);
 }
+.nav-menu {
+  display: none;
+  position: relative;
+}
+.nav-menu summary {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--wash);
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.nav-menu summary::-webkit-details-marker {
+  display: none;
+}
+.nav-menu nav {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  min-width: 200px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.12);
+}
+.nav-menu nav a {
+  padding: 10px 12px;
+  border-radius: 9px;
+  text-decoration: none;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.nav-menu nav a:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
 
 /* hero */
 .hero {
@@ -1269,6 +1313,9 @@ img {
   }
   .nav-links {
     display: none;
+  }
+  .nav-menu {
+    display: block;
   }
   .brand {
     margin-right: auto;

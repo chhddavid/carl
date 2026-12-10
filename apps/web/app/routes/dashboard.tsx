@@ -6,16 +6,23 @@ import {
   PLAN_PRICE,
 } from "@carl/config";
 import { formatUsd, microUsd } from "@carl/core";
+import type { MicroUsd } from "@carl/core";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { authForm } from "../../src/auth-form.js";
 import { billingCountries } from "../../src/billing-country.js";
+import { balanceUsd } from "../../src/money-format.js";
 import { appPage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/dashboard.js";
 
 const wholeDollars = (amount: number) => formatUsd(microUsd(amount)).replace(/\.00$/, "");
+
+/** A balance to the cent, rounded down; the exact amount shows on hover. */
+function Balance({ amount }: { amount: MicroUsd }) {
+  return <span title={formatUsd(amount)}>{balanceUsd(amount)}</span>;
+}
 
 const errors = {
   "not-allowed": "You do not have permission for this action.",
@@ -449,7 +456,7 @@ function OwnKey({
       <p className="plan-summary">Keys and the model are managed in Carl's App Home in Slack.</p>
       {credits.purchased > 0 && (
         <p className="fine">
-          Credits you already bought stay in your balance: {formatUsd(credits.purchased)}.
+          Credits you already bought stay in your balance: <Balance amount={credits.purchased} />.
         </p>
       )}
       <details className="more-credits">
@@ -561,16 +568,22 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
               <p className="mode" data-mode="credits">
                 {`carl credits: ${formatUsd(active.credits.included)} of ${wholeDollars(PLAN_INCLUDED_CREDITS)} left${active.plan.periodEnd === null ? "" : `, resets ${renewalDate(active.plan.periodEnd)}`}`}
               </p>
-              <p className="balance">{formatUsd(active.credits.total)}</p>
+              <p className="balance">
+                <Balance amount={active.credits.total} />
+              </p>
               <dl className="buckets">
                 <div>
                   <dt>Included this month</dt>
-                  <dd>{formatUsd(active.credits.included)}</dd>
+                  <dd>
+                    <Balance amount={active.credits.included} />
+                  </dd>
                   <dd className="fine">Used first. Resets with each paid month.</dd>
                 </div>
                 <div>
                   <dt>Purchased</dt>
-                  <dd>{formatUsd(active.credits.purchased)}</dd>
+                  <dd>
+                    <Balance amount={active.credits.purchased} />
+                  </dd>
                   <dd className="fine">Top-ups never expire.</dd>
                 </div>
               </dl>
