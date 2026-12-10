@@ -77,7 +77,7 @@ You can also [schedule a reminder or recurring task](apps/agent/README.md#schedu
 
 These are the five [launch-day jobs](docs/SCOPE.md#launch-day-jobs). Replace the parts in `<angle brackets>`.
 
-**1. Fix a bug.** Needs the [coding add-on](apps/agent/README.md#4-enable-coding-on-workers-paid) (Workers Paid, GitHub App).
+**1. Fix a bug.** Needs the [coding add-on](apps/agent/README.md#4-enable-coding-and-analysis-on-workers-paid) (Workers Paid, GitHub App).
 
 ```text
 @Carl fix this bug: https://github.com/<owner>/<repo>/issues/<number>

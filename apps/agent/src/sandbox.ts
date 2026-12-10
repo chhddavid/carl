@@ -11,14 +11,17 @@ const execInput = z.object({
   unprivileged: z.boolean().default(false),
   stdin: z
     .string()
-    .max(512 * 1024)
+    .max(4 * 1024 * 1024)
     .optional(),
+  /** Analysis runs start the container without internet access (ADR 0030). */
+  internet: z.boolean().default(true),
   timeoutSec: z.int().min(1).max(300),
   maxOutputBytes: z
     .int()
     .min(1)
     .max(8 * 1024 * 1024),
 });
+const networkKey = "internet";
 const session = ["python3", "-I", "/usr/local/lib/carl/run-session.py"];
 // Native container exec user IDs alone leave capabilities intact on hosted instances.
 const dropPrivileges = [
@@ -41,12 +44,20 @@ export class CodeSandbox extends DurableObject<Env> {
     return this.ctx.container;
   }
 
-  async start() {
+  async start({ internet = true }: { internet?: boolean } = {}) {
     const container = this.container;
+    // Stored so the mode survives eviction of this object while the container keeps running.
+    // Containers started before the mode was stored had internet access.
+    if (
+      container.running &&
+      ((await this.ctx.storage.get<boolean>(networkKey)) ?? true) !== internet
+    )
+      await this.destroy();
     if (!container.running) {
       const image = container.images.coding;
       if (!image) throw new Error("Code sandbox image is missing.");
-      container.start({ image, instance: "standard-1", enableInternet: true });
+      await this.ctx.storage.put(networkKey, internet);
+      container.start({ image, instance: "standard-1", enableInternet: internet });
     }
     await container.setInactivityTimeout(idleTimeout);
   }
@@ -84,8 +95,8 @@ export class CodeSandbox extends DurableObject<Env> {
   }
 
   private async runCommand(options: z.output<typeof execInput>, signal: AbortSignal) {
-    const { argv, cwd, env, unprivileged, stdin, timeoutSec, maxOutputBytes } = options;
-    await this.start();
+    const { argv, cwd, env, unprivileged, stdin, timeoutSec, maxOutputBytes, internet } = options;
+    await this.start({ internet });
     signal.throwIfAborted();
     const container = this.container;
     const inputStream = stdin === undefined ? undefined : new Response(stdin).body;

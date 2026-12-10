@@ -500,7 +500,7 @@ export class ThreadAgent extends Agent<Env> {
       orgId: row.org_id ?? undefined,
       scheduleId: row.schedule_id ?? undefined,
     };
-    const deps = { ...wiring.deps, approvals: this.approvalsFor(context, wiring) };
+    const deps = this.taskDeps(wiring, this.approvalsFor(context, wiring));
     const outcome = await this.whileRunning(async (signal) => {
       const { mcp } = state;
       if (state.kind === "mcp" && mcp) {
@@ -519,6 +519,12 @@ export class ThreadAgent extends Agent<Env> {
       return runTask({ ...task, signal }, deps);
     });
     await this.sendReceipt(task, outcome, wiring);
+  }
+
+  /** A task's dependencies: the thread's wiring, its approvals and this thread's sandbox. */
+  private taskDeps(wiring: ThreadWiring, approvals: ApprovalRequester): TaskDependencies {
+    const analysis = wiring.analysis?.(this.name);
+    return { ...wiring.deps, approvals, ...(analysis ? { analysis } : {}) };
   }
 
   private approvalsFor(context: ApprovalContext, wiring: ThreadWiring): ApprovalRequester {
@@ -677,7 +683,7 @@ export class ThreadAgent extends Agent<Env> {
     const trigger = task.trigger && (await this.withViewedChannel(task.trigger));
     const routed = trigger ? { ...task, trigger } : task;
     const approvals = this.approvalsFor({ task: routed, orgId, scheduleId }, wiring);
-    const deps = { ...wiring.deps, approvals };
+    const deps = this.taskDeps(wiring, approvals);
     if (mcp && (route || (!reference && task.prompt === undefined))) {
       const actor = route?.actor ?? { memberId: task.memberId, orgId };
       const selected = await selectMcpTools(wiring, {

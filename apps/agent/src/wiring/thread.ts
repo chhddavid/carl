@@ -9,6 +9,8 @@ import {
   noopTelemetry,
 } from "@carl/core";
 import type {
+  AnalysisSandbox,
+  AnalysisServices,
   BillingGate,
   InboundMessage,
   McpSearchRequest,
@@ -19,10 +21,11 @@ import type {
   TaskDependencies,
   WorkspaceId,
 } from "@carl/core";
-import { quoteModelCost } from "@carl/metering";
+import { quoteModelCost, quoteSandboxCost } from "@carl/metering";
 import { SlackChatPlatform } from "@carl/slack";
 import { getAgentByName } from "agents";
 import type { z } from "zod";
+import { analysisSandbox } from "../analysis-sandbox.js";
 import type { knowledgeCommandInput } from "../knowledge-runtime.js";
 import type { commandRequest } from "../mcp/commands.js";
 import type { ScheduleRouteRequest, Selection } from "../mcp/workspace.js";
@@ -61,7 +64,12 @@ function workspaceBilling(
   };
 }
 
+/** For the model when the deployment has no sandbox (ADR 0030). */
+const analysisUnavailable =
+  "Running code, charts and spreadsheet files are off here. If asked, say an admin can run `pnpm deploy:sandbox` (Workers Paid) to turn them on.";
+
 interface ThreadOverrides extends CodingOverrides {
+  readonly analysis?: (threadName: string) => AnalysisSandbox;
   readonly models?: ModelKeyProvider;
   readonly modelFetch?: typeof fetch;
 }
@@ -134,7 +142,16 @@ export async function wireThread(
       return [...saved, ...learned];
     },
     ...(services.topUpUrl === undefined ? {} : { topUpUrl: services.topUpUrl }),
+    ...(env.CODE_SANDBOX ? {} : { analysisUnavailable }),
   };
+  const sandbox = env.CODE_SANDBOX;
+  // One container per thread, shared with coding tasks, which run one at a time with it.
+  const analysis =
+    sandbox &&
+    ((threadName: string): AnalysisServices => ({
+      sandbox: overrides?.analysis?.(threadName) ?? analysisSandbox(sandbox.getByName(threadName)),
+      quote: quoteSandboxCost,
+    }));
   const coding = wireCoding(env, config, orgId, logger, overrides);
   const verifyWorkspace = async () => {
     if ((await services.credentials(workspaceId)).orgId !== orgId) throw new NotInstalledError();
@@ -167,6 +184,7 @@ export async function wireThread(
     knowledge,
     mcp,
     model,
+    analysis,
     coding: coding && { ...coding, verifyWorkspace },
     maxOutputTokens: config.MAX_OUTPUT_TOKENS,
   };

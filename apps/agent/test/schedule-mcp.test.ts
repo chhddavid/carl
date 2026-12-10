@@ -276,6 +276,7 @@ async function observeModel(job: ScheduleJob) {
         "attach_csv",
         "call_tool",
         "read_result",
+        "run_python",
         "search_tools",
       ]);
       const results = prompt.filter(({ role }) => role === "tool").length;

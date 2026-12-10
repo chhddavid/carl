@@ -3,8 +3,8 @@ import { z } from "zod";
 import type { ToolSet } from "ai";
 import type { CodeWorkspace } from "../code-workspace.js";
 import { ValidationError } from "../errors.js";
+import { untrusted } from "./task-helpers.js";
 
-const resultBytes = 16 * 1024;
 const path = z.string().min(1).max(4096);
 const command = z.string().min(1).max(4096);
 const content = z.string().max(512 * 1024);
@@ -59,22 +59,6 @@ const names = [
   "edit_file",
   "propose_pr",
 ] satisfies (keyof typeof inputs)[];
-
-function untrusted(value: string, keep: "head" | "tail" = "tail") {
-  const maxLength = resultBytes - 128;
-  let min = 0;
-  let max = value.length;
-  const encoder = new TextEncoder();
-  const slice = (length: number) =>
-    keep === "head" ? value.slice(0, length) : value.slice(value.length - length);
-  // Count JSON-escaped output because the provider receives serialized tool results.
-  while (min < max) {
-    const mid = Math.ceil((min + max) / 2);
-    if (encoder.encode(JSON.stringify(slice(mid))).byteLength > maxLength) max = mid - 1;
-    else min = mid;
-  }
-  return { untrusted: true, truncated: min < value.length, content: slice(min) };
-}
 
 export function codeTools(
   workspace: CodeWorkspace,
