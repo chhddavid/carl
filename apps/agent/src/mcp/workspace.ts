@@ -3,6 +3,8 @@ import {
   compactInput,
   connectionId,
   decideToolPolicy,
+  findMcpPreset,
+  isKnownRead,
   mcpActor,
   mcpInputSchema,
   mcpPreset,
@@ -49,6 +51,8 @@ import type { McpCrypto } from "./crypto.js";
 import { mcpCallbackState } from "./oauth.js";
 import { newConnectionId, toolAnnotations } from "./store.js";
 import type { McpConnection, McpStore, McpToolRow } from "./store.js";
+
+const presetList = mcpPreset.options.map((preset) => "`" + preset + "`").join(", ");
 
 type Command = z.input<typeof commandRequest>;
 type ConnectAction = Extract<Command["action"], { kind: "connect" }>;
@@ -370,7 +374,7 @@ export class WorkspaceMcp {
     });
     const text = output.length
       ? truncateUtf8(output.join("\n"), 12_000)
-      : "You have no connections. Ask an admin to use `connect linear` or `connect tavily`.";
+      : `You have no connections. Ask an admin to use \`connect <preset>\` with one of: ${presetList}.`;
     return privateDetails
       ? { text, acknowledgment: "I sent your connection list in a direct message." }
       : { text };
@@ -381,7 +385,7 @@ export class WorkspaceMcp {
     actor: McpActor,
     ref: Pick<ThreadRef, "channelId" | "threadTs">,
   ): Promise<CommandReply> {
-    const preset = mcpPreset.safeParse(target.toLowerCase()).data;
+    const preset = findMcpPreset(target);
     const candidate = preset ? mcpPresets[preset].url : target;
     let url: URL;
     try {
@@ -391,7 +395,7 @@ export class WorkspaceMcp {
           text: "Use an endpoint URL without a query or fragment. Enter API keys in the browser.",
         };
     } catch {
-      return { text: "Use a public HTTPS MCP endpoint or the Linear or Tavily preset." };
+      return { text: `Use a public HTTPS MCP endpoint or one of these presets: ${presetList}.` };
     }
     // The official endpoint and its preset use the same verified policy.
     const matching =
@@ -730,6 +734,19 @@ export class WorkspaceMcp {
     return result;
   }
 
+  /** One cached tool's policy facts, from the admin's overrides. */
+  private policyTool(
+    tool: Pick<McpToolRow, "name" | "input_schema" | "annotations">,
+    access: ReadonlyMap<string, "allow" | "deny">,
+  ) {
+    return {
+      name: tool.name,
+      destructiveHint: destructive(tool.annotations),
+      usableSchema: tool.input_schema !== "",
+      access: access.get(tool.name) ?? null,
+    };
+  }
+
   /** One cached tool's policy, from the current preset list and the admin's overrides. */
   private policy(
     row: McpConnection,
@@ -737,12 +754,7 @@ export class WorkspaceMcp {
     access: ReadonlyMap<string, "allow" | "deny">,
   ) {
     return decideToolPolicy(
-      {
-        name: tool.name,
-        destructiveHint: destructive(tool.annotations),
-        usableSchema: tool.input_schema !== "",
-        access: access.get(tool.name) ?? null,
-      },
+      this.policyTool(tool, access),
       { preset: row.preset },
       // Tools that aren't known reads ask anyway, so untrusted content changes nothing here.
       { readUntrusted: false },
@@ -758,14 +770,26 @@ export class WorkspaceMcp {
   }
 
   /**
-   * The enforcement point: Off never runs, and Ask runs only a call a member approved. Arguments
-   * are checked first, so a member is never asked to approve a call that can't run.
+   * The enforcement point: Off never runs, a test run calls only known reads, and Ask runs only a
+   * call a member approved. Arguments are checked first, so a member is never asked to approve a
+   * call that can't run.
    */
   private checkTool(row: McpConnection, request: z.output<typeof mcpToolRequest>) {
     const tool = this.toolsFor(row).find(({ name }) => name === request.tool);
     if (!tool) return refused("unknown_tool", "Carl refused a tool the server did not advertise.");
     if (tool.policy === "off")
       return refused("tool_off", "Carl refused a tool that is turned off.");
+    const facts = this.policyTool(tool, this.store.toolAccess(row.id));
+    if (request.readOnly && !isKnownRead(facts, { preset: row.preset })) {
+      const real =
+        tool.policy === "ask"
+          ? `would ask <@${request.actor.memberId}> to approve it first`
+          : "would call it";
+      return refused(
+        "test_run",
+        `Test run: Carl didn't call this tool because test runs only use read tools. A real run ${real}.`,
+      );
+    }
     const problem = argumentProblem(tool.input_schema, request.args);
     if (problem) return refused("invalid_arguments", problem);
     if (tool.policy === "ask" && request.approved !== true)
@@ -823,17 +847,19 @@ export class WorkspaceMcp {
         !this.store.checkLink(row.id, claims.nonce, false)
       )
         return connectLinkExpired();
-      if (row.auth === "bearer" && request.method === "GET") return bearerForm(token);
+      const form = row.preset ? mcpPresets[row.preset] : { name: row.name };
+      if (row.auth === "bearer" && request.method === "GET") return bearerForm(token, form);
       if ((request.method === "POST") !== (row.auth === "bearer")) return connectLinkExpired();
 
-      const key = row.auth === "bearer" ? await readBearerKey(request, token) : undefined;
-      if (row.auth === "bearer" && !key) return bearerForm(token, true);
+      const secret = row.auth === "bearer" ? await readBearerKey(request, token) : undefined;
+      if (row.auth === "bearer" && !secret) return bearerForm(token, form, true);
       if (claims.expires <= Date.now() || !this.store.checkLink(row.id, claims.nonce, true))
         return connectLinkExpired();
       let reason = "authorization";
       try {
         await this.services.client.close(row);
-        if (key) this.store.saveBearer(row.id, await cipher.seal(workspace, row.id, "bearer", key));
+        if (secret)
+          this.store.saveBearer(row.id, await cipher.seal(workspace, row.id, "bearer", secret));
         const result = await this.services.client.connect(row);
         if (result.state === "ready") return await this.connected(row);
         if (result.state === "failed") reason = result.phase;

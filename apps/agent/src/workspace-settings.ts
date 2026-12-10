@@ -1,17 +1,18 @@
-import { memberId } from "@carl/core";
+import { WORKSPACE_INSTRUCTIONS_LIMIT, memberId } from "@carl/core";
 import type { MemberId, ModelSpec } from "@carl/core";
 import type { KeyProvider } from "@carl/slack";
 import type { Agent } from "agents";
 import { z } from "zod";
 
-export const keyProvider = z.enum(["anthropic", "openai", "openrouter"]);
+export const keyProvider = z.enum(["anthropic", "openai", "google", "openrouter"]);
 const keyPrefix: Record<KeyProvider, string> = {
   anthropic: "sk-ant-",
   openai: "sk-",
+  google: "AIza",
   openrouter: "sk-or-",
 };
 
-/** A key typed into App Home. Not tested against the provider: tests and setup stay offline. */
+/** A key typed into App Home. App Home also checks it with the provider before saving it. */
 export const modelKeyInput = z
   .object({
     provider: keyProvider,
@@ -27,8 +28,17 @@ const modelSpec = z.object({
   id: z.string().min(1).max(200),
 });
 
+/** Saved trimmed; an empty value removes the instructions. */
+export const workspaceInstructionsInput = z
+  .string()
+  .trim()
+  .max(WORKSPACE_INSTRUCTIONS_LIMIT, {
+    error: `Keep the instructions to ${String(WORKSPACE_INSTRUCTIONS_LIMIT)} characters or fewer.`,
+  });
+
 const valueRow = z.object({ value: z.string() });
 const modelKey = "default_model";
+const instructionsKey = "workspace_instructions";
 const sealedKey = (provider: KeyProvider) => `model_key:${provider}`;
 
 /** Workspace settings chosen in App Home, kept in the WorkspaceAgent's SQLite. */
@@ -53,6 +63,17 @@ export class WorkspaceSettings {
     this.set(modelKey, JSON.stringify(modelSpec.parse(spec)), setBy, now);
   }
 
+  instructions(): string | undefined {
+    return this.get(instructionsKey);
+  }
+
+  /** Saves the instructions, or removes them when `text` is empty. */
+  setInstructions(text: string, setBy: MemberId, now: number) {
+    const value = workspaceInstructionsInput.parse(text);
+    if (value) this.set(instructionsKey, value, setBy, now);
+    else this.sql`DELETE FROM workspace_settings WHERE key = ${instructionsKey}`;
+  }
+
   /** The sealed envelope; only the WorkspaceAgent can open it. */
   sealedKey(provider: KeyProvider): string | undefined {
     return this.get(sealedKey(provider));
@@ -60,6 +81,10 @@ export class WorkspaceSettings {
 
   setSealedKey(provider: KeyProvider, sealed: string, setBy: MemberId, now: number) {
     this.set(sealedKey(provider), sealed, setBy, now);
+  }
+
+  removeSealedKey(provider: KeyProvider) {
+    this.sql`DELETE FROM workspace_settings WHERE key = ${sealedKey(provider)}`;
   }
 
   private get(key: string) {

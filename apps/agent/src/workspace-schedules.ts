@@ -1,9 +1,15 @@
-import { UpstreamError, nextFire } from "@carl/core";
+import { UpstreamError, encodeBase64Url, nextFire } from "@carl/core";
 import type { Logger, WorkspaceId } from "@carl/core";
 import type { Agent } from "agents";
 import { z } from "zod";
 import type { ScheduleJob } from "./job.js";
-import { scheduleOccurrence, scheduleRecord, storedDraft } from "./schedule-records.js";
+import {
+  scheduleHistoryRow,
+  scheduleOccurrence,
+  scheduleRecord,
+  scheduleTrigger,
+  storedDraft,
+} from "./schedule-records.js";
 import type {
   DraftOwner,
   DraftSchedule,
@@ -11,8 +17,14 @@ import type {
   ScheduleChange,
   ScheduleFinish,
   ScheduleList,
+  ScheduleNotes,
   ScheduleOccurrence,
   ScheduleRecord,
+  ScheduleRunsRequest,
+  ScheduleTestReport,
+  ScheduleTrigger,
+  ScheduleWebhookCall,
+  WebhookChange,
 } from "./schedule-records.js";
 
 const draftTtlMs = 30 * 60_000;
@@ -21,10 +33,24 @@ const recoverAfterMs = 5 * 60_000;
 const recoverWithinMs = 24 * 60 * 60_000;
 const keepRunsMs = 30 * 24 * 60 * 60_000;
 const maxRunAttempts = 3;
+/** Each schedule keeps its latest runs for `schedule runs`. */
+const keepHistory = 20;
+const showHistory = 10;
+/** Accepted webhook runs per schedule in any rolling window of this length. */
+export const webhookRunsPerWindow = 10;
+const webhookWindowMs = 60 * 60_000;
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 const draftRow = z.object({ payload: z.string() });
-const startRow = z.object({ attempts: z.int().positive(), anchorTs: z.string().nullable() });
+const startRow = z.object({
+  attempts: z.int().positive(),
+  anchorTs: z.string().nullable(),
+  trigger: scheduleTrigger,
+  payload: z.string().nullable(),
+});
 const tableColumn = z.object({ name: z.string() });
+const hashRow = z.object({ webhook_hash: z.string().nullable() });
+const triggerRow = z.object({ trigger: scheduleTrigger });
+const countRow = z.object({ runs: z.int(), oldest: z.int().nullable() });
 const scheduleRow = z.object({
   id: z.string(),
   creator: z.string(),
@@ -38,11 +64,23 @@ const scheduleRow = z.object({
   status: z.string(),
   next_fire_at: z.number().nullable(),
   timer_id: z.string().nullable(),
+  notes: z.string().nullable(),
+  webhook_hash: z.string().nullable(),
 });
 
 function decode(row: Record<string, string | number | boolean | null>) {
-  const { org_id, channel_id, thread_ts, connection_id, next_fire_at, timer_id, rule, ...values } =
-    scheduleRow.parse(row);
+  const {
+    org_id,
+    channel_id,
+    thread_ts,
+    connection_id,
+    next_fire_at,
+    timer_id,
+    rule,
+    notes,
+    webhook_hash,
+    ...values
+  } = scheduleRow.parse(row);
   const decodedRule: unknown = JSON.parse(rule);
   return scheduleRecord.parse({
     ...values,
@@ -53,7 +91,18 @@ function decode(row: Record<string, string | number | boolean | null>) {
     nextFireAt: next_fire_at,
     timerId: timer_id,
     rule: decodedRule,
+    notes: notes ?? "",
+    webhook: webhook_hash !== null,
   });
+}
+
+function columnNames(rows: unknown) {
+  return new Set(
+    tableColumn
+      .array()
+      .parse(rows)
+      .map(({ name }) => name),
+  );
 }
 
 type ChangeResult =
@@ -68,11 +117,23 @@ type ChangeResult =
   | "done";
 type StartResult =
   | { kind: "skip" }
-  | { kind: "run"; schedule: ScheduleRecord; attempt: number; anchorTs: string | null };
+  | {
+      kind: "run";
+      schedule: ScheduleRecord;
+      attempt: number;
+      anchorTs: string | null;
+      trigger: ScheduleTrigger;
+      payload: string | null;
+    };
 type ConfirmResult =
   | { kind: "missing" }
   | { kind: "elapsed" }
-  | { kind: "saved"; id: string; next: number; tz: string };
+  | { kind: "saved"; schedule: ScheduleRecord; secret: string | undefined };
+type WebhookChangeResult =
+  | { kind: "missing" | "forbidden" | "none" | "webhook only" | "deleted" }
+  | { kind: "created"; secret: string; rotated: boolean };
+export type WebhookAcceptance =
+  { kind: "missing" | "paused" | "accepted" } | { kind: "limited"; retryAfterSeconds: number };
 
 interface ScheduleServices {
   logger: Logger;
@@ -89,6 +150,26 @@ function newId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
     alphabet.charAt(byte & 31),
   ).join("");
+}
+
+const encoder = new TextEncoder();
+
+/** SHA-256 of a webhook secret, hex. Only the hash is stored. */
+async function webhookHash(secret: string) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function newWebhook() {
+  const secret = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  return { secret, hash: await webhookHash(secret) };
+}
+
+/** Webhook keys avoid timer keys (whole seconds) and manual keys (a minute plus 1 ms). */
+function webhookOccurrence(after: number) {
+  let occurrence = after;
+  while (occurrence % 1_000 === 0 || occurrence % 60_000 === 1) occurrence++;
+  return occurrence;
 }
 
 export class WorkspaceSchedules {
@@ -113,11 +194,14 @@ export class WorkspaceSchedules {
       next_fire_at INTEGER,
       timer_id TEXT,
       created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      notes TEXT,
+      webhook_hash TEXT
     )`;
-    const columns = tableColumn.array().parse(sql`PRAGMA table_info(schedules)`);
-    if (!columns.some(({ name }) => name === "connection_id"))
-      sql`ALTER TABLE schedules ADD COLUMN connection_id TEXT`;
+    const columns = columnNames(sql`PRAGMA table_info(schedules)`);
+    if (!columns.has("connection_id")) sql`ALTER TABLE schedules ADD COLUMN connection_id TEXT`;
+    if (!columns.has("notes")) sql`ALTER TABLE schedules ADD COLUMN notes TEXT`;
+    if (!columns.has("webhook_hash")) sql`ALTER TABLE schedules ADD COLUMN webhook_hash TEXT`;
     sql`CREATE TABLE IF NOT EXISTS schedule_drafts (
       key TEXT PRIMARY KEY NOT NULL,
       payload TEXT NOT NULL,
@@ -130,8 +214,26 @@ export class WorkspaceSchedules {
       anchor_ts TEXT,
       attempts INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
+      trigger TEXT NOT NULL DEFAULT 'timer',
+      payload TEXT,
       PRIMARY KEY (schedule_id, occurrence)
     )`;
+    const runColumns = columnNames(sql`PRAGMA table_info(schedule_runs)`);
+    if (!runColumns.has("trigger"))
+      sql`ALTER TABLE schedule_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'timer'`;
+    if (!runColumns.has("payload")) sql`ALTER TABLE schedule_runs ADD COLUMN payload TEXT`;
+    // What members see in `schedule runs`; schedule_runs stays the delivery state machine.
+    sql`CREATE TABLE IF NOT EXISTS schedule_history (
+      schedule_id TEXT NOT NULL,
+      occurrence INTEGER NOT NULL,
+      trigger TEXT NOT NULL CHECK (trigger IN ('timer', 'manual', 'webhook', 'test')),
+      outcome TEXT NOT NULL CHECK (outcome IN ('done', 'waiting', 'failed', 'limited')),
+      cost_micro_usd INTEGER NOT NULL,
+      permalink TEXT,
+      finished_at INTEGER NOT NULL
+    )`;
+    sql`CREATE INDEX IF NOT EXISTS schedule_history_by_schedule
+      ON schedule_history (schedule_id, finished_at)`;
   }
 
   private serialize<T>(operation: () => T | Promise<T>) {
@@ -171,28 +273,37 @@ export class WorkspaceSchedules {
     this.sql`DELETE FROM schedule_drafts WHERE key = ${draftKey(owner)}`;
   }
 
+  /**
+   * Saves the draft and arms its first timer. A webhook-only schedule has no timer: it is active
+   * at once and gets its webhook secret, which only the caller sees.
+   */
   confirmDraft(owner: DraftOwner): Promise<ConfirmResult> {
     return this.serialize(async () => {
       const draft = this.readDraft(owner);
       if (!draft) return { kind: "missing" };
       const now = Date.now();
-      const next = nextFire(draft.rule, draft.tz, now);
-      if (next === undefined) {
+      const webhook = draft.rule.kind === "webhook" ? await newWebhook() : undefined;
+      const next = nextFire(draft.rule, draft.tz, now) ?? null;
+      if (next === null && !webhook) {
         this.dropDraft(owner);
         return { kind: "elapsed" };
       }
       let id = newId();
       while (this.get(id)) id = newId();
-      const timer = await this.services.arm({ scheduleId: id, occurrence: next });
+      const timer =
+        next === null ? null : await this.services.arm({ scheduleId: id, occurrence: next });
       this.sql`INSERT INTO schedules (
         id, creator, org_id, channel_id, thread_ts, connection_id, prompt, tz, rule, status,
-        next_fire_at, timer_id, created_at, updated_at
+        next_fire_at, timer_id, created_at, updated_at, webhook_hash
       ) VALUES (
         ${id}, ${owner.memberId}, ${draft.orgId}, ${owner.channelId}, ${draft.threadTs}, ${draft.connectionId},
-        ${draft.prompt}, ${draft.tz}, ${JSON.stringify(draft.rule)}, 'active', ${next}, ${timer}, ${now}, ${now}
+        ${draft.prompt}, ${draft.tz}, ${JSON.stringify(draft.rule)}, 'active', ${next}, ${timer}, ${now}, ${now},
+        ${webhook?.hash ?? null}
       )`;
       this.dropDraft(owner);
-      return { kind: "saved", id, next, tz: draft.tz };
+      const schedule = this.get(id);
+      if (!schedule) throw new UpstreamError("The saved schedule could not be read");
+      return { kind: "saved", schedule, secret: webhook?.secret };
     });
   }
 
@@ -209,6 +320,9 @@ export class WorkspaceSchedules {
 
   private async stop(schedule: ScheduleRecord, status: "paused" | "deleted") {
     this.updateTimer(schedule.id, status, null, null);
+    // A deleted schedule's queued webhook runs never start, so drop their payloads now.
+    if (status === "deleted")
+      this.sql`UPDATE schedule_runs SET payload = NULL WHERE schedule_id = ${schedule.id}`;
     if (schedule.timerId) await this.services.cancel(schedule.timerId);
   }
 
@@ -223,6 +337,10 @@ export class WorkspaceSchedules {
   }
 
   private async armAfter(schedule: ScheduleRecord, after: number) {
+    if (schedule.rule.kind === "webhook") {
+      this.updateTimer(schedule.id, "active", null, null);
+      return "active";
+    }
     const occurrence = nextFire(schedule.rule, schedule.tz, after);
     if (occurrence === undefined) {
       this.updateTimer(schedule.id, "done", null, null);
@@ -233,18 +351,25 @@ export class WorkspaceSchedules {
     return "active";
   }
 
+  /** The schedule if the change's member may change it: its creator or an admin. */
+  private changeable(change: Omit<ScheduleChange, "action">) {
+    const schedule = this.get(change.scheduleId);
+    if (schedule?.orgId !== (change.orgId ?? null) || schedule.status === "deleted")
+      return "missing";
+    if (schedule.creator !== change.memberId && !change.isAdmin) return "forbidden";
+    return schedule;
+  }
+
   change(change: ScheduleChange): Promise<ChangeResult> {
     return this.serialize(async () => {
-      const schedule = this.get(change.scheduleId);
-      if (schedule?.orgId !== (change.orgId ?? null) || schedule.status === "deleted")
-        return "missing";
-      if (schedule.creator !== change.memberId && !change.isAdmin) return "forbidden";
+      const schedule = this.changeable(change);
+      if (typeof schedule === "string") return schedule;
       switch (change.action) {
         case "run": {
           if (schedule.status === "paused") return "paused";
           // Computed fire times are whole seconds. Offset manual keys by one millisecond.
           const occurrence = Math.floor(Date.now() / 60_000) * 60_000 + 1;
-          if (!this.insertRun(schedule.id, occurrence)) return "already queued";
+          if (!this.insertRun(schedule.id, occurrence, "manual")) return "already queued";
           return (await this.enqueue({ scheduleId: schedule.id, occurrence }))
             ? "queued"
             : "pending";
@@ -269,6 +394,65 @@ export class WorkspaceSchedules {
     });
   }
 
+  /** Creates or rotates a schedule's webhook secret, or removes it. Rotating ends the old URL. */
+  changeWebhook(change: WebhookChange): Promise<WebhookChangeResult> {
+    return this.serialize(async () => {
+      const schedule = this.changeable(change);
+      if (typeof schedule === "string") return { kind: schedule };
+      if (change.action === "delete") {
+        if (!schedule.webhook) return { kind: "none" };
+        // Without its webhook, a webhook-only schedule could never run.
+        if (schedule.rule.kind === "webhook") return { kind: "webhook only" };
+        this.setWebhookHash(schedule.id, null);
+        return { kind: "deleted" };
+      }
+      const { secret, hash } = await newWebhook();
+      this.setWebhookHash(schedule.id, hash);
+      return { kind: "created", secret, rotated: schedule.webhook };
+    });
+  }
+
+  private setWebhookHash(id: string, hash: string | null) {
+    this.sql`UPDATE schedules SET webhook_hash = ${hash}, updated_at = ${Date.now()}
+      WHERE id = ${id}`;
+  }
+
+  /**
+   * Queues a run for a webhook request. Unknown schedules, missing webhooks and wrong secrets look
+   * the same to the caller. The secret is checked before the rate limit, so only holders of the
+   * URL use up its quota.
+   */
+  acceptWebhook({ scheduleId, secret, payload }: ScheduleWebhookCall): Promise<WebhookAcceptance> {
+    return this.serialize(async () => {
+      const schedule = this.get(scheduleId);
+      const row = this.sql`SELECT webhook_hash FROM schedules WHERE id = ${scheduleId}`[0];
+      const stored = row && hashRow.parse(row).webhook_hash;
+      if (!schedule || schedule.status === "deleted" || !stored) return { kind: "missing" };
+      const expected = encoder.encode(stored);
+      const actual = encoder.encode(await webhookHash(secret));
+      if (!crypto.subtle.timingSafeEqual(expected, actual)) return { kind: "missing" };
+      if (schedule.status === "paused") return { kind: "paused" };
+
+      const now = Date.now();
+      const { runs, oldest } = countRow.parse(
+        this.sql`SELECT COUNT(*) AS runs, MIN(occurrence) AS oldest FROM schedule_runs
+          WHERE schedule_id = ${scheduleId} AND trigger = 'webhook'
+            AND occurrence > ${now - webhookWindowMs}`[0],
+      );
+      if (runs >= webhookRunsPerWindow) {
+        const retryAfterMs = (oldest ?? now) + webhookWindowMs - now;
+        return { kind: "limited", retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1_000)) };
+      }
+      let occurrence = webhookOccurrence(now);
+      while (!this.insertRun(scheduleId, occurrence, "webhook", payload)) {
+        occurrence = webhookOccurrence(occurrence + 1);
+      }
+      // A failed send leaves the run queued; the hourly cleanup sends it again.
+      await this.enqueue({ scheduleId, occurrence });
+      return { kind: "accepted" };
+    });
+  }
+
   fire(payload: ScheduleOccurrence, timerId?: string) {
     return this.serialize(async () => {
       const { scheduleId, occurrence } = payload;
@@ -280,7 +464,7 @@ export class WorkspaceSchedules {
         (timerId !== undefined && schedule.timerId !== timerId)
       )
         return;
-      this.insertRun(scheduleId, occurrence);
+      this.insertRun(scheduleId, occurrence, "timer");
       try {
         const queued = this.sql`SELECT 1 FROM schedule_runs WHERE schedule_id = ${scheduleId}
           AND occurrence = ${occurrence} AND state = 'queued' AND attempts = 0`;
@@ -293,11 +477,12 @@ export class WorkspaceSchedules {
     });
   }
 
-  private insertRun(id: string, occurrence: number) {
+  private insertRun(id: string, occurrence: number, trigger: ScheduleTrigger, payload?: string) {
     return (
-      this
-        .sql`INSERT OR IGNORE INTO schedule_runs (schedule_id, occurrence, state, attempts, updated_at)
-      VALUES (${id}, ${occurrence}, 'queued', 0, ${Date.now()}) RETURNING schedule_id`.length > 0
+      this.sql`INSERT OR IGNORE INTO schedule_runs
+        (schedule_id, occurrence, state, attempts, updated_at, trigger, payload)
+      VALUES (${id}, ${occurrence}, 'queued', 0, ${Date.now()}, ${trigger}, ${payload ?? null})
+      RETURNING schedule_id`.length > 0
     );
   }
 
@@ -323,11 +508,11 @@ export class WorkspaceSchedules {
       attempts = attempts + 1, updated_at = ${now}
       WHERE schedule_id = ${scheduleId} AND occurrence = ${occurrence} AND attempts < ${maxRunAttempts}
         AND (state = 'queued' OR (state = 'running' AND updated_at <= ${now - staleRunMs}))
-      RETURNING attempts, anchor_ts AS anchorTs`;
+      RETURNING attempts, anchor_ts AS anchorTs, trigger, payload`;
     const row = rows[0];
     if (!row) return { kind: "skip" };
-    const { attempts, anchorTs } = startRow.parse(row);
-    return { kind: "run", schedule, attempt: attempts, anchorTs };
+    const { attempts, anchorTs, trigger, payload } = startRow.parse(row);
+    return { kind: "run", schedule, attempt: attempts, anchorTs, trigger, payload };
   }
 
   recordAnchor({ scheduleId, occurrence, attempt, anchorTs }: ScheduleAnchor) {
@@ -336,12 +521,25 @@ export class WorkspaceSchedules {
         AND state = 'running' AND attempts = ${attempt}`;
   }
 
-  finish({ scheduleId, occurrence, attempt, outcome, pause }: ScheduleFinish) {
+  /**
+   * Records a run's outcome. A terminal outcome adds a history row and drops the webhook payload
+   * (ADR 0009); a retry records nothing.
+   */
+  finish(request: ScheduleFinish) {
+    const { scheduleId, occurrence, attempt, outcome, pause } = request;
     return this.serialize(async () => {
       const state = outcome === "queued" && attempt >= maxRunAttempts ? "failed" : outcome;
-      const updated = this.sql`UPDATE schedule_runs SET state = ${state}, updated_at = ${Date.now()}
+      const updated = this
+        .sql`UPDATE schedule_runs SET state = ${state}, updated_at = ${Date.now()},
+          payload = CASE WHEN ${state} = 'queued' THEN payload ELSE NULL END
         WHERE schedule_id = ${scheduleId} AND occurrence = ${occurrence}
-          AND state = 'running' AND attempts = ${attempt} RETURNING schedule_id`;
+          AND state = 'running' AND attempts = ${attempt} RETURNING trigger`;
+      const row = updated[0];
+      if (row && state !== "queued") {
+        const { trigger } = triggerRow.parse(row);
+        const result = request.waiting && state === "done" ? "waiting" : state;
+        this.recordHistory({ ...request, outcome: result }, trigger);
+      }
       if (updated.length && (outcome === "limited" || pause)) {
         const schedule = this.get(scheduleId);
         if (schedule && schedule.status !== "deleted") await this.stop(schedule, "paused");
@@ -349,10 +547,41 @@ export class WorkspaceSchedules {
     });
   }
 
+  /** Adds one finished run to its schedule's history and keeps only the latest rows. */
+  recordHistory(report: Omit<ScheduleTestReport, "workspaceId">, trigger: ScheduleTrigger) {
+    const { scheduleId, occurrence, outcome, cost, permalink } = report;
+    this.sql`INSERT INTO schedule_history
+      (schedule_id, occurrence, trigger, outcome, cost_micro_usd, permalink, finished_at)
+      VALUES (${scheduleId}, ${occurrence}, ${trigger}, ${outcome}, ${cost ?? 0},
+        ${permalink ?? null}, ${Date.now()})`;
+    this.sql`DELETE FROM schedule_history WHERE schedule_id = ${scheduleId} AND rowid NOT IN (
+      SELECT rowid FROM schedule_history WHERE schedule_id = ${scheduleId}
+      ORDER BY finished_at DESC, rowid DESC LIMIT ${keepHistory})`;
+  }
+
+  /** A visible schedule's latest runs, newest first, or undefined. Visibility matches `list`. */
+  history({ scheduleId, ...scope }: ScheduleRunsRequest) {
+    const schedule = this.list(scope).find(({ id }) => id === scheduleId);
+    if (!schedule) return;
+    const runs = this.sql`SELECT occurrence, trigger, outcome, cost_micro_usd AS cost, permalink
+      FROM schedule_history WHERE schedule_id = ${scheduleId}
+      ORDER BY finished_at DESC, rowid DESC LIMIT ${showHistory}`.map((row) =>
+      scheduleHistoryRow.parse(row),
+    );
+    return { tz: schedule.tz, runs };
+  }
+
+  /** Replaces a schedule's notes. A deleted schedule keeps what it had. */
+  saveNotes({ scheduleId, notes }: ScheduleNotes) {
+    this.sql`UPDATE schedules SET notes = ${notes}, updated_at = ${Date.now()}
+      WHERE id = ${scheduleId} AND status <> 'deleted'`;
+  }
+
   cleanup(now: number) {
     return this.serialize(async () => {
       this.sql`DELETE FROM schedule_drafts WHERE expires_at <= ${now}`;
       this.sql`DELETE FROM schedule_runs WHERE updated_at <= ${now - keepRunsMs}`;
+      this.sql`DELETE FROM schedule_history WHERE finished_at <= ${now - keepRunsMs}`;
       // A one-off moves to done as soon as its timer fires, even if the queue send fails.
       const runs = this.sql`SELECT r.schedule_id AS scheduleId, r.occurrence FROM schedule_runs r
         JOIN schedules s ON s.id = r.schedule_id

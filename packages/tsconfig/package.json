@@ -1,6 +1,7 @@
 {
   "name": "@carl/tsconfig",
   "version": "0.1.0",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "exports": {
     "./base.json": "./base.json",

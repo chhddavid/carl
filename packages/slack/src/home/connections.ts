@@ -1,9 +1,21 @@
+import { mcpPreset, mcpPresets } from "@carl/core";
 import { escapeSlack } from "../escape.js";
 import { context, divider, header, section } from "./blocks.js";
 import type { ConnectionsHome } from "./types.js";
 import type { HomeSection } from "./view.js";
 
 const maxListed = 25;
+
+/** The presets that no connection is named after yet, with their `connect` commands. */
+function presetHint(connected: readonly { readonly name: string }[]) {
+  const names = new Set(connected.map(({ name }) => name.toLowerCase()));
+  const open = mcpPreset.options.filter(
+    (preset) => !names.has(mcpPresets[preset].name.toLowerCase()),
+  );
+  if (!open.length) return "";
+  const listed = open.map((preset) => `${mcpPresets[preset].name} (\`connect ${preset}\`)`);
+  return ` Presets: ${listed.join(", ")}.`;
+}
 
 export function connectionsSection({ mcp, github }: ConnectionsHome): HomeSection {
   let mcpText = "*MCP:* not set up on this deployment.";
@@ -20,6 +32,9 @@ export function connectionsSection({ mcp, github }: ConnectionsHome): HomeSectio
     header("Connections"),
     section(mcpText),
     section(`*GitHub:* ${github ? "configured" : "not configured"}`),
-    context("Manage MCP connections with `@Carl connect` and `@Carl connections`."),
+    context(
+      "Manage MCP connections with `@Carl connect` and `@Carl connections`." +
+        (mcp ? presetHint(mcp) : ""),
+    ),
   ];
 }

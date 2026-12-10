@@ -46,6 +46,8 @@ const task = {
     createSchedule: done,
     listSchedules: done,
     manageSchedule: done,
+    listScheduleRuns: done,
+    scheduleWebhook: done,
     remember: done,
     listMemory: done,
     editMemory: done,

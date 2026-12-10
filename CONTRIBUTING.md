@@ -33,7 +33,7 @@ These are enforced by tooling ([ADR 0021](docs/adr/0021-engineering-rules-and-qu
 
 - One branch per change, [Conventional Commits](https://www.conventionalcommits.org/) (`feat(slack): …`, `fix(metering): …`), small reviewable commits.
 - Add a changeset (`pnpm changeset`) for user-facing changes.
-- Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/). Contributions are accepted under the Apache-2.0 license ([ADR 0001](docs/adr/0001-license.md)).
+- Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/). Contributions are accepted under the FSL-1.1-ALv2 license ([ADR 0001](docs/adr/0001-license.md)).
 - Never commit secrets. Local secrets go in `.dev.vars`, which is git-ignored; `.dev.vars.example` lists the names.
 
 ## Releases

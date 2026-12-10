@@ -39,7 +39,7 @@ it("links, reinstalls and removes a workspace", async () => {
   const original = install(team, org);
   await store.link(original, 10);
 
-  expect(await store.find(team)).toEqual({ orgId: org, botUserId });
+  expect(await store.find(team)).toEqual({ orgId: org, botUserId, installedAt: 10 });
   expect(await store.botToken(team)).toBe(original.botToken);
   expect(await store.listForOrg(org)).toEqual([{ teamId: team, botUserId, installedAt: 10 }]);
 
@@ -51,7 +51,11 @@ it("links, reinstalls and removes a workspace", async () => {
     installerUserId: memberId.parse("U_new_installer"),
   };
   await store.link(updated, 20);
-  expect(await store.find(team)).toEqual({ orgId: org, botUserId: updated.botUserId });
+  expect(await store.find(team)).toEqual({
+    orgId: org,
+    botUserId: updated.botUserId,
+    installedAt: 20,
+  });
   expect(await store.botToken(team)).toBe(updated.botToken);
   expect(await store.listForOrg(org)).toEqual([
     { teamId: team, teamName: updated.teamName, botUserId: updated.botUserId, installedAt: 20 },
@@ -89,7 +93,7 @@ it("isolates teams and refuses a token copied from another team's row", async ()
   await expect(store.link(install(teamA, orgB, tokenB), 20)).rejects.toBeInstanceOf(
     InstallationConflictError,
   );
-  expect(await store.find(teamA)).toEqual({ orgId: orgA, botUserId });
+  expect(await store.find(teamA)).toEqual({ orgId: orgA, botUserId, installedAt: 10 });
   expect(await store.botToken(teamA)).toBe(tokenA);
   expect(await store.botToken(teamB)).toBe(tokenB);
   expect((await store.listForOrg(orgA)).map(({ teamId }) => teamId)).toEqual([teamA]);
@@ -118,7 +122,7 @@ it("lets only one organization claim a team during concurrent links", async () =
   const [winner, loser] = a.status === "fulfilled" ? [first, b] : [second, a];
   expect(loser.status).toBe("rejected");
   expect(loser).toHaveProperty("reason", new InstallationConflictError());
-  expect(await store.find(team)).toEqual({ orgId: winner.orgId, botUserId });
+  expect(await store.find(team)).toEqual({ orgId: winner.orgId, botUserId, installedAt: 10 });
   expect(await store.botToken(team)).toBe(winner.botToken);
 });
 

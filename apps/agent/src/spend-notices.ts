@@ -52,6 +52,17 @@ export class SpendNotices {
     return this.serial(() => this.sendThresholdAlert(now, refused));
   }
 
+  /** Tells admins about the plan, at most once per ISO week. Never throws. */
+  planNudge(now: number, text: string): Promise<void> {
+    return this.serial(async () => {
+      try {
+        if (this.claim(`plan-nudge:${isoWeek(now)}`, 0, now)) await this.notify(text);
+      } catch (error) {
+        this.deps.logger.warn("plan.nudge.failed", { code: errorCode(error) });
+      }
+    });
+  }
+
   weeklyReport(now: number): Promise<void> {
     return this.serial(() => this.sendWeeklyReport(now));
   }

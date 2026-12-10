@@ -1,13 +1,22 @@
+import { formatUsd } from "@carl/core";
+import { receiptLines } from "@carl/slack";
 import { usagePage } from "../../src/page-data.js";
 import { servicesContext } from "../context.js";
 import type { Route } from "./+types/usage.js";
+
+const kinds = {
+  topup: "Top-up",
+  grant: "Monthly credits",
+  expire: "Monthly credits expired",
+  refund: "Refund",
+};
 
 export function loader({ request, context }: Route.LoaderArgs) {
   return usagePage(request, context.get(servicesContext)());
 }
 
 export default function Usage({ loaderData }: Route.ComponentProps) {
-  const { entries, older, newer } = loaderData;
+  const { items, older } = loaderData;
   return (
     <>
       <title>Usage history | Carl</title>
@@ -18,33 +27,52 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
         </a>
       </div>
       <section className="card" aria-labelledby="usage-title">
-        {entries.length ? (
+        {items.length ? (
           <div className="table-scroll" role="region" aria-labelledby="usage-title" tabIndex={0}>
-            <table className="usage">
+            <table>
               <thead>
                 <tr>
                   <th scope="col">Date (UTC)</th>
-                  <th scope="col">Activity</th>
-                  <th scope="col" className="amount">
-                    Amount
-                  </th>
+                  <th scope="col">What</th>
+                  <th scope="col">Amount</th>
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry) => {
-                  const date = new Date(entry.createdAt).toISOString();
+                {items.map((item) => {
+                  const date = new Date(item.at).toISOString();
+                  const receipt = item.type === "task" ? receiptLines(item.receipt) : undefined;
+                  const plain = item.type === "task" ? undefined : item;
                   return (
-                    <tr key={entry.id}>
+                    <tr key={`${item.type}-${item.id}`}>
                       <td className="when">
-                        <time dateTime={date}>
-                          {date.slice(0, 10)} <span>{date.slice(11, 16)}</span>
-                        </time>
+                        <time dateTime={date}>{date.slice(0, 16).replace("T", " ")}</time>
                       </td>
                       <td>
-                        <span className={`kind ${entry.kind}`}>{entry.label}</span>
+                        {receipt ? (
+                          <>
+                            <span className="kind task">Task</span>
+                            <dl className="receipt">
+                              {receipt.lines.map(({ label, value }) => (
+                                <div key={label}>
+                                  <dt>{label}</dt>
+                                  <dd>{value}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </>
+                        ) : (
+                          plain && <span className={`kind ${plain.type}`}>{kinds[plain.type]}</span>
+                        )}
                       </td>
-                      <td className="amount" title={entry.exact}>
-                        {entry.amount}
+                      <td className="amount">
+                        {receipt ? (
+                          <>
+                            <span className="sr-only">{receipt.total.label}: </span>
+                            {receipt.total.value}
+                          </>
+                        ) : (
+                          plain && formatUsd(plain.amount)
+                        )}
                       </td>
                     </tr>
                   );
@@ -55,21 +83,12 @@ export default function Usage({ loaderData }: Route.ComponentProps) {
         ) : (
           <p className="empty">No transactions yet.</p>
         )}
-        {(newer ?? older) && (
-          <nav className="row spread" aria-label="Usage history pages">
-            {newer ? (
-              <a className="btn ghost" href={newer}>
-                Newer
-              </a>
-            ) : (
-              <span />
-            )}
-            {older && (
-              <a className="btn ghost" href={older}>
-                Older
-              </a>
-            )}
-          </nav>
+        {older && (
+          <div className="row">
+            <a className="btn ghost" href={older}>
+              Older
+            </a>
+          </div>
         )}
       </section>
     </>

@@ -36,16 +36,23 @@ export const failedPage = () =>
     400,
   );
 
-export function bearerForm(token: string, invalid = false) {
+interface KeyPreset {
+  readonly name: string;
+  readonly key?: { readonly label: string; readonly help: string };
+}
+
+/** The key form for a bearer preset. Its text comes from the preset definition, never a server. */
+export function bearerForm(token: string, preset: KeyPreset, invalid = false) {
   const parsed = signedToken.safeParse(token);
   if (!parsed.success) return connectLinkExpired();
+  const { label, help } = preset.key ?? { label: `${preset.name} API key`, help: "" };
   return page(
-    "Connect Tavily",
+    `Connect ${preset.name}`,
     html`<form method="post">
       <input type="hidden" name="token" value="${parsed.data}" />
-      ${invalid ? html`<p>Enter a valid API key.</p>` : ""}
+      ${invalid ? html`<p>Enter a valid key.</p>` : ""} ${help ? html`<p>${help}</p>` : ""}
       <label>
-        Tavily API key
+        ${label}
         <input type="password" name="key" required maxlength="4096" autocomplete="off" />
       </label>
       <button type="submit">Connect</button>

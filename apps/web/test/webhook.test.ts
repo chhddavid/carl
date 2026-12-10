@@ -26,9 +26,9 @@ it("credits a signed Stripe delivery once through the Worker route", async () =>
     const request = await signStripeWebhook(url, event, "whsec_fixture");
     expect((await app.fetch(request, env)).status).toBe(200);
   }
-  const balance = await env.DB.prepare("SELECT available_micro_usd FROM balances WHERE org_id = ?")
+  const balance = await env.DB.prepare("SELECT purchased_micro_usd FROM balances WHERE org_id = ?")
     .bind(org)
-    .first<number>("available_micro_usd");
+    .first<number>("purchased_micro_usd");
   expect(balance).toBe(10_000_000);
 });
 

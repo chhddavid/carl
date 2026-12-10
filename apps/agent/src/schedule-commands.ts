@@ -10,16 +10,18 @@ import {
   nextFire,
   parseSchedule,
   scheduleAction,
+  scheduleWebhookBodyLimit,
   scheduleZone,
 } from "@carl/core";
 import type { InboundMessage, Logger, MemberProfiles, MicroUsd, OrgId } from "@carl/core";
 import { parseGitHubReference } from "@carl/github";
 import type { RouteResult } from "./mcp/workspace.js";
-import type { ScheduleChange, ScheduleRecord } from "./schedule-records.js";
+import type { ScheduleChange, ScheduleHistoryRow, ScheduleRecord } from "./schedule-records.js";
 import { escapeSlack } from "@carl/slack";
 import { shortSlackPrompt } from "./slack-text.js";
 import { errorCode } from "./wiring/config.js";
 import type { WorkspaceAgent } from "./workspace-agent.js";
+import { webhookRunsPerWindow } from "./workspace-schedules.js";
 
 type ScheduleCommandsStore = Pick<
   WorkspaceAgent,
@@ -28,6 +30,12 @@ type ScheduleCommandsStore = Pick<
   | "cancelScheduleDraft"
   | "listWorkspaceSchedules"
   | "changeSchedule"
+  | "listScheduleRuns"
+  | "changeScheduleWebhook"
+>;
+type SavedSchedule = Extract<
+  Awaited<ReturnType<WorkspaceAgent["confirmScheduleDraft"]>>,
+  { kind: "saved" }
 >;
 
 export interface ScheduleCommands {
@@ -36,24 +44,56 @@ export interface ScheduleCommands {
   readonly logger: Logger;
   readonly orgId: OrgId | undefined;
   readonly clock: () => number;
-  readonly quote: (prompt: string) => MicroUsd;
+  readonly quote: (prompt: string, webhook: boolean) => MicroUsd;
   readonly route?: (prompt: string) => Promise<RouteResult>;
+  /** The agent's public origin. Schedule webhooks need it. */
+  readonly agentUrl: string | undefined;
+  /** Sends text only the member sees. The command's reply says where it went. */
+  readonly sendPrivately: (text: string) => Promise<void>;
+  /** Runs a test of a schedule `confirm` just saved, after the reply is posted. */
+  readonly testRun?: (schedule: ScheduleRecord) => void;
 }
 
 export const scheduleHelp =
-  `Try \`${commandUsage.reminder}\` or \`${commandUsage.recurring}\`. ` +
-  `Use \`${commandUsage.schedules}\` to list schedules and \`${commandUsage.manageSchedule}\` to manage them.`;
+  `Try \`${commandUsage.reminder}\`, \`${commandUsage.recurring}\` or \`${commandUsage.webhook}\`. ` +
+  `Use \`${commandUsage.schedules}\` to list schedules, \`${commandUsage.manageSchedule}\` to manage them, ` +
+  `\`${commandUsage.scheduleRuns}\` for recent runs and \`${commandUsage.scheduleWebhook}\` for a webhook URL.`;
 const noDraft =
   "You don't have an open schedule draft in this thread. Drafts expire after 30 minutes.";
+const webhookSetup =
+  "Schedule webhooks need `CARL_AGENT_URL`, the public URL of Carl's agent. Ask whoever runs Carl to set it.";
+const forbidden = "Only the creator or a workspace admin or owner can change this schedule.";
 
 function channelLink(channelId: string) {
   return `<#${channelId}>`;
 }
 
+function missingSchedule(id: string) {
+  return `I couldn't find schedule ${id}. Use \`schedules\` to check the ID.`;
+}
+
 function listLine(schedule: ScheduleRecord) {
-  const { id, status, rule, nextFireAt, tz, channelId, prompt } = schedule;
+  const { id, status, rule, nextFireAt, tz, channelId, prompt, webhook } = schedule;
   const next = nextFireAt === null ? "No next run" : formatLocal(nextFireAt, tz);
-  return `\`${id}\` · ${status} · ${describeSchedule(rule)} · ${next} · ${channelLink(channelId)} · ${shortSlackPrompt(prompt)}`;
+  const trigger = webhook && rule.kind !== "webhook" ? " · webhook" : "";
+  return `\`${id}\` · ${status} · ${describeSchedule(rule)}${trigger} · ${next} · ${channelLink(channelId)} · ${shortSlackPrompt(prompt)}`;
+}
+
+function runLine(run: ScheduleHistoryRow, tz: string) {
+  const { occurrence, trigger, outcome, cost, permalink } = run;
+  const link = permalink ? ` · <${permalink}|thread>` : "";
+  return `${formatLocal(occurrence, tz)} · ${trigger} · ${outcome} · ${formatUsd(microUsd(cost))}${link}`;
+}
+
+/** The private message with a webhook URL. Only the secret's hash is stored, so it shows once. */
+function webhookMessage(agentUrl: string, workspaceId: string, id: string, secret: string) {
+  const url = `${agentUrl}/hooks/schedules/${workspaceId}/${id}/${secret}`;
+  return [
+    `Webhook URL for schedule \`${id}\`. Anyone with it can start a run, so keep it private:`,
+    url,
+    `Each POST with a JSON body of up to ${String(scheduleWebhookBodyLimit / 1024)} KiB starts a run, up to ${String(webhookRunsPerWindow)} an hour. Carl treats the body as untrusted data. \`@carl schedule webhook ${id}\` replaces the URL and the old one stops working.`,
+    `Send a test: \`curl -X POST -H 'Content-Type: application/json' -d '{"hello":"world"}' ${url}\``,
+  ].join("\n");
 }
 
 function changeReply(
@@ -63,9 +103,9 @@ function changeReply(
 ) {
   switch (result) {
     case "missing":
-      return `I couldn't find schedule ${id}. Use \`schedules\` to check the ID.`;
+      return missingSchedule(id);
     case "forbidden":
-      return "Only the creator or a workspace admin or owner can change this schedule.";
+      return forbidden;
     case "paused":
       return action === "run"
         ? `Schedule ${id} is paused. Resume it first.`
@@ -97,6 +137,22 @@ async function readProfile(
   }
 }
 
+/** Replies to a saved schedule, sends a webhook URL privately, and queues the test run. */
+async function savedReply(
+  message: InboundMessage,
+  deps: ScheduleCommands,
+  { schedule, secret }: SavedSchedule,
+) {
+  const { id, rule, nextFireAt, tz } = schedule;
+  // A one-off's test would repeat its only run and charge twice.
+  if (rule.kind !== "once") deps.testRun?.(schedule);
+  if (nextFireAt !== null) return `Saved schedule ${id}. Next run ${formatLocal(nextFireAt, tz)}.`;
+  const saved = `Saved schedule ${id}. It runs each time its webhook URL receives a POST.`;
+  if (!secret || !deps.agentUrl) return `${saved} ${webhookSetup}`;
+  await deps.sendPrivately(webhookMessage(deps.agentUrl, message.workspaceId, id, secret));
+  return `${saved} I sent you the URL by direct message.`;
+}
+
 export async function scheduleCommand(message: InboundMessage, deps: ScheduleCommands) {
   const { workspaceId, channelId, threadTs, userId: memberId, trigger } = message;
   const command = chatCommand(message.text);
@@ -107,7 +163,7 @@ export async function scheduleCommand(message: InboundMessage, deps: ScheduleCom
     const result = await (await deps.store()).confirmScheduleDraft(owner);
     if (result.kind === "missing") return missingDraft;
     if (result.kind === "elapsed") return "That time has passed. Send a new scheduling request.";
-    return `Saved schedule ${result.id}. Next run ${formatLocal(result.next, result.tz)}.`;
+    return savedReply(message, deps, result);
   }
   if (/^cancel$/i.test(command)) {
     return (await (await deps.store()).cancelScheduleDraft(owner))
@@ -117,7 +173,12 @@ export async function scheduleCommand(message: InboundMessage, deps: ScheduleCom
   if (!explicit) return;
   if (/^schedules$/i.test(command)) return listSchedules(message, deps);
   if (/^schedule\b/i.test(command)) {
-    const [, verb, id] = /^schedule\s+(\w+)\s+([a-z2-7]{6})$/i.exec(command.toLowerCase()) ?? [];
+    const lower = command.toLowerCase();
+    const runs = /^schedule\s+runs\s+([a-z2-7]{6})$/.exec(lower)?.[1];
+    if (runs) return scheduleRuns(message, deps, runs);
+    const [, remove, hook] = /^schedule\s+webhook\s+(delete\s+)?([a-z2-7]{6})$/.exec(lower) ?? [];
+    if (hook) return changeWebhook(message, deps, hook, remove ? "delete" : "create");
+    const [, verb, id] = /^schedule\s+(\w+)\s+([a-z2-7]{6})$/.exec(lower) ?? [];
     const action = scheduleAction.safeParse(verb).data;
     return id && action ? changeSchedule(message, deps, id, action) : scheduleHelp;
   }
@@ -125,13 +186,45 @@ export async function scheduleCommand(message: InboundMessage, deps: ScheduleCom
   return draftSchedule(message, deps);
 }
 
-export async function listSchedules(message: InboundMessage, deps: ScheduleCommands) {
+/** What `schedules` shows this member: their own, this channel's, or all for an admin. */
+async function visibleTo(message: InboundMessage, deps: ScheduleCommands) {
   const { workspaceId, channelId, userId: memberId } = message;
   const { isAdmin } = await readProfile(deps, message);
-  const schedules = await (
-    await deps.store()
-  ).listWorkspaceSchedules({ workspaceId, orgId: deps.orgId, channelId, memberId, isAdmin });
+  return { workspaceId, orgId: deps.orgId, channelId, memberId, isAdmin };
+}
+
+export async function listSchedules(message: InboundMessage, deps: ScheduleCommands) {
+  const scope = await visibleTo(message, deps);
+  const schedules = await (await deps.store()).listWorkspaceSchedules(scope);
   return schedules.length ? schedules.map(listLine).join("\n") : "There are no saved schedules.";
+}
+
+/** A schedule's latest runs, for members who can see it in `schedules`. */
+export async function scheduleRuns(message: InboundMessage, deps: ScheduleCommands, id: string) {
+  const scope = await visibleTo(message, deps);
+  const history = await (await deps.store()).listScheduleRuns({ ...scope, scheduleId: id });
+  if (!history) return missingSchedule(id);
+  if (!history.runs.length) return `Schedule ${id} has no runs yet.`;
+  return history.runs.map((run) => runLine(run, history.tz)).join("\n");
+}
+
+type ChangeScope = Omit<ScheduleChange, "action" | "isAdmin">;
+
+/** Tries a change as the member, then as an admin if the creator check refused it. */
+async function asCreatorOrAdmin<Result>(
+  message: InboundMessage,
+  deps: ScheduleCommands,
+  scheduleId: string,
+  change: (store: ScheduleCommandsStore, scope: ChangeScope, isAdmin: boolean) => Promise<Result>,
+  refused: (result: Result) => boolean,
+) {
+  const store = await deps.store();
+  const { workspaceId, userId: memberId } = message;
+  const scope = { workspaceId, orgId: deps.orgId, scheduleId, memberId };
+  const result = await change(store, scope, false);
+  if (refused(result) && (await readProfile(deps, message)).isAdmin)
+    return change(store, scope, true);
+  return result;
 }
 
 export async function changeSchedule(
@@ -140,14 +233,49 @@ export async function changeSchedule(
   id: string,
   action: ScheduleChange["action"],
 ) {
-  const { workspaceId, userId: memberId } = message;
-  const store = await deps.store();
-  const change = { workspaceId, orgId: deps.orgId, scheduleId: id, memberId, action };
-  let result = await store.changeSchedule({ ...change, isAdmin: false });
-  if (result === "forbidden" && (await readProfile(deps, message)).isAdmin) {
-    result = await store.changeSchedule({ ...change, isAdmin: true });
-  }
+  const result = await asCreatorOrAdmin(
+    message,
+    deps,
+    id,
+    (store, scope, isAdmin) => store.changeSchedule({ ...scope, action, isAdmin }),
+    (outcome) => outcome === "forbidden",
+  );
   return changeReply(id, action, result);
+}
+
+/** Creates, rotates or removes a schedule's webhook. A new URL goes only to the member, privately. */
+export async function changeWebhook(
+  message: InboundMessage,
+  deps: ScheduleCommands,
+  id: string,
+  action: "create" | "delete",
+) {
+  const { agentUrl } = deps;
+  if (!agentUrl) return webhookSetup;
+  const result = await asCreatorOrAdmin(
+    message,
+    deps,
+    id,
+    (store, scope, isAdmin) => store.changeScheduleWebhook({ ...scope, action, isAdmin }),
+    ({ kind }) => kind === "forbidden",
+  );
+  switch (result.kind) {
+    case "missing":
+      return missingSchedule(id);
+    case "forbidden":
+      return forbidden;
+    case "none":
+      return `Schedule ${id} has no webhook.`;
+    case "webhook only":
+      return `Schedule ${id} runs only on its webhook. Use \`schedule webhook ${id}\` for a new URL, or \`schedule delete ${id}\` to delete the schedule.`;
+    case "deleted":
+      return `Removed the webhook from schedule ${id}. Its URL no longer works.`;
+    case "created":
+      await deps.sendPrivately(webhookMessage(agentUrl, message.workspaceId, id, result.secret));
+      return result.rotated
+        ? `Sent you a new webhook URL for schedule ${id} by direct message. The old URL no longer works.`
+        : `Sent you the webhook URL for schedule ${id} by direct message.`;
+  }
 }
 
 /** Saves a draft from a scheduling request and previews it, or says why it can't. */
@@ -162,8 +290,10 @@ export async function draftSchedule(message: InboundMessage, deps: ScheduleComma
   if (!parsed) return;
   if ("error" in parsed) return parsed.error;
   const { prompt, rule } = parsed;
+  const webhook = rule.kind === "webhook";
+  if (webhook && !deps.agentUrl) return webhookSetup;
   const next = nextFire(rule, tz, now);
-  if (next === undefined) return "That time has passed. Choose a future time.";
+  if (next === undefined && !webhook) return "That time has passed. Choose a future time.";
 
   const route = await deps.route?.(prompt);
   if (route?.kind === "refused") return route.message;
@@ -174,7 +304,7 @@ export async function draftSchedule(message: InboundMessage, deps: ScheduleComma
 
   let cost: string;
   try {
-    const micros = deps.quote(prompt);
+    const micros = deps.quote(prompt, webhook);
     cost = formatUsd(microUsd(Math.ceil(micros / 10_000) * 10_000));
   } catch (error) {
     if (error instanceof ModelPriceUnavailableError) return error.message;
@@ -205,9 +335,12 @@ export async function draftSchedule(message: InboundMessage, deps: ScheduleComma
     ...(connection?.private
       ? ["Its results post only in this DM because the connection is private."]
       : []),
-    `Next run ${formatLocal(next, tz)}. ${describeSchedule(rule)}.`,
+    next === undefined
+      ? "Runs each time its webhook URL receives a POST. Carl sends you the URL privately after you confirm."
+      : `Next run ${formatLocal(next, tz)}. ${describeSchedule(rule)}.`,
     ...(zone.success ? [] : ["I couldn't find a valid Slack profile time zone, so I'm using UTC."]),
     `Estimated cost up to ${cost} per run.`,
+    ...(rule.kind === "once" ? [] : ["Confirming runs a test now at the same estimated cost."]),
     ...(parseGitHubReference(prompt) ? ["Coding runs also reserve sandbox time."] : []),
     "People in the destination channel and workspace admins and owners can see part of this prompt in `schedules`.",
     "Reply `confirm` in this thread to save it, or `cancel`.",

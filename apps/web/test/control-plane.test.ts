@@ -1,8 +1,14 @@
 import { D1LedgerRepository } from "@carl/billing";
 import { parseWebEnv } from "@carl/config";
-import { memberId, microUsd, orgId, reservationId, taskId } from "@carl/core";
+import { microUsd, orgId } from "@carl/core";
 import { createDb } from "@carl/db";
-import { signStripeWebhook } from "@carl/testing";
+import {
+  signStripeWebhook,
+  stripeInvoiceEvent,
+  stripePlanCheckoutEvent,
+  stripeSubscription,
+  stripeSubscriptionEvent,
+} from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -10,7 +16,6 @@ import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createWebAuth } from "../src/auth.js";
 import { authForm } from "../src/auth-form.js";
-import { balanceUsd, entryUsd } from "../src/money-format.js";
 import { wireWeb } from "../src/index.js";
 import { appPage, usagePage } from "../src/page-data.js";
 import { webServices } from "../src/services.js";
@@ -51,11 +56,16 @@ afterAll(() => {
   network.disable();
 });
 
+// Sign-in is rate limited per IP, so each started sign-in comes from its own address.
+let signInAddress = 0;
+const nextSignInIp = () => `2001:db8:${(signInAddress += 1).toString(16)}::1`;
+
+function postSignInForm(headers: Record<string, string>) {
+  return send("/?index", { method: "POST", headers: { Origin: origin, ...headers } });
+}
+
 async function startSignIn(cookie = "") {
-  const response = await send("/?index", {
-    method: "POST",
-    headers: { Origin: origin, Cookie: cookie, "cf-connecting-ip": "192.0.2.4" },
-  });
+  const response = await postSignInForm({ Cookie: cookie, "cf-connecting-ip": nextSignInIp() });
   expect(response.status).toBe(303);
   const authorization = new URL(response.headers.get("Location") ?? "");
   expect(authorization.origin + authorization.pathname).toBe(
@@ -104,11 +114,17 @@ async function signIn(name: string, priorCookie?: string) {
   return { cookie, org: session.org.id };
 }
 
-function startCheckout(cookie: string, pack: string, requestOrigin = origin, country = "US") {
+function startCheckout(
+  cookie: string,
+  pack: string,
+  requestOrigin = origin,
+  country = "US",
+  billingCountry = "US",
+) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: requestOrigin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ pack }),
+    body: new URLSearchParams({ pack, billingCountry }),
   });
 }
 
@@ -158,6 +174,79 @@ it("returns failed Slack sign-ins to the home page and accepts a fresh sign-in w
     expect(location.searchParams.get("error")).toBe("signin");
   }
   expect((await signIn("Retry", abandoned.cookie)).org).toEqual(expect.any(String));
+});
+
+it("limits sign-in attempts per visitor IP across the form and the auth API", async () => {
+  const ip = "203.0.113.10";
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    expect((await postSignInForm({ "cf-connecting-ip": ip })).status).toBe(303);
+  }
+  const refused = await postSignInForm({ "cf-connecting-ip": ip });
+  expect(refused.status).toBe(429);
+  expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
+  const api = await send("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { Origin: origin, "content-type": "application/json", "cf-connecting-ip": ip },
+    body: JSON.stringify({ provider: "slack", callbackURL: "/app" }),
+  });
+  expect(api.status).toBe(429);
+  // The counts live in D1, so every Worker isolate sees them.
+  expect(
+    await env.DB.prepare("SELECT count FROM rate_limit WHERE key LIKE ?")
+      .bind(`${ip}%`)
+      .first("count"),
+  ).toBe(10);
+  expect((await postSignInForm({ "cf-connecting-ip": "203.0.113.11" })).status).toBe(303);
+});
+
+it("keys the sign-in limit on the edge's visitor IP only when its secret matches", async () => {
+  const edge = "2a06:98c0:3600::1";
+  const secret = "edge-secret-fixture";
+  for (let visitor = 0; visitor < 12; visitor += 1) {
+    const response = await postSignInForm({
+      "cf-connecting-ip": edge,
+      "x-edge-secret": secret,
+      "x-visitor-ip": `198.51.100.${String(visitor + 1)}`,
+    });
+    expect(response.status).toBe(303);
+  }
+  // A wrong secret from a visitor's own address: the forged X-Visitor-IP is ignored.
+  const forged = (visitor: number) =>
+    postSignInForm({
+      "cf-connecting-ip": "203.0.113.20",
+      "x-edge-secret": "wrong",
+      "x-visitor-ip": `198.51.100.${String(visitor + 100)}`,
+    });
+  for (let visitor = 0; visitor < 10; visitor += 1)
+    expect((await forged(visitor)).status).toBe(303);
+  expect((await forged(10)).status).toBe(429);
+});
+
+it("fails open with a warning when the edge forwards sign-ins with a secret that does not match", async () => {
+  const warn = vi.spyOn(globalThis.console, "error");
+  for (let visitor = 0; visitor < 12; visitor += 1) {
+    const response = await postSignInForm({
+      "cf-connecting-ip": "2a06:98c0:3600::103",
+      "x-edge-secret": "rotated",
+      "x-visitor-ip": `198.51.100.${String(visitor + 200)}`,
+    });
+    expect(response.status).toBe(303);
+  }
+  expect(
+    warn.mock.calls.filter(([line]) =>
+      String(line).includes("auth_rate_limit_skipped_unverified_edge"),
+    ),
+  ).toHaveLength(12);
+  warn.mockRestore();
+});
+
+it("never rate limits Slack returning a visitor to the sign-in callback", async () => {
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const response = await send("/api/auth/callback/slack?error=access_denied", {
+      headers: { "cf-connecting-ip": "203.0.113.30" },
+    });
+    expect(response.status).toBe(302);
+  }
 });
 
 it("provisions a single owner organization with zero credits and seals the Slack OAuth tokens", async () => {
@@ -259,6 +348,7 @@ it("creates one customer and credits a paid Checkout session once", async () => 
         "line_items[0][price_data][product_data][metadata][product]": "carl",
         client_reference_id: org,
         customer: "cus_fixture",
+        "adaptive_pricing[enabled]": "false",
         billing_address_collection: "required",
         "customer_update[address]": "auto",
         "payment_intent_data[setup_future_usage]": "off_session",
@@ -376,7 +466,7 @@ function startCustomCheckout(cookie: string, amount: string, country = "US") {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, "cf-ipcountry": country },
-    body: new URLSearchParams({ amount }),
+    body: new URLSearchParams({ amount, billingCountry: "US" }),
   });
 }
 
@@ -398,7 +488,7 @@ it("accepts any whole-dollar custom amount in range and keeps the UAE block", as
     }),
   );
 
-  for (const bad of ["4", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
+  for (const bad of ["4", "9", "501", "12.5", "-5", "abc", "", "0", "007", "1e2"]) {
     expect((await startCustomCheckout(cookie, bad)).headers.get("Location")).toBe(
       "/app?error=amount",
     );
@@ -411,13 +501,13 @@ it("accepts any whole-dollar custom amount in range and keeps the UAE block", as
   expect(both.headers.get("Location")).toBe("/app?error=amount");
   expect(amounts).toEqual([]);
 
-  for (const ok of ["5", "37", "500"]) {
+  for (const ok of ["10", "37", "500"]) {
     const response = await startCustomCheckout(cookie, ok);
     expect(response.headers.get("Location")).toMatch(
       /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_custom_/,
     );
   }
-  expect(amounts).toEqual(["500", "3700", "50000"]);
+  expect(amounts).toEqual(["1000", "3700", "50000"]);
 
   expect((await startCustomCheckout(cookie, "37", "AE")).headers.get("Location")).toBe(
     "/app?error=region",
@@ -536,7 +626,7 @@ function mockSlackInstall(teamId: string, post: () => Response, learning = false
       const fields = await request.formData();
       expect(fields.get("channel")).toBe("DDIRECT");
       expect(fields.get("text")).toContain("Hi <@UOWNER>! Carl is set up in *Workshop*.");
-      if (learning) expect(fields.get("text")).toContain("I read public channels");
+      if (learning) expect(fields.get("text")).toContain("Pick the channels I should learn from");
       return post();
     }),
   );
@@ -616,82 +706,6 @@ it("keeps a Slack installation when its welcome fails and retries the DM on rein
   expect(post).toHaveBeenCalledTimes(2);
 });
 
-it("formats balances to the cent and ledger amounts for customers", () => {
-  expect(balanceUsd(microUsd(19_975_207))).toBe("$19.97");
-  expect(balanceUsd(microUsd(0))).toBe("$0.00");
-  expect(entryUsd(microUsd(2_878))).toBe("<$0.01");
-  expect(entryUsd(microUsd(0))).toBe("$0.00");
-  expect(entryUsd(microUsd(29_189))).toBe("$0.03");
-  expect(entryUsd(microUsd(25_000_000))).toBe("$25.00");
-});
-
-it("shows one readable row per charge without member or task IDs", async () => {
-  const { org, cookie } = await signIn("LedgerRows");
-  const ledger = new D1LedgerRepository(env.DB);
-  await ledger.append(org, {
-    kind: "topup",
-    amount: microUsd(20_000_000),
-    createdAt: 10,
-    idempotencyKey: "rows-topup",
-  });
-  const spends = [
-    { task: "Ev0EXAMPLE01", close: "settle", amount: 29_189 },
-    { task: "Ev0EXAMPLE02", close: "release", amount: 0 },
-    { task: "knowledge:T0EXAMPLE:C0EXAMPLE:extract:1", close: "settle", amount: 2_878 },
-  ] as const;
-  for (const [index, { task, close, amount }] of spends.entries()) {
-    const usage = {
-      reservationId: reservationId.parse(crypto.randomUUID()),
-      memberId: memberId.parse("U0EXAMPLE01"),
-      taskId: taskId.parse(task),
-      spendKind: "model",
-      priceTableVersion: "test",
-    } as const;
-    const at = 20 + index * 10;
-    await ledger.append(org, {
-      ...usage,
-      kind: "reserve",
-      amount: microUsd(50_000),
-      createdAt: at,
-      idempotencyKey: `rows-reserve-${String(index)}`,
-    });
-    await ledger.append(org, {
-      ...usage,
-      kind: close,
-      amount: microUsd(amount),
-      createdAt: at + 1,
-      idempotencyKey: `rows-close-${String(index)}`,
-    });
-  }
-  await ledger.append(org, {
-    kind: "refund",
-    amount: microUsd(5_000_000),
-    createdAt: 60,
-    idempotencyKey: "rows-refund",
-  });
-
-  const page = await usagePage(
-    new Request(`${origin}/app/usage`, { headers: { Cookie: cookie } }),
-    webServices(env, Date.now),
-  );
-  if (page instanceof Response) throw new Error("Expected ledger data");
-  expect(page.entries.map(({ kind, label, amount }) => ({ kind, label, amount }))).toEqual([
-    { kind: "refund", label: "Refund", amount: "\u2212$5.00" },
-    { kind: "settle", label: "Channel learning", amount: "\u2212<$0.01" },
-    { kind: "settle", label: "Reply in Slack", amount: "\u2212$0.03" },
-    { kind: "topup", label: "Top-up", amount: "+$20.00" },
-  ]);
-  expect(page.entries[1]?.exact).toBe("$0.002878");
-  expect(JSON.stringify(page)).not.toMatch(/U0EXAMPLE01|Ev0EXAMPLE|knowledge:/);
-  expect(page.older).toBeUndefined();
-  expect(page.newer).toBeUndefined();
-  const both = await usagePage(
-    new Request(`${origin}/app/usage?before=1&after=1&id=x`, { headers: { Cookie: cookie } }),
-    webServices(env, Date.now),
-  );
-  expect(both).toMatchObject({ status: 400 });
-});
-
 it("only returns balance and paginated ledger rows for the active organization", async () => {
   const own = await signIn("LedgerOwn");
   const other = await signIn("LedgerOther");
@@ -729,30 +743,20 @@ it("only returns balance and paginated ledger rows for the active organization",
     services,
   );
   if (older instanceof Response) throw new Error("Expected the second ledger page");
-  expect(page.entries).toHaveLength(25);
-  expect(older.entries).toHaveLength(1);
+  expect(page.items).toHaveLength(25);
+  expect(older.items).toHaveLength(1);
   expect(older.older).toBeUndefined();
-  expect(new Set([...page.entries, ...older.entries].map(({ id }) => id)).size).toBe(26);
-  expect([...page.entries, ...older.entries].every(({ amount }) => amount === "+<$0.01")).toBe(
-    true,
-  );
-  expect(page.newer).toBeUndefined();
-  if (!older.newer) throw new Error("Expected a link back to newer rows");
-  const newer = await usagePage(
-    new Request(`${origin}/app/usage${older.newer}`, { headers }),
-    services,
-  );
-  if (newer instanceof Response) throw new Error("Expected the newer ledger page");
-  expect(newer.entries.map(({ id }) => id)).toEqual(page.entries.map(({ id }) => id));
-  expect(newer.newer).toBeUndefined();
-  expect(newer.older).toBe(page.older);
+  expect(new Set([...page.items, ...older.items].map(({ id }) => id)).size).toBe(26);
+  expect(
+    [...page.items, ...older.items].every((item) => item.type === "topup" && item.amount === 123),
+  ).toBe(true);
 
   const theirPage = await usagePage(
     new Request(`${origin}/app/usage`, { headers: { Cookie: other.cookie } }),
     services,
   );
   if (theirPage instanceof Response) throw new Error("Expected ledger data");
-  expect(theirPage.entries.map(({ exact }) => exact)).toEqual(["$0.000999"]);
+  expect(theirPage.items.map((item) => (item.type === "task" ? 0 : item.amount))).toEqual([999]);
   await expect(usagePage(new Request(`${origin}/app/usage`), services)).resolves.toMatchObject({
     status: 302,
   });
@@ -1204,11 +1208,11 @@ function checkoutWith(cookie: string, headers: Record<string, string>) {
   return send("/billing/checkout", {
     method: "POST",
     headers: { Origin: origin, Cookie: cookie, ...headers },
-    body: new URLSearchParams({ pack: "10000000" }),
+    body: new URLSearchParams({ pack: "10000000", billingCountry: "US" }),
   });
 }
 
-it("reads the visitor country from the edge only when it proves itself, and refuses unknown", async () => {
+it("reads the visitor country from the edge only when it proves itself, and allows unknown", async () => {
   const { cookie, org } = await signIn("EdgeCountry");
   const sessionsCreated: string[] = [];
   network.use(
@@ -1218,7 +1222,10 @@ it("reads the visitor country from the edge only when it proves itself, and refu
     ),
     http.post("https://api.stripe.com/v1/checkout/sessions", () => {
       sessionsCreated.push("created");
-      return HttpResponse.json({ id: "cs_edge", url: "https://checkout.stripe.com/c/pay/cs_edge" });
+      return HttpResponse.json({
+        id: `cs_edge_${crypto.randomUUID()}`,
+        url: "https://checkout.stripe.com/c/pay/cs_edge",
+      });
     }),
   );
   const secret = "edge-secret-fixture";
@@ -1243,24 +1250,23 @@ it("reads the visitor country from the edge only when it proves itself, and refu
       "cf-ipcountry": "GB",
     }),
   ).toBe("https://checkout.stripe.com/c/pay/cs_edge");
-  // Unknown (missing, XX, Tor) is refused and recorded, and no session is created.
+  // Unknown (missing, XX, Tor) is not refused: a session is created and the country recorded as null.
   sessionsCreated.length = 0;
+  const stripeUrl = "https://checkout.stripe.com/c/pay/cs_edge";
   for (const unknown of [{}, { "cf-ipcountry": "XX" }, { "cf-ipcountry": "T1" }]) {
-    expect(await location(unknown)).toBe("/app?error=region");
+    expect(await location(unknown)).toBe(stripeUrl);
   }
-  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(
-    "/app?error=region",
-  );
-  expect(sessionsCreated).toEqual([]);
+  expect(await location({ "x-visitor-country": "XX", "x-edge-secret": secret })).toBe(stripeUrl);
+  expect(sessionsCreated).toHaveLength(4);
   const rows = await env.DB.prepare(
-    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? GROUP BY outcome",
+    "SELECT outcome, COUNT(*) AS n FROM checkout_attempts WHERE org_id = ? AND ip_country IS NULL GROUP BY outcome",
   )
     .bind(org)
     .all();
-  expect(rows.results).toContainEqual({ outcome: "blocked_unknown_country", n: 4 });
+  expect(rows.results).toEqual([{ outcome: "created", n: 4 }]);
 });
 
-it("does not create a Stripe customer for a blocked or unknown country", async () => {
+it("does not create a Stripe customer for a blocked country", async () => {
   const { cookie } = await signIn("NoCustomer");
   const customers: string[] = [];
   network.use(
@@ -1272,18 +1278,22 @@ it("does not create a Stripe customer for a blocked or unknown country", async (
   expect((await startCheckout(cookie, "10000000", origin, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
   );
-  expect((await checkoutWith(cookie, {})).headers.get("Location")).toBe("/app?error=region");
   expect(customers).toEqual([]);
+  expect(
+    (await startCheckout(cookie, "10000000", origin, "GB", "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await startCheckout(cookie, "10000000", origin, "GB", "")).status).toBe(400);
+  expect(customers).toHaveLength(0);
 });
 
-it("refuses turning on auto top-up from an unknown or UAE country", async () => {
+it("refuses turning on auto top-up from a UAE country but not an unknown one", async () => {
   const { cookie, org } = await signIn("AutoUnknown");
   await saveCard(org);
-  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
-    "/app?error=region",
-  );
   expect((await saveAutoTopUp(cookie, autoTopUpOn, "AE")).headers.get("Location")).toBe(
     "/app?error=region",
+  );
+  expect((await saveAutoTopUp(cookie, autoTopUpOn, "XX")).headers.get("Location")).toBe(
+    "/app?autotopup=saved",
   );
 });
 
@@ -1314,4 +1324,162 @@ it("keeps the saved card when Stripe cannot detach it, so removal can be retried
   failing = false;
   expect((await remove()).headers.get("Location")).toBe("/app?autotopup=card-removed");
   expect(await cards()).toEqual({ n: 0 });
+});
+
+function postForm(
+  path: string,
+  cookie: string,
+  country = "US",
+  requestOrigin = origin,
+  billingCountry = "US",
+) {
+  return send(path, {
+    method: "POST",
+    headers: {
+      Origin: requestOrigin,
+      Cookie: cookie,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "cf-ipcountry": country,
+    },
+    body: new URLSearchParams({ billingCountry }),
+  });
+}
+
+async function deliverEvent(payload: object) {
+  const delivery = await signStripeWebhook(`${origin}${webhookPath}`, payload, "whsec_fixture");
+  expect((await app.fetch(delivery, env)).status).toBe(200);
+}
+
+it("sells the plan through subscription Checkout, grants on the paid invoice and shows it", async () => {
+  const { cookie, org } = await signIn("Plan");
+  let address: { country: string } | null = null;
+  const prices: (string | null)[] = [];
+  network.use(
+    http.post("https://api.stripe.com/v1/customers", () =>
+      HttpResponse.json({ id: "cus_plan_web" }),
+    ),
+    http.get("https://api.stripe.com/v1/customers/cus_plan_web", () =>
+      HttpResponse.json({ id: "cus_plan_web", object: "customer", address }),
+    ),
+    http.post("https://api.stripe.com/v1/checkout/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("mode")).toBe("subscription");
+      expect(fields.get("subscription_data[metadata][product]")).toBe("carl");
+      expect(fields.get("success_url")).toBe(`${origin}/app?plan=success`);
+      prices.push(fields.get("line_items[0][price]") as string | null);
+      return HttpResponse.json({
+        id: "cs_plan_web",
+        url: "https://checkout.stripe.com/c/pay/cs_plan_web",
+      });
+    }),
+    http.get("https://api.stripe.com/v1/subscriptions", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
+    http.get("https://api.stripe.com/v1/invoice_payments", () =>
+      HttpResponse.json({ object: "list", data: [] }),
+    ),
+    http.get("https://api.stripe.com/v1/subscriptions/sub_web", () =>
+      HttpResponse.json(stripeSubscription({ id: "sub_web", customerId: "cus_plan_web" })),
+    ),
+    http.post("https://api.stripe.com/v1/billing_portal/sessions", async ({ request }) => {
+      const fields = await request.formData();
+      expect(fields.get("customer")).toBe("cus_plan_web");
+      expect(fields.get("return_url")).toBe(`${origin}/app`);
+      // Only the configuration that allows cancelling at period end is used.
+      expect(fields.get("configuration")).toBe("bpc_fixture_cancel_only");
+      return HttpResponse.json({ url: "https://billing.stripe.com/p/session/web" });
+    }),
+  );
+
+  expect((await postForm("/billing/plan/checkout", cookie, "US", "https://evil.test")).status).toBe(
+    403,
+  );
+  expect((await postForm("/billing/plan/checkout", cookie, "AE")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  expect(
+    (await postForm("/billing/plan/checkout", cookie, "GB", origin, "AE")).headers.get("Location"),
+  ).toBe("/app?error=region");
+  expect((await postForm("/billing/plan/checkout", cookie, "GB", origin, "")).status).toBe(400);
+  address = { country: "AE" };
+  expect((await postForm("/billing/plan/checkout", cookie, "GB")).headers.get("Location")).toBe(
+    "/app?error=region",
+  );
+  address = null;
+  const started = await postForm("/billing/plan/checkout", cookie);
+  expect(started.status).toBe(303);
+  expect(started.headers.get("Location")).toBe("https://checkout.stripe.com/c/pay/cs_plan_web");
+  expect(prices).toEqual(["price_fixture_plan"]);
+
+  const services = webServices(env, Date.now);
+  const before = await appPage(
+    new Request(`${origin}/app`, { headers: { Cookie: cookie } }),
+    services,
+  );
+  if (before instanceof Response) throw new Error("Expected dashboard data");
+  expect(before.active?.plan.state).toBe("none");
+  expect(before.active?.planAvailable).toBe(true);
+
+  const invoice = stripeInvoiceEvent({
+    eventId: "evt_plan_inv",
+    invoiceId: "in_web",
+    customerId: "cus_plan_web",
+    subscriptionId: "sub_web",
+  });
+  await deliverEvent(invoice);
+  await deliverEvent(invoice);
+  await deliverEvent(
+    stripeSubscriptionEvent(
+      "customer.subscription.updated",
+      stripeSubscription({ id: "sub_web", customerId: "cus_plan_web", cancelAtPeriodEnd: true }),
+      { eventId: "evt_plan_sub" },
+    ),
+  );
+  await deliverEvent(
+    stripePlanCheckoutEvent({
+      eventId: "evt_plan_cs",
+      sessionId: "cs_plan_web",
+      customerId: "cus_plan_web",
+      subscriptionId: "sub_web",
+      invoiceId: "in_web",
+      country: "NL",
+    }),
+  );
+
+  const page = await appPage(
+    new Request(`${origin}/app`, { headers: { Cookie: cookie } }),
+    services,
+  );
+  if (page instanceof Response) throw new Error("Expected dashboard data");
+  expect(page.active?.credits).toEqual({ included: 39_000_000, purchased: 0, total: 39_000_000 });
+  expect(page.active?.plan).toMatchObject({ state: "active", cancelsAtPeriodEnd: true });
+  expect(await new D1LedgerRepository(env.DB).balance(org)).toBe(39_000_000);
+
+  expect((await postForm("/billing/plan/checkout", cookie)).headers.get("Location")).toBe(
+    "/app?error=plan-active",
+  );
+  const portal = await postForm("/billing/plan/portal", cookie);
+  expect(portal.headers.get("Location")).toBe("https://billing.stripe.com/p/session/web");
+});
+
+it("keeps the plan routes owner-only and off when no price is configured", async () => {
+  const { cookie } = await signIn("PlanOff");
+  // No plan yet: the portal sends the visitor back without creating a Stripe customer.
+  expect((await postForm("/billing/plan/portal", cookie)).headers.get("Location")).toBe("/app");
+  const anonymous = await postForm("/billing/plan/checkout", "");
+  expect(anonymous.headers.get("Location")).toBe("/");
+  const off = { ...env, STRIPE_PLAN_PRICE_ID: "" };
+  const response = await app.fetch(
+    new Request(`${origin}/billing/plan/checkout`, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Cookie: cookie,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "",
+    }),
+    off,
+  );
+  expect(response.headers.get("Location")).toBe("/app?error=plan-unavailable");
 });

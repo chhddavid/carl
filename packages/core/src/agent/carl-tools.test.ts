@@ -14,6 +14,8 @@ function setup(untrusted = false) {
     createSchedule: vi.fn<CarlCommands["createSchedule"]>().mockResolvedValue("draft created"),
     listSchedules: vi.fn<CarlCommands["listSchedules"]>().mockResolvedValue("schedules"),
     manageSchedule: vi.fn<CarlCommands["manageSchedule"]>().mockResolvedValue("schedule paused"),
+    listScheduleRuns: vi.fn<CarlCommands["listScheduleRuns"]>().mockResolvedValue("runs"),
+    scheduleWebhook: vi.fn<CarlCommands["scheduleWebhook"]>().mockResolvedValue("url sent"),
     remember: vi.fn<CarlCommands["remember"]>().mockResolvedValue("fact saved"),
     listMemory: vi.fn<CarlCommands["listMemory"]>().mockResolvedValue("saved facts"),
     editMemory: vi.fn<CarlCommands["editMemory"]>().mockResolvedValue("fact updated"),
@@ -240,10 +242,10 @@ it("rejects a non-positive memory ID", () => {
   expect(schema.safeParse({ id: 0, action: "delete" }).success).toBe(false);
 });
 
-it("includes all ten tool definitions in the estimate and stays under 4,500 bytes", () => {
+it("includes all twelve tool definitions in the estimate and stays under 4,500 bytes", () => {
   const { tools } = setup();
   const definitions = JSON.parse(carlToolsEstimate) as { name: string }[];
-  expect(definitions).toHaveLength(10);
+  expect(definitions).toHaveLength(12);
   expect(definitions.map(({ name }) => name).sort()).toEqual(Object.keys(tools).sort());
   expect(new TextEncoder().encode(carlToolsEstimate).byteLength).toBeLessThan(4_500);
 });

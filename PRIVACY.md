@@ -1,6 +1,6 @@
 # Slack data and channel knowledge
 
-Carl learns from recent and new messages in public channels after the workspace authorizes learning. Disable learning with `CARL_CHANNEL_LEARNING=false` on the agent. Carl still uses the current Slack conversation to answer when you ask him for help.
+Carl learns from recent and new messages in the public channels an admin picks, and in public channels someone invites him to, after the workspace authorizes learning. Disable learning with `CARL_CHANNEL_LEARNING=false` on the agent. Carl still uses the current Slack conversation to answer when you ask him for help.
 
 For channel learning, Carl sends short batches of public messages to the configured model provider. He deletes each batch after processing and expires any unprocessed text after 24 hours. He keeps short facts, channel summaries, and links to the original Slack messages. Members can check those links because model-generated notes can be wrong. Tag Carl with `knowledge` in a public channel to see recent facts, and with `forget <ID>` to remove a fact from recall.
 
