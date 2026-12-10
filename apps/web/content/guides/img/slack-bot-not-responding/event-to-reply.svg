@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Find the first missing checkpoint</title><desc id="desc">Four distinct checkpoints for a Slack bot reply: event delivery, acknowledgment, processing, and posting under the expected parent.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Find the first missing checkpoint</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">Each step needs evidence of its own</text>
+<rect x="35.0" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">Event</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">The intended</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">receiver sees a new</text>
+<text x="51.0" y="275" font-size="17" fill="#294a41">Slack event ID.</text>
+<path d="M249.5 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="274.5" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="290.5" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="290.5" y="201" font-size="21" font-weight="750" fill="#102824">Acknowledge</text>
+<text x="290.5" y="231" font-size="17" fill="#294a41">The handler answers</text>
+<text x="290.5" y="253" font-size="17" fill="#294a41">before longer</text>
+<text x="290.5" y="275" font-size="17" fill="#294a41">processing starts.</text>
+<path d="M489.0 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="514.0" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="530.0" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="530.0" y="201" font-size="21" font-weight="750" fill="#102824">Process</text>
+<text x="530.0" y="231" font-size="17" fill="#294a41">A job finishes and</text>
+<text x="530.0" y="253" font-size="17" fill="#294a41">attempts the message</text>
+<text x="530.0" y="275" font-size="17" fill="#294a41">call.</text>
+<path d="M728.5 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="753.5" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="769.5" y="169" font-size="15" font-weight="700" fill="#21735c">04</text>
+<text x="769.5" y="201" font-size="21" font-weight="750" fill="#102824">Post</text>
+<text x="769.5" y="231" font-size="17" fill="#294a41">The reply appears</text>
+<text x="769.5" y="253" font-size="17" fill="#294a41">under the expected</text>
+<text x="769.5" y="275" font-size="17" fill="#294a41">parent.</text>
+</g></svg>

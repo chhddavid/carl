@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="483" viewBox="0 0 960 483" role="img" aria-labelledby="cutoff-title cutoff-desc">
+  <title id="cutoff-title">3 rows are not 3 on-time standup replies</title>
+  <desc id="cutoff-desc">Asha posts at 14:02 and corrects the reply at 15:10. Mina asks for a device at 15:30. This counts as 2 of 3 people at the 16:00 UTC cutoff. Jules replies at 16:25 and clears the follow-up, but the on-time count is unchanged. Eli has a scheduled day off and does not count in the roster.</desc>
+  <rect width="960" height="483" rx="25" fill="#102823"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="39" y="58" font-size="33" font-weight="750" fill="#f2fff8">3 rows are not 3 on-time replies</text>
+    <text x="39" y="91" font-size="19" fill="#b7d8ca">Example roster: Asha, Mina, Jules. Eli has the day off.</text>
+    <rect x="39" y="118" width="616" height="323" rx="17" fill="#f3faf7"/>
+    <rect x="673" y="118" width="248" height="323" rx="17" fill="#eef6ec"/>
+    <text x="63" y="157" font-size="14" font-weight="760" fill="#386459" letter-spacing="1">BEFORE CUTOFF</text>
+    <text x="695" y="157" font-size="14" font-weight="760" fill="#386459" letter-spacing="1">AFTER CUTOFF</text>
+    <g stroke="#cfdfd8" stroke-width="1">
+      <path d="M63 212h568M63 254h568M63 296h568"/>
+    </g>
+    <g fill="#17392f" font-size="18">
+      <text x="63" y="198" font-weight="750">14:02</text><text x="153" y="198">Asha posts an update</text><text x="451" y="198" font-weight="740">Count Asha</text>
+      <text x="63" y="240" font-weight="750">15:10</text><text x="153" y="240">Asha sends a correction</text><text x="451" y="240" font-weight="740">Count stays the same</text>
+      <text x="63" y="282" font-weight="750">15:30</text><text x="153" y="282">Mina asks for a test device</text><text x="451" y="282" font-weight="740">Count Mina</text>
+    </g>
+    <rect x="63" y="320" width="568" height="95" rx="12" fill="#d4eee4"/>
+    <text x="80" y="352" font-size="15" font-weight="720" fill="#386459">16:00 UTC CUTOFF</text>
+    <text x="80" y="386" font-size="24" font-weight="780" fill="#15382f">2 of 3 people on time</text>
+    <text x="371" y="385" font-size="17" font-weight="650" fill="#315d4f">Check in with Jules</text>
+    <text x="695" y="199" font-size="22" font-weight="760" fill="#17392f">16:25 UTC</text>
+    <text x="695" y="233" font-size="18" fill="#315d4f">Jules replies late.</text>
+    <text x="695" y="264" font-size="18" fill="#315d4f">Clear the follow-up.</text>
+    <path d="M695 296h204" stroke="#cfdfd8"/>
+    <text x="695" y="352" font-size="22" font-weight="780" fill="#17392f">3 of 3 received</text>
+    <text x="695" y="383" font-size="17" fill="#315d4f">Still 2 of 3 on time.</text>
+  </g>
+</svg>

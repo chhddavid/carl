@@ -1,6 +1,6 @@
 # Set up a self-hosted Slack AI bot on Cloudflare
 
-A deployed Worker and a verified Slack URL aren't enough to know your bot works. The first useful test is a correct answer in the same Slack thread, posted by the app you just installed. This guide takes Carl from a new Slack app to that first reply. It uses your Cloudflare account and your model API key. Carl publishes its source. Its license permits internal use but restricts competing commercial use. Check those terms if you need an open source license for the version you deploy. [Carl's README](https://github.com/hirecarl/carl/blob/main/README.md) · [License terms](https://github.com/hirecarl/carl/blob/main/LICENSE)
+A deployed Worker and a verified Slack URL aren't enough to know your bot works. The first useful test is a correct answer in the same Slack thread, posted by the app you just installed. This guide takes Carl from a new Slack app to that first reply. It uses your Cloudflare account and your model API key. Carl is an open source Slack coworker. Its license permits internal use but restricts competing commercial use. Check those terms if you need an open source license for the version you deploy. [Carl's README](https://github.com/hirecarl/carl/blob/main/README.md) · [License terms](https://github.com/hirecarl/carl/blob/main/LICENSE)
 
 Keep the first run simple. Use an approved test workspace, a channel with fake data, and no connected tools. That gives you a baseline for diagnosing problems later. If a Linear or GitHub connection fails, you already know whether the underlying Slack reply works.
 
@@ -64,7 +64,7 @@ pnpm exec wrangler secret put ANTHROPIC_API_KEY
 pnpm run deploy
 ```
 
-Use the test names you configured if they differ. If the names already exist, confirm ownership before using them. Paste credentials only into Wrangler's secret prompts. Cloudflare says `wrangler secret put` creates a version and deploys it, so treat it as a live change even before the final deploy command. Carl also documents a deploy button but still lists that route as needing a live test. The next step checks whether the running service can actually talk to Slack. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/#via-wrangler) · [Carl's deployment notes](https://github.com/hirecarl/carl/blob/main/apps/agent/README.md)
+Use the test names you configured if they differ. If the names already exist, confirm ownership before using them. Paste credentials only into Wrangler's secret prompts. Cloudflare says `wrangler secret put` creates a version and deploys it, so treat it as a live change even before the final deploy command. The next step checks whether the running service can actually talk to Slack. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/#via-wrangler) · [Carl's deployment notes](https://github.com/hirecarl/carl/blob/main/apps/agent/README.md)
 
 ## 3. Connect Slack and prove a threaded reply works
 
@@ -102,6 +102,10 @@ Slack's Events API can retry a delivery that the app didn't acknowledge. A quick
 - Give one person ownership of app access, model spend, error monitoring and rollback. Have that person locate the app installation and the test Worker's dashboard before broadening access.
 - Check what text can leave Slack and where it goes. Keep channel learning, proactive ideas, schedules and connected tools off or unused until you've decided which one to test next. Add only one at a time so you can tell what changed.
 - Plan an exit. To stop the bot receiving Slack events, remove the test app from the workspace. Check the Worker and queues separately so remaining infrastructure and pending work aren't mistaken for part of the Slack uninstall. Treat data cleanup as its own task, rather than assuming uninstall clears every log or charge record. [Carl's uninstall and data notes](https://github.com/hirecarl/carl/blob/main/PRIVACY.md)
+
+Start by identifying the right [Slack bot token](/guides/slack-bot-token). Keep the [Slack app manifest](/guides/slack-app-manifest) for repeatable setup, then use the [bot reply diagnostic](/guides/slack-bot-not-responding) if verification works but your test mention gets no answer.
+
+Before connecting another service, use the [Slack AI bot permissions checklist](/guides/slack-ai-bot-permissions) to compare what the app can do with who can see the reply.
 
 ## FAQ
 

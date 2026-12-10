@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Run the cases that should stay quiet</title><desc id="desc">Test a matching new issue, an edit that should not invoke an issue-open rule, and a manual branch with no mention.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Run the cases that should stay quiet</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">A useful trigger test includes intentional no-run conditions</text>
+<rect x="35.0" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">New issue</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">The selected event route</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">should run for an eligible</text>
+<text x="51.0" y="275" font-size="17" fill="#294a41">new issue.</text>
+<path d="M329.3333333333333 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="354.3333333333333" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="370.3333333333333" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="370.3333333333333" y="201" font-size="21" font-weight="750" fill="#102824">Edit only</text>
+<text x="370.3333333333333" y="231" font-size="17" fill="#294a41">Editing the existing test</text>
+<text x="370.3333333333333" y="253" font-size="17" fill="#294a41">issue should not rerun an</text>
+<text x="370.3333333333333" y="275" font-size="17" fill="#294a41">issue-open rule.</text>
+<path d="M648.6666666666666 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="673.6666666666666" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="689.6666666666666" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="689.6666666666666" y="201" font-size="21" font-weight="750" fill="#102824">No mention</text>
+<text x="689.6666666666666" y="231" font-size="17" fill="#294a41">The manual route should</text>
+<text x="689.6666666666666" y="253" font-size="17" fill="#294a41">remain quiet until someone</text>
+<text x="689.6666666666666" y="275" font-size="17" fill="#294a41">tags it.</text>
+</g></svg>

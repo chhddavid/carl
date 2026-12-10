@@ -102,6 +102,10 @@ An incoming webhook doesn't listen for replies from channel members. If your use
 - [ ] The sender has a policy for duplicates, HTTP 429, missing or broken configuration, and uncertain delivery.
 - [ ] Failed or dead-lettered notifications are observable outside the Slack webhook that may be down.
 
+To start a sequence of steps rather than just send a message, use the [Slack Workflow webhook guide](/guides/slack-workflow-webhook). For an app that answers mentions, review [Slack bot tokens](/guides/slack-bot-token) and start at the incoming event in the [Slack bot diagnostic](/guides/slack-bot-not-responding).
+
+If Stripe is your only source, first test the [native Stripe Slack integration](/guides/stripe-slack-integration) so you can compare it with maintaining a webhook.
+
 ## FAQ
 
 ### Can I send to a different or private Slack channel from the same webhook?

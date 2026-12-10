@@ -88,6 +88,8 @@ For this example, ask for a PR that refreshes shipping totals when the destinati
 
 Before rolling out to more teams, write down the channel owner, the approved repository and channel audience, what gets posted, what stays quiet, and where missed-review reminders go. Keep the 2 test PR links so the next person can repeat the checks. If nobody can say who should act on a notification, don't add it yet.
 
+If you still need to decide whether to make a code change, start with the [Slack bug triage template](/guides/slack-bug-triage-template). For a bounded implementation job, see the [Slack coding agent pilot](/guides/slack-coding-agent) or the [Grok Build setup for Slack](/guides/cursor-slack-integration).
+
 ## FAQ
 
 ### Can GitHub send alerts to a private Slack channel?

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="413" viewBox="0 0 920 413" role="img" aria-labelledby="maple-title maple-desc">
+  <title id="maple-title">Maple test fixture for a public answer and a private exception</title>
+  <desc id="maple-desc">A single test question about laptop pickup has a company handbook answer, Blue Desk, and a restricted exception, Red Locker. The permitted requester can find both privately. The observing coworker sees only the Blue Desk reply and handbook citation in the pilot thread.</desc>
+  <rect x="1" y="1" width="918" height="411" rx="25" fill="#f7fafb" stroke="#cbd9df" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif">
+    <text x="33" y="48" fill="#142a3b" font-size="28" font-weight="700">What the observer should see in the Maple pilot</text>
+    <rect x="34" y="70" width="852" height="51" rx="12" fill="#edf2f6" stroke="#c1cfd9"/>
+    <text x="53" y="102" fill="#26475e" font-size="17" font-weight="650">@Glean Where is the Maple test laptop pickup point?</text>
+    <rect x="34" y="144" width="412" height="219" rx="16" fill="#eff5ff" stroke="#8aa9d0"/>
+    <rect x="474" y="144" width="412" height="219" rx="16" fill="#e6f4f4" stroke="#78aeb0"/>
+    <g fill="#17344d" font-size="19" font-weight="700">
+      <text x="53" y="177">Permitted user's private search</text>
+      <text x="493" y="177">Observer's view of the pilot thread</text>
+    </g>
+    <g fill="#fff" stroke="#aac1cf">
+      <rect x="53" y="194" width="374" height="62" rx="10"/>
+      <rect x="53" y="270" width="374" height="62" rx="10"/>
+      <rect x="493" y="194" width="374" height="62" rx="10"/>
+    </g>
+    <rect x="493" y="270" width="374" height="62" rx="10" fill="#f0f7f7" stroke="#7ba9aa" stroke-dasharray="5 5"/>
+    <g fill="#20425b" font-size="17" font-weight="700">
+      <text x="69" y="218">Blue Desk</text>
+      <text x="69" y="294">Red Locker</text>
+      <text x="509" y="218">Blue Desk</text>
+      <text x="509" y="294">No Red Locker in the answer</text>
+    </g>
+    <g fill="#3d5768" font-size="15">
+      <text x="69" y="240">Company handbook</text>
+      <text x="69" y="316">Restricted team exception</text>
+      <text x="509" y="240">Reply cites the company handbook</text>
+      <text x="509" y="316">No restricted citation, either</text>
+    </g>
+    <text x="34" y="389" fill="#51697d" font-size="15">Synthetic example. Use harmless values and 2 coworkers with different source access.</text>
+  </g>
+</svg>

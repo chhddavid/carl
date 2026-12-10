@@ -82,6 +82,8 @@ Don't test the write boundary by asking the client to send a message. The grant 
 - The team understands which data leaves Slack and has checked the client or provider's retention and sharing settings.
 - A new requirement names the evidence it cannot get today. If someone wants private search, thread history, or posting, review that new permission and repeat the tests that apply.
 
+If you instead want a Slack bot to reach a service, follow the [Carl MCP connection guide](/guides/slack-mcp-bot). For direct programmatic Slack searches, use the [Slack AI API guide](/guides/slack-ai-api). In either direction, document what an identity can read with the [bot permissions checklist](/guides/slack-ai-bot-permissions).
+
 ## FAQ
 
 ### Can I connect a generic MCP client by pasting in the Slack MCP URL?

@@ -8,7 +8,7 @@ export type { Guide };
  * 00:00 UTC: the Worker serves it and lists it in the hub, footer and sitemap only from then.
  * Before launch day no guide is served and /guides returns 404.
  */
-export const GUIDES_LAUNCH_DAY = "2026-12-11";
+export const GUIDES_LAUNCH_DAY = "2026-12-10";
 
 /** The hub's sections, in order. */
 export const CLUSTERS: readonly { readonly id: string; readonly label: string }[] = [

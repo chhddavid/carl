@@ -88,6 +88,10 @@ Retest with 1 ticket created as Urgent and 1 raised to Urgent later. Change a fi
 
 If the problem is a long engineering thread, not ticket routing, ask for a short handoff with the reproduction steps, the last result and the next owner. [Carl](https://github.com/hirecarl/carl) is a self-hostable Slack teammate that can help catch up on a thread. Review the result against the thread, then save the relevant detail in Zendesk yourself. Carl isn't a replacement for the ticket or its alert trigger. Its code is public, with limits on competing commercial use. Each version becomes available under the open source Apache 2.0 license 2 years after release. [Carl's license terms](https://github.com/hirecarl/carl/blob/main/LICENSE)
 
+Once a ticket needs engineering rather than intake, use the [support escalation template](/guides/slack-support-escalation). For repeated reports, apply the [bug triage template](/guides/slack-bug-triage-template). If a private ticket turns into a live event, keep the incident timeline in a separate [Slack response channel](/guides/slack-incident-management).
+
+If the team also connects CRM deal updates, check the [HubSpot Slack integration](/guides/hubspot-slack-integration) in a separate channel.
+
 ## FAQ
 
 ### Can I reply to the customer, close the ticket or edit its fields from the Slack app?

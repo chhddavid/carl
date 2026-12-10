@@ -1,4 +1,4 @@
-import { guides } from "virtual:carl-guides";
+import { figures, guides } from "virtual:carl-guides";
 import type { Guide } from "./schedule.js";
 import { liveGuides, relatedGuides, unlinkUnpublished } from "./schedule.js";
 
@@ -14,4 +14,9 @@ export function liveGuide(slug: string, now: number) {
   if (!guide) return undefined;
   const html = unlinkUnpublished(guide.html, new Set(current.map((g) => g.slug)));
   return { guide: { ...guide, html }, related: relatedGuides(guide, current) };
+}
+
+/** A figure of a live guide, or undefined (404) before the guide's date. */
+export function liveFigure(slug: string, file: string, now: number) {
+  return live(now).some((g) => g.slug === slug) ? figures[slug]?.[file] : undefined;
 }

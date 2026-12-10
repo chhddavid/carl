@@ -61,7 +61,7 @@ If your team uses synonyms such as “laptop request form,” try each as its ow
 | Post the same link or short policy whenever the team uses a phrase in eligible conversations | **Automated Messages.** Set a keyword or phrase and provide the text to send. Available on all Slack plans, subject to workspace restrictions. [Slack setup guide](https://slack.com/help/articles/48274850071187-Create-automated-messages-in-Slack)                                                                                            |
 | Watch only a specific channel or run several configured steps when a keyword appears         | **Workflow Builder.** Select the eligible channels and keyword conditions, then add your steps. The message trigger is on paid plans and admins can restrict who builds it and whether private channels can use it. [Slack keyword workflows](https://slack.com/help/articles/43844341409811-Create-a-Slack-workflow-that-starts-with-a-keyword) |
 | Answer a question that depends on what somebody asks or what Slackbot finds in context       | **AI Slackbot.** Ask a question from the Slackbot entry point. This is separate from the workspace setting that stores fixed replies. [How to work with Slackbot](https://slack.com/help/articles/202026038-How-to-work-with-Slackbot)                                                                                                           |
-| Let people choose when to submit a request without listening for chat wording                | **A link-based workflow.** Share the link where people need it and let them start the workflow themselves. [Slack Workflow Builder FAQ](https://slack.com/help/articles/26800170438419-FAQ--Slack-Workflow-Builder)                                                                                                                              |
+| Let people choose when to submit a request without listening for chat wording                | **A link-based workflow.** Share the link where people need it and let them start the workflow themselves. [Slack Workflow Builder FAQ](https://slack.com/intl/en-gb/help/articles/26800170438419-FAQ--Slack-Workflow-Builder)                                                                                                                   |
 
 ### How to make a one-channel keyword reply
 
@@ -76,6 +76,8 @@ If the equipment prompt should work only in a dedicated internal channel, set it
 - You know what wording you support and what to do if people ask in an unsupported conversation.
 - Someone can change or remove the rule when the form or policy changes.
 
+For a regular scheduled nudge rather than a keyword reply, use a [Slack reminder](/guides/slack-reminder-bot). If you need answers submitted in a fixed format, start with a [Workflow Builder form](/guides/slack-workflow-builder-form). For summaries and decisions that require context, compare [Slack AI agent workflows](/guides/slack-ai-agent).
+
 ## FAQ
 
 ### Where did the Slackbot customization tab go?
@@ -88,7 +90,7 @@ Yes. Slack includes Automated Messages on all plans. If your workspace has restr
 
 ### Can I use a regular expression or require an exact sentence?
 
-Slack's setup guide documents keywords and phrases, not regular expressions or an exact-sentence mode. Use a distinctive plain-text phrase and test it by itself, in a longer message, and in an unrelated sentence that uses some of the same words. If your process requires tighter control, consider a link someone deliberately clicks rather than relying on how a chat message is matched. [Slack's Automated Messages guide](https://slack.com/help/articles/48274850071187-Create-automated-messages-in-Slack) · [Slack Workflow Builder FAQ](https://slack.com/help/articles/26800170438419-FAQ--Slack-Workflow-Builder)
+Slack's setup guide documents keywords and phrases, not regular expressions or an exact-sentence mode. Use a distinctive plain-text phrase and test it by itself, in a longer message, and in an unrelated sentence that uses some of the same words. If your process requires tighter control, consider a link someone deliberately clicks rather than relying on how a chat message is matched. [Slack's Automated Messages guide](https://slack.com/help/articles/48274850071187-Create-automated-messages-in-Slack) · [Slack Workflow Builder FAQ](https://slack.com/intl/en-gb/help/articles/26800170438419-FAQ--Slack-Workflow-Builder)
 
 ### Can I send custom responses in DMs or Slack Connect?
 

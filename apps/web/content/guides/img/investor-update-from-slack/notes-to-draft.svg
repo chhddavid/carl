@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="476" viewBox="0 0 1000 476" role="img" aria-labelledby="title description">
+  <title id="title">From Slack notes to 2 separate documents</title>
+  <desc id="description">Slack notes indicate what to check. The claim sheet uses verified reports and decisions, and records the disclosure decision. Only cleared wording moves to the investor draft.</desc>
+  <rect x="1" y="1" width="998" height="474" rx="26" fill="#edf6f3" stroke="#abcac0"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="40" y="57" font-size="33" font-weight="700" fill="#163a36">From Slack notes to 2 separate documents</text>
+    <text x="40" y="92" font-size="20" fill="#3c5956">Keep the evidence internal. Carry only the cleared wording forward.</text>
+
+    <rect x="40" y="133" width="238" height="96" rx="13" fill="#fff" stroke="#abcac0"/>
+    <text x="58" y="166" font-size="21" font-weight="700" fill="#163a36">Slack notes</text>
+    <text x="58" y="196" font-size="17" fill="#3c5956">What should we check?</text>
+    <rect x="40" y="253" width="238" height="96" rx="13" fill="#fff" stroke="#abcac0"/>
+    <text x="58" y="286" font-size="21" font-weight="700" fill="#163a36">Reports and decisions</text>
+    <text x="58" y="316" font-size="17" fill="#3c5956">What can we verify?</text>
+
+    <line x1="279" y1="180" x2="307" y2="180" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="307" y1="180" x2="307" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="307" y1="241" x2="338" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="331" y1="235" x2="338" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="338" y1="241" x2="331" y2="247" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="279" y1="300" x2="307" y2="300" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="307" y1="300" x2="307" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <rect x="348" y="133" width="285" height="216" rx="13" fill="#163a36"/>
+    <text x="370" y="168" font-size="16" font-weight="700" fill="#a5ddd0">DOCUMENT 1 · INTERNAL</text>
+    <text x="370" y="210" font-size="25" font-weight="700" fill="#fff">Claim sheet</text>
+    <text x="370" y="246" font-size="17" fill="#d3ede6">Exact claim, period, and source</text>
+    <text x="370" y="271" font-size="17" fill="#d3ede6">Owner and cleared audience</text>
+    <text x="370" y="296" font-size="17" fill="#d3ede6">Use, revise, or hold</text>
+
+    <line x1="635" y1="241" x2="688" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="681" y1="235" x2="688" y2="241" stroke="#226b68" stroke-width="2.5"/>
+    <line x1="688" y1="241" x2="681" y2="247" stroke="#226b68" stroke-width="2.5"/>
+    <rect x="700" y="133" width="260" height="216" rx="13" fill="#fff" stroke="#abcac0"/>
+    <text x="720" y="168" font-size="16" font-weight="700" fill="#226b68">DOCUMENT 2 · REVIEW</text>
+    <text x="720" y="210" font-size="25" font-weight="700" fill="#163a36">Investor draft</text>
+    <text x="720" y="246" font-size="17" fill="#3c5956">Cleared metrics and progress</text>
+    <text x="720" y="271" font-size="17" fill="#3c5956">Setback and next step</text>
+    <text x="720" y="296" font-size="17" fill="#3c5956">Specific founder ask</text>
+
+    <path d="M41 392h918" stroke="#abcac0" stroke-width="1.2"/>
+    <text x="40" y="433" font-size="19" font-weight="650" fill="#163a36">Review every sentence beside its source. Drafting does not send anything.</text>
+  </g>
+</svg>

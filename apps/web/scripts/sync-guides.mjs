@@ -46,6 +46,7 @@ const FIXES = [
   [/ is in pre-release, with /g, " has "],
   [/ in pre-release(?=[.,;])/g, ""],
   [/\bpre-release /gi, ""],
+  [/\bbeta test build\b/g, "test build"],
 ];
 
 function frontMatter(md) {
@@ -277,10 +278,12 @@ async function main() {
     const at = order.indexOf(slug);
     return at === -1 ? order.length + 1 : at + 1;
   };
+  // A manifest entry may name its draft file; the slug is the URL.
+  const stem = (entry) => (text(entry.file) || `${entry.slug}.md`).replace(/\.md$/, "");
   const entries = (manifest ?? [...drafts].map((slug) => ({ slug })))
     .filter((entry) => {
-      if (drafts.has(entry.slug)) return true;
-      console.warn(`skip ${entry.slug}: no ${entry.slug}.md yet`);
+      if (drafts.has(stem(entry))) return true;
+      console.warn(`skip ${entry.slug}: no ${stem(entry)}.md yet`);
       return false;
     })
     .sort((a, b) => rank(a.slug) - rank(b.slug) || a.slug.localeCompare(b.slug));
@@ -292,7 +295,11 @@ async function main() {
   const guides = [];
   for (const entry of entries) {
     const { slug } = entry;
-    const source = readFileSync(join(from, `${slug}.md`), "utf8");
+    const file = stem(entry);
+    const source = readFileSync(join(from, `${file}.md`), "utf8").replaceAll(
+      `](img/${file}/`,
+      `](img/${slug}/`,
+    );
     const { data, body } = frontMatter(source);
     const md = rewriteLinks(sanitize(body), slugs).trim() + "\n";
     const h1 = text(entry.h1) || /^# (.+)$/m.exec(md)?.[1]?.trim() || slug;
@@ -314,7 +321,9 @@ async function main() {
       console.warn(`${slug}: unknown cluster "${entry.cluster}", using ${guide.cluster}`);
 
     // Figures
-    const imgFrom = join(from, "img", slug);
+    const imgFrom = existsSync(join(from, "img", slug))
+      ? join(from, "img", slug)
+      : join(from, "img", file);
     const imgTo = join(out, "img", slug);
     rmSync(imgTo, { recursive: true, force: true });
     const images = existsSync(imgFrom)

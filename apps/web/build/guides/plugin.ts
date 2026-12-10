@@ -1,8 +1,9 @@
 // Vite plugin: bundles the guides in content/guides/ into the build as `virtual:carl-guides`.
 // Markdown is rendered to HTML here, at build time; figures and share cards become fingerprinted
-// assets. Run `pnpm guides:sync` to refresh content/guides/ from the drafts.
+// assets, except SVG figures, which the Worker serves from its date like the page. Run `pnpm guides:sync` to refresh content/guides/ from the drafts.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { z } from "zod";
 import { renderGuide } from "./render.js";
@@ -37,6 +38,16 @@ function moduleSource(dir: string) {
     imports.push(`import ${name} from ${JSON.stringify(`${file}?url`)};`);
     return name;
   };
+  // SVG figures are bundled as text and served by routes/guide-figure.tsx, gated like the page.
+  const figures: Record<string, Record<string, string>> = {};
+  const figure = (slug: string, file: string) => {
+    if (!file.endsWith(".svg")) return asset(file);
+    const svg = readFileSync(file, "utf8");
+    const name = basename(file);
+    (figures[slug] ??= {})[name] = svg;
+    const version = createHash("sha256").update(svg).digest("hex").slice(0, 10);
+    return JSON.stringify(`/guides/${slug}/img/${name}?v=${version}`);
+  };
   const entries = manifest.map((g) => {
     const { html, images, words } = renderGuide(
       g.slug,
@@ -46,7 +57,7 @@ function moduleSource(dir: string) {
     const parts = html.split(/\u0000IMG(\d+)\u0000/);
     const htmlExpr = parts
       .map((part, i) =>
-        i % 2 ? asset(join(dir, images[Number(part)] ?? "")) : JSON.stringify(part),
+        i % 2 ? figure(g.slug, join(dir, images[Number(part)] ?? "")) : JSON.stringify(part),
       )
       .join(" + ");
     const fields = {
@@ -66,7 +77,7 @@ function moduleSource(dir: string) {
     const json = JSON.stringify(fields);
     return `{...${json}, html: ${htmlExpr || '""'}, image: ${asset(join(dir, "og", `${g.slug}.png`))}}`;
   });
-  return `${imports.join("\n")}\nexport const guides = [\n${entries.join(",\n")}\n];\n`;
+  return `${imports.join("\n")}\nexport const guides = [\n${entries.join(",\n")}\n];\nexport const figures = ${JSON.stringify(figures)};\n`;
 }
 
 export function guidesPlugin(contentDir = "content/guides"): Plugin {

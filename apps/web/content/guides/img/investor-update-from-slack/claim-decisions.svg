@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="484" viewBox="0 0 1000 484" role="img" aria-labelledby="title description">
+  <title id="title">3 claim decisions from the fictional November update</title>
+  <desc id="description">The closed report replaces 45 with 42 active paid accounts. The rollout record narrows the launch to a scheduled export pilot for 2 accounts. An unsigned deal stays out of the investor draft.</desc>
+  <rect x="1" y="1" width="998" height="482" rx="26" fill="#173630" stroke="#173630"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="40" y="61" font-size="32" font-weight="700" fill="#fff">3 claim decisions from the November update</text>
+    <text x="40" y="96" font-size="19" fill="#c6e5db">A Slack message, the source check, and what the investor actually reads.</text>
+
+    <text x="57" y="142" font-size="15" font-weight="700" fill="#bee1d7">SLACK CANDIDATE</text>
+    <text x="310" y="142" font-size="15" font-weight="700" fill="#bee1d7">EVIDENCE CHECK</text>
+    <text x="650" y="142" font-size="15" font-weight="700" fill="#bee1d7">INVESTOR DRAFT</text>
+
+    <rect x="40" y="158" width="920" height="76" rx="10" fill="#f3fbf7"/>
+    <rect x="40" y="245" width="920" height="76" rx="10" fill="#f3fbf7"/>
+    <rect x="40" y="332" width="920" height="76" rx="10" fill="#fff2dc"/>
+    <path d="M290 171v49m0 38v49m0 38v49M629 171v49m0 38v49m0 38v49" stroke="#c4d7cc" stroke-width="1.2"/>
+
+    <g font-size="19" fill="#123a31">
+      <text x="57" y="203" font-weight="700">“45 active accounts”</text>
+      <text x="310" y="190">Closed report excludes</text>
+      <text x="310" y="215">3 test accounts.</text>
+      <text x="650" y="203" font-weight="700">42 active paid accounts</text>
+
+      <text x="57" y="290" font-weight="700">“Export launched”</text>
+      <text x="310" y="277">Rollout record confirms</text>
+      <text x="310" y="302">pilot access only.</text>
+      <text x="650" y="277" font-weight="700">Scheduled export pilot</text>
+      <text x="650" y="302" font-weight="700">opened to 2 accounts</text>
+
+      <text x="57" y="377" font-weight="700">“Buyer will sign soon”</text>
+      <text x="310" y="364">No signed agreement</text>
+      <text x="310" y="389">at the November close.</text>
+      <text x="650" y="377" font-weight="700" fill="#633e16">Hold. Keep it internal.</text>
+    </g>
+
+    <text x="40" y="451" font-size="18" fill="#c6e5db">Fictional example. The claim sheet keeps all 3 decisions.</text>
+  </g>
+</svg>

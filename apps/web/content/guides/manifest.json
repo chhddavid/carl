@@ -4,11 +4,17 @@
     "rank": 1,
     "day": 1,
     "cluster": "slack-ai-agent",
-    "title_tag": "Slack AI Agent for Work Your Team Can Review | Carl",
-    "meta_description": "Set up Carl in Slack, test it on a real handoff, and learn when to add Linear, scheduled reports, or GitHub pull requests.",
+    "title_tag": "Slack AI Agent for Work Your Team Can Review",
+    "meta_description": "Trial a Slack AI agent on a real handoff. Check the evidence in its replies, then decide when to add Linear, scheduled reports, or GitHub pull requests.",
     "h1": "A Slack AI agent for work your team can review",
     "primary_keyword": "slack ai agent",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-thread-summary",
+      "slack-ai-alternative",
+      "self-hosted-slack-ai-bot",
+      "linear-slack-summary",
+      "claude-slack-bot"
+    ],
     "faq": [
       {
         "q": "Is Slackbot the same as a Slack AI agent you install?",
@@ -28,19 +34,24 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "b931304b6d7b8b5b",
-    "card": "33b66abff8a88df1"
+    "hash": "1762aad6ed82df3e",
+    "card": "cb78d2c433929a42"
   },
   {
     "slug": "viktor-alternatives",
     "rank": 2,
     "day": 1,
     "cluster": "alternatives",
-    "title_tag": "6 Viktor Alternatives for Slack Teams",
+    "title_tag": "Viktor Alternatives: 6 Options for Slack Teams",
     "meta_description": "Compare 6 Viktor alternatives for Slack by hosting, access, and billing. Use a worked pilot to test a replacement and move recurring jobs safely.",
     "h1": "6 Viktor alternatives for Slack teams",
     "primary_keyword": "viktor alternatives",
-    "related_slugs": [],
+    "related_slugs": [
+      "viktor-credits-explained",
+      "slack-ai-alternative",
+      "self-hosted-slack-ai-bot",
+      "tasklet-alternative"
+    ],
     "faq": [
       {
         "q": "What is the closest Viktor alternative for Slack?",
@@ -56,19 +67,24 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "6c288ad1073b2046",
-    "card": "bb4a5d88f15d4895"
+    "hash": "c91275034e50efd5",
+    "card": "39c53f68abf1da45"
   },
   {
     "slug": "self-hosted-slack-ai-bot",
     "rank": 3,
     "day": 1,
     "cluster": "self-host",
-    "title_tag": "Self-Hosted Slack AI Bot on Cloudflare | Carl Setup Guide",
-    "meta_description": "Set up a self-hosted Slack AI bot with Carl on Cloudflare. Configure your Slack app, connect your model key, and verify a threaded reply.",
+    "title_tag": "Self-Hosted Slack AI Bot on Cloudflare: Carl Setup",
+    "meta_description": "Set up a self-hosted Slack AI bot with Carl on Cloudflare. Configure a Slack app, connect your model key, and verify the first reply in a thread.",
     "h1": "Set up a self-hosted Slack AI bot on Cloudflare",
     "primary_keyword": "self hosted slack ai bot",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-bot-token",
+      "slack-app-manifest",
+      "slack-bot-not-responding",
+      "slack-ai-bot-permissions"
+    ],
     "faq": [
       {
         "q": "Can I self-host a Slack AI bot on Cloudflare Workers Free?",
@@ -88,8 +104,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "4a3b8337108849de",
-    "card": "35487dfcd104b4ca"
+    "hash": "80f3571bdda2e741",
+    "card": "fdcfa40889ad9299"
   },
   {
     "slug": "slack-coding-agent",
@@ -100,35 +116,44 @@
     "meta_description": "Give Carl a GitHub issue in Slack and get a reviewable pull request. Set up repository access, scope the fix, and verify what the agent actually tested.",
     "h1": "Fix a GitHub issue with a Slack coding agent",
     "primary_keyword": "slack coding agent",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-bug-triage-template",
+      "slack-github-integration",
+      "codex-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can I create a GitHub issue from Slack without Copilot?",
-        "a": "Yes. With the GitHub integration installed, link your GitHub account and use /github open OWNER/REPO to start the issue form. Check the target repo before submitting. That files the work but does not ask an agent to fix it. [GitHub issue creation in Slack][github-issue] [GitHub slash commands][github-in-slack]"
+        "a": "Yes. With the GitHub integration installed, link your GitHub account and use /github open OWNER/REPO to start the issue form. Check the target repo before submitting. That files the work but does not ask an agent to fix it."
       },
       {
         "q": "Can I fix a GitHub issue from Slack without Copilot?",
-        "a": "Yes. Carl accepts a GitHub issue link in a Slack mention when its coding add-on is enabled and the GitHub App is installed on that repo. The output is a PR for review, not a merged fix. [Carl coding setup][carl-coding]"
+        "a": "Yes. Carl accepts a GitHub issue link in a Slack mention when its coding add-on is enabled and the GitHub App is installed on that repo. The output is a PR for review, not a merged fix."
       },
       {
         "q": "Can someone review or merge a pull request in Slack?",
-        "a": "Slack Code supports reviewing and merging PRs in code channels created by supported agents when the organization connects the Slack Code GitHub app and the person links a GitHub account with the necessary access. Repository rules still apply. That person is acting under their own account. It doesn’t give Carl the ability to merge. [Slack Code GitHub setup][slack-connect] [Slack Code review and merge instructions][slack-pr] [Slack Code PR rollout][slack-rollout] [Carl coding boundaries][carl-coding] [carl-repo]: https://github.com/hirecarl/carl [carl-license]: https://github.com/hirecarl/carl/blob/main/LICENSE [carl-slack]: https://github.com/hirecarl/carl/blob/main/apps/agent/README.md#3-connect-slack [carl-coding]: https://github.com/hirecarl/carl/blob/main/apps/agent/README.md#4-enable-coding-and-analysis-on-workers-paid [carl-hosted]: https://github.com/hirecarl/carl/blob/main/apps/web/README.md#github-app-setup [sandbox-script]: https://github.com/hirecarl/carl/blob/main/apps/agent/scripts/deploy-sandbox.mjs [sandbox-config]: https://github.com/hirecarl/carl/blob/main/apps/agent/wrangler.jsonc [wrangler-env]: https://developers.cloudflare.com/workers/wrangler/environments/#non-inheritable-keys-and-environments [github-app]: https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app [github-in-slack]: https://docs.github.com/en/integrations/how-tos/slack/use-github-in-slack [github-issue]: https://docs.github.com/en/integrations/tutorials/slack/create-issues [actions-events]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows [github-branches]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches [copilot-slack]: https://docs.github.com/en/copilot/how-tos/copilot-integrations/integrate-cloud-agent-with-slack [slack-connect]: https://slack.com/help/articles/58175569114259-Connect-your-GitHub-organization-to-Slack-Code [slack-pr]: https://slack.com/help/articles/58148396890643-Create-review-and-merge-pull-requests-in-a-code-channel [slack-rollout]: https://slack.com/blog/news/slack-code-pull-request-lifecycle"
+        "a": "Slack Code supports reviewing and merging PRs in code channels created by supported agents when the organization connects the Slack Code GitHub app and the person links a GitHub account with the necessary access. Repository rules still apply. That person is acting under their own account. It doesn’t give Carl the ability to merge."
       }
     ],
     "updated": "2026-12-10",
-    "hash": "9fcaa3957efcbded",
-    "card": "83088b9144516888"
+    "hash": "6edab1ccd318f31d",
+    "card": "b4ef7a5f12a6553e"
   },
   {
     "slug": "slack-reminder-bot",
     "rank": 5,
     "day": 1,
     "cluster": "how-to",
-    "title_tag": "Slack Reminder Bot: Set Up /remind, Slackbot Tasks, or Carl",
-    "meta_description": "Set a Slack reminder, fix a missing recurring post, and learn when to use /remind, a Slack workflow, Slackbot Tasks, or Carl.",
+    "title_tag": "Slack Reminder Bot: /remind, Slackbot Tasks, or Carl",
+    "meta_description": "Set a Slack reminder and fix a missing recurring post. See when to use /remind, Slackbot Tasks, Workflow Builder, or a scheduled check from Carl.",
     "h1": "Slack reminder bot: use /remind for a nudge, Carl for a scheduled check",
     "primary_keyword": "slack reminder bot",
-    "related_slugs": [],
+    "related_slugs": [
+      "linear-slack-summary",
+      "async-standup-in-slack",
+      "slack-workflow-builder-form",
+      "slackbot-custom-responses"
+    ],
     "faq": [
       {
         "q": "Where can I see my Slack reminders?",
@@ -148,8 +173,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "4f8eacd1ac6e79b1",
-    "card": "5153d4ac68d73d1e"
+    "hash": "209bf36ad3899a06",
+    "card": "d961d8494a24654c"
   },
   {
     "slug": "slack-github-integration",
@@ -160,7 +185,11 @@
     "meta_description": "Connect GitHub to Slack, set up a channel for pull request alerts, troubleshoot missing notifications, and turn Slack reports into GitHub issues.",
     "h1": "Set up the Slack GitHub integration without flooding your channel",
     "primary_keyword": "slack github integration",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-bug-triage-template",
+      "slack-coding-agent",
+      "cursor-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can GitHub send alerts to a private Slack channel?",
@@ -176,19 +205,24 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "7b4b9524d77d0022",
-    "card": "135ee0644905f6ae"
+    "hash": "4f066ed5dd9aea7f",
+    "card": "a9e171f7f1bebe83"
   },
   {
     "slug": "linear-slack-integration",
     "rank": 7,
     "day": 1,
     "cluster": "integrations",
-    "title_tag": "Linear Slack Integration: Set Up Issue Creation and Thread Sync",
-    "meta_description": "Connect Linear to Slack, create issues from messages, test two-way thread sync, and route notifications without flooding your channels.",
+    "title_tag": "Linear Slack Integration: Set Up Issue and Thread Sync",
+    "meta_description": "Connect Linear to Slack, create issues from messages, test thread sync both ways, and choose which updates go to your reporting or project channels.",
     "h1": "Linear Slack integration: how to create issues and sync threads",
     "primary_keyword": "linear slack integration",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-bug-triage-template",
+      "linear-slack-summary",
+      "slack-mcp-bot",
+      "jira-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can someone without a Linear account create an issue from Slack?",
@@ -208,8 +242,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "7690cd3396a96bf7",
-    "card": "101d2a7fcb450dcf"
+    "hash": "934348fc23bc7f50",
+    "card": "dc2c3a1c3b6c289e"
   },
   {
     "slug": "jira-slack-integration",
@@ -217,10 +251,15 @@
     "day": 1,
     "cluster": "integrations",
     "title_tag": "Jira Slack Integration: Set Up Alerts and File Issues",
-    "meta_description": "Connect Jira Cloud to Slack, filter channel alerts, create Jira issues from Slack, and test which thread replies are copied into Jira.",
+    "meta_description": "Connect Jira Cloud to Slack, filter channel alerts, and create Jira work items from Slack. Test exactly which messages and thread replies are copied.",
     "h1": "Jira Slack integration for alerts, issues, and thread sync",
     "primary_keyword": "jira slack integration",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-workflow-builder-form",
+      "slack-incident-management",
+      "slack-coding-agent",
+      "linear-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can Jira send notifications to a private Slack channel?",
@@ -240,19 +279,19 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "f5c8412c448f0ac8",
-    "card": "ca4d56c8cae0d30a"
+    "hash": "b941bbee884c1585",
+    "card": "d4118474b6ac4c8a"
   },
   {
     "slug": "slack-mcp-server",
     "rank": 9,
     "day": 1,
-    "cluster": "integrations",
+    "cluster": "self-host",
     "title_tag": "Slack MCP Server Setup: Verify Read-Only Access",
     "meta_description": "Connect Slack to an AI client, verify a public-search-only OAuth grant, and run a test that can distinguish working access from an empty result.",
     "h1": "Slack MCP server setup and a read-only test",
     "primary_keyword": "slack mcp server",
-    "related_slugs": [],
+    "related_slugs": ["slack-mcp-bot", "slack-ai-api", "slack-ai-bot-permissions"],
     "faq": [
       {
         "q": "Can I connect a generic MCP client by pasting in the Slack MCP URL?",
@@ -272,8 +311,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "a3fd2265c9b6c9c4",
-    "card": "3210d1748339db1a"
+    "hash": "8cd4c61118a52acc",
+    "card": "615d90556d7f6023"
   },
   {
     "slug": "slack-ai-alternative",
@@ -284,7 +323,12 @@
     "meta_description": "Compare Slack's built-in AI, GitHub Copilot, and self-hosted Carl. Test summaries, recurring work, and same-thread pull requests before adding an app.",
     "h1": "Do you need a Slack AI alternative?",
     "primary_keyword": "slack ai alternative",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-ai-pricing",
+      "viktor-alternatives",
+      "runbear-alternative",
+      "glean-vs-moveworks"
+    ],
     "faq": [
       {
         "q": "Can Slackbot run on a schedule or work with other apps?",
@@ -304,8 +348,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "1432ef5fe564e81d",
-    "card": "e39998badffb70dd"
+    "hash": "f2bddf2dddf31d6f",
+    "card": "f34849c969346023"
   },
   {
     "slug": "viktor-credits-explained",
@@ -316,7 +360,7 @@
     "meta_description": "See what Viktor costs per workspace, when credits roll over, and how top-ups change the bill. Use this worksheet to budget your own Slack workload.",
     "h1": "Viktor AI pricing and credit budget worksheet",
     "primary_keyword": "viktor ai pricing",
-    "related_slugs": [],
+    "related_slugs": ["viktor-alternatives", "slack-ai-pricing", "self-hosted-slack-ai-bot"],
     "faq": [
       {
         "q": "Is Viktor free to try?",
@@ -336,19 +380,24 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "da47a820d87c677c",
-    "card": "3bd494915b7d14f5"
+    "hash": "1efb5d4dc4bdc981",
+    "card": "ac23aa82f6ffbaee"
   },
   {
     "slug": "slack-incoming-webhook",
     "rank": 12,
     "day": 2,
-    "cluster": "integrations",
-    "title_tag": "Slack Incoming Webhook Setup: Send and Verify a Channel Alert",
-    "meta_description": "Create a Slack incoming webhook, send a JSON test alert, and troubleshoot channel routing, duplicate posts, rate limits, and exposed URLs.",
+    "cluster": "how-to",
+    "title_tag": "Slack Incoming Webhook: Send and Verify a Channel Alert",
+    "meta_description": "Create a Slack incoming webhook, send a JSON test alert, and troubleshoot channel routing, duplicate posts, rate limits, and exposed webhook URLs.",
     "h1": "How to send a message with a Slack incoming webhook",
     "primary_keyword": "slack incoming webhook",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-workflow-webhook",
+      "slack-bot-token",
+      "slack-bot-not-responding",
+      "stripe-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can I send to a different or private Slack channel from the same webhook?",
@@ -368,8 +417,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "0fac9c3276da983d",
-    "card": "6cc52d5513497685"
+    "hash": "58c03b54bd1291c7",
+    "card": "970535c84210151a"
   },
   {
     "slug": "claude-slack-bot",
@@ -377,10 +426,14 @@
     "day": 2,
     "cluster": "slack-ai-agent",
     "title_tag": "Claude Slack Bot Setup With Claude Tag or Your API Key",
-    "meta_description": "Set up Claude Tag or self-host a Slack bot with your Claude API key. Compare who pays, what the bot can read, and how to test the first reply.",
+    "meta_description": "Set up Claude Tag or self-host a Slack bot with your Claude API key. Compare who pays, what each bot can read, and how to verify the first reply.",
     "h1": "How to set up a Claude Slack bot",
     "primary_keyword": "claude slack bot",
-    "related_slugs": [],
+    "related_slugs": [
+      "self-hosted-slack-ai-bot",
+      "slack-ai-bot-permissions",
+      "slack-ai-alternative"
+    ],
     "faq": [
       {
         "q": "Does the old Claude Code in Slack still work?",
@@ -400,19 +453,19 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "df0201894040347f",
-    "card": "1f749720974a7dc5"
+    "hash": "842773d465da703b",
+    "card": "b3e368f52f31b4ef"
   },
   {
     "slug": "slack-ai-pricing",
     "rank": 14,
     "day": 2,
     "cluster": "pricing",
-    "title_tag": "Slack AI Pricing: What Seats and Slackbot Flex Credits Cost",
-    "meta_description": "Compare Slack AI features by plan, calculate a Pro-to-Business+ upgrade, and estimate Slackbot Flex Credit usage with your own contract rate.",
+    "title_tag": "Slack AI Pricing: Seats and Slackbot Flex Credits",
+    "meta_description": "Compare Slack AI features by plan, calculate a Pro-to-Business+ upgrade, and estimate Slackbot Flex Credit usage using the rate on your own contract.",
     "h1": "Slack AI pricing and the cost of adding Slackbot",
     "primary_keyword": "slack ai pricing",
-    "related_slugs": [],
+    "related_slugs": ["slack-ai-alternative", "viktor-credits-explained", "slack-reminder-bot"],
     "faq": [
       {
         "q": "Is Slack AI free, or do I need to pay extra on Pro?",
@@ -432,19 +485,19 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "c4d6b914f4e546ed",
-    "card": "c4ad54d2ff727f31"
+    "hash": "82bd1851d02b49b1",
+    "card": "59347535a8f9b12a"
   },
   {
     "slug": "slack-bot-token",
     "rank": 15,
     "day": 2,
     "cluster": "self-host",
-    "title_tag": "Where to Find Your Slack Bot Token",
+    "title_tag": "Slack Bot Token: Find It and Verify Your App",
     "meta_description": "Find your Slack bot token in OAuth & Permissions, choose the right scopes, verify the workspace and bot, and fix common installation or credential errors.",
     "h1": "Where to find your Slack bot token",
     "primary_keyword": "slack bot token",
-    "related_slugs": [],
+    "related_slugs": ["slack-app-manifest", "slack-bot-not-responding", "self-hosted-slack-ai-bot"],
     "faq": [
       {
         "q": "Is the xoxb token the same as the xoxp or xapp token?",
@@ -468,19 +521,19 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "3164a98d5f808d9e",
-    "card": "e3f70d4be0749de3"
+    "hash": "f79862ec473e4043",
+    "card": "3f0f815cda356cd4"
   },
   {
     "slug": "slackbot-custom-responses",
     "rank": 16,
-    "day": 2,
+    "day": 3,
     "cluster": "how-to",
-    "title_tag": "Slackbot Custom Responses: How to Set Up Automated Messages",
+    "title_tag": "Slackbot Custom Responses: Set Up Automated Messages",
     "meta_description": "Set up Slackbot custom responses with Automated Messages. Test your keyword, troubleshoot missing replies, and use Workflow Builder for one-channel rules.",
     "h1": "Slackbot custom responses: How to set up Automated Messages",
     "primary_keyword": "slackbot custom responses",
-    "related_slugs": [],
+    "related_slugs": ["slack-reminder-bot", "slack-workflow-builder-form", "slack-ai-agent"],
     "faq": [
       {
         "q": "Where did the Slackbot customization tab go?",
@@ -504,8 +557,8 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "7330fed24079a1af",
-    "card": "10847cf31caec53b"
+    "hash": "da0fcc36723ba689",
+    "card": "703d02116f50bcbd"
   },
   {
     "slug": "zendesk-slack-integration",
@@ -513,14 +566,19 @@
     "day": 3,
     "cluster": "integrations",
     "title_tag": "Zendesk Slack Integration: Set Up Ticket Intake and Alerts",
-    "meta_description": "Connect Zendesk and Slack, create tickets from messages, and test that the right alerts reach your team without copying customer details.",
+    "meta_description": "Connect Zendesk and Slack, create tickets from messages, and test that the right alerts reach your support team without copying private customer details.",
     "h1": "Zendesk Slack integration: set up ticket intake and alerts",
     "primary_keyword": "zendesk slack integration",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-support-escalation",
+      "slack-bug-triage-template",
+      "slack-incident-management",
+      "hubspot-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can I reply to the customer, close the ticket or edit its fields from the Slack app?",
-        "a": "Use Zendesk for requester-facing replies, closing tickets and editing fields in this workflow. Add as internal note creates an agent-visible comment, not a public reply. A reply typed into Slack can still be read by the people in that Slack channel. The separate Slack Direct Messages channel is for a different workflow where the agent replies from Zendesk to a Slack DM. and Slack Direct Messages setup"
+        "a": "Use Zendesk for requester-facing replies, closing tickets and editing fields in this workflow. Add as internal note creates an agent-visible comment, not a public reply. A reply typed into Slack can still be read by the people in that Slack channel. The separate Slack Direct Messages channel is for a different workflow where the agent replies from Zendesk to a Slack DM. and"
       },
       {
         "q": "Can an external user create a ticket in Slack Connect?",
@@ -532,19 +590,24 @@
       }
     ],
     "updated": "2026-12-10",
-    "hash": "b61b173c4fe2e859",
-    "card": "7dcc891b128813db"
+    "hash": "7dd09cd0669892e3",
+    "card": "f1b86c7be777070b"
   },
   {
     "slug": "hubspot-slack-integration",
     "rank": 18,
     "day": 3,
     "cluster": "integrations",
-    "title_tag": "HubSpot Slack Integration: Set Up Deal Alerts and CRM Tasks",
-    "meta_description": "Connect HubSpot and Slack, route deal activity and stage alerts, and test that a Slack follow-up becomes a task in the right CRM account.",
+    "title_tag": "HubSpot Slack Integration: Set Up Deal Alerts and Tasks",
+    "meta_description": "Connect HubSpot and Slack, route deal activity and stage alerts, and test that a follow-up from a Slack message becomes a task in the right CRM account.",
     "h1": "HubSpot Slack integration for deal alerts and follow-up tasks",
     "primary_keyword": "hubspot slack integration",
-    "related_slugs": [],
+    "related_slugs": [
+      "slack-sales-cs-handoff",
+      "slack-thread-summary",
+      "slack-ai-bot-permissions",
+      "zendesk-slack-integration"
+    ],
     "faq": [
       {
         "q": "Can I use the HubSpot Slack integration without paying for workflows?",
@@ -559,12 +622,898 @@
         "a": "Yes. Set a Slack destination under Bring conversations to Slack in the integration's general settings. A reply in the Slack thread for that live-chat notification goes to the visitor, so use a separate internal thread to discuss what to say. The responder must map their account. Invite the app, and for replies in a private channel, also invite the Slack user who installed it."
       },
       {
-        "q": "Does the HubSpot setup also connect Carl to my CRM?",
-        "a": "No. Installing the HubSpot app authorizes that integration. It does not configure a CRM connection for Carl. Use HubSpot for the record changes above. If you need help extracting decisions and commitments from a permitted Slack discussion, Carl is an open source Slack teammate you can ask to help with that separate job."
+        "q": "Can I connect 2 Slack workspaces to the same HubSpot account?",
+        "a": "No. The native integration connects 1 Slack workspace per HubSpot account. The reverse is different. If several HubSpot accounts share a Slack workspace, the task shortcut can prompt you to choose the CRM account where you want to save the task."
       }
     ],
     "updated": "2026-12-10",
-    "hash": "6e394b4b6b0a5287",
-    "card": "9b6785761458314d"
+    "hash": "743f3b1a5e246117",
+    "card": "1f610d11ffc2ca4b"
+  },
+  {
+    "slug": "google-drive-slack-integration",
+    "rank": 19,
+    "day": 3,
+    "cluster": "integrations",
+    "title_tag": "Google Drive Slack Integration: Sharing and Notifications",
+    "meta_description": "Connect Google Drive to Slack, test sharing permissions, fix missing link previews, and reply to Drive comments without broadening access to the file.",
+    "h1": "Google Drive Slack integration: share files without opening them to everyone",
+    "primary_keyword": "google drive slack integration",
+    "related_slugs": [
+      "notion-slack-integration",
+      "slack-thread-summary",
+      "slack-ai-bot-permissions"
+    ],
+    "faq": [
+      {
+        "q": "Can I connect Google Drive to Slack if someone already installed the app?",
+        "a": "Yes. Open Google Drive under Slack's Apps, then use the app's Home tab to connect the work account. If it already shows a connection, check the identity first. Your organization may use domain-wide authentication, so another workspace install is not the first step."
+      },
+      {
+        "q": "Why is my Google Drive link not previewing in Slack?",
+        "a": "Start with the posting account's Google Drive connection and File Previews preference. Test a new post with a harmless Doc the intended recipients can already open. If the link opens but doesn't display a card, investigate the preview, not the file's sharing role."
+      },
+      {
+        "q": "Can I search all my Google Drive files from Slack?",
+        "a": "Don't assume the native Drive app is a search window onto your entire Drive. Slack documents basic search for files added through the app and separate enterprise search for configured sources. For a file that's never been shared into Slack, use Drive directly unless your organization has enabled and configured enterprise search for Drive."
+      },
+      {
+        "q": "Will disconnecting Google Drive remove it for everyone?",
+        "a": "No. Disconnect Google Drive in the app's Home tab applies to your connection, not the workspace installation. Slack notes that with domain-wide authentication you can disconnect Drive, but you cannot disconnect your Google account from Slack through that control. If you're correcting a connection in a managed workspace, check with the admin before trying to change the organization-wide setting."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "88fe188ee2ee95ad",
+    "card": "8e0eb7bf7cd38a1a"
+  },
+  {
+    "slug": "notion-slack-integration",
+    "rank": 20,
+    "day": 3,
+    "cluster": "integrations",
+    "title_tag": "Notion Slack Integration: Save Messages and Get Alerts",
+    "meta_description": "Send a Slack message to the right Notion database or project, set up selective notifications, and check who can view the page, preview, or update.",
+    "h1": "Notion Slack integration for message capture, tasks, and alerts",
+    "primary_keyword": "notion slack integration",
+    "related_slugs": [
+      "google-drive-slack-integration",
+      "slack-workflow-builder-form",
+      "slack-thread-summary"
+    ],
+    "faq": [
+      {
+        "q": "Can a Free Notion workspace send database alerts to Slack?",
+        "a": "Notion's database automation guide says Free workspaces can create Slack notification automations in its permissions section. The action list on that same page lists Plus, Business, and Enterprise, and the Slack integration guide calls Slack automation actions paid. Check for the action with Full Access in the actual database, then trigger a test notification before planning around it."
+      },
+      {
+        "q": "Does sharing a Notion link in Slack grant page access?",
+        "a": "Page access follows Notion's sharing settings. Slack can show a preview and prompt the sharer to grant access when some members lack it. Verify the destination page with a teammate account when opening the link is part of the workflow."
+      },
+      {
+        "q": "Why didn't the rest of the Slack channel see a confirmation?",
+        "a": "The capture form has a Confirm page creation publicly checkbox. Look in the target database first to find out if the save worked. Share the existing page if the conversation needs a receipt and its audience should have access."
+      },
+      {
+        "q": "Do I need the Notion AI Connector to save a Slack message?",
+        "a": "The native message and task shortcuts handle capture. The Notion AI Connector for Slack is a separate setup for finding Slack context from inside Notion AI. Notion lists Business and Enterprise and documents owner permissions for that setup."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "dc4b238c68a7c148",
+    "card": "dbfa20e4dcd5165a"
+  },
+  {
+    "slug": "sentry-slack-integration",
+    "rank": 21,
+    "day": 3,
+    "cluster": "integrations",
+    "title_tag": "Sentry Slack Integration: Route and Test Error Alerts",
+    "meta_description": "Connect Sentry to Slack, set up a focused production error alert, test the channel, and isolate why a triggered issue or metric alert didn't arrive.",
+    "h1": "Sentry Slack integration: set up and test error alerts",
+    "primary_keyword": "sentry slack integration",
+    "related_slugs": [
+      "slack-incident-management",
+      "slack-bug-triage-template",
+      "stripe-slack-integration"
+    ],
+    "faq": [
+      {
+        "q": "Why does Sentry say the Slack channel doesn't exist or hasn't granted access?",
+        "a": "Open the intended channel in the intended workspace and confirm Sentry is a member, especially if it's private. Recheck the channel on the Slack action, then send a test notification. Changing the event filter won't fix channel access."
+      },
+      {
+        "q": "Why did the first alert arrive but not the next one?",
+        "a": "Compare issue IDs. A second event on the same issue doesn't qualify for the new-issue trigger. If you use a repeatable trigger, check the per-issue throttle and the original Slack thread before treating the second notification as lost."
+      },
+      {
+        "q": "Where are my old Sentry metric alerts?",
+        "a": "Sentry migrated detection thresholds to Metric Monitors and notification actions to Alerts. Open the monitor and look at Connected Alerts to find the route. If you're getting 2 messages after migration, check both the connected alert and any general project alert that includes metric issues."
+      },
+      {
+        "q": "Can I paste a Slack incoming webhook into Sentry instead?",
+        "a": "Sentry doesn't support sending its webhook payload directly to a Slack incoming webhook. A separate service would need to receive and transform the payload. For ordinary channel routing, use the native Slack integration."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "025b916afebe49ed",
+    "card": "cf25a3ae39e5b505"
+  },
+  {
+    "slug": "stripe-slack-integration",
+    "rank": 22,
+    "day": 4,
+    "cluster": "integrations",
+    "title_tag": "Stripe Slack Integration: Send Failed Payment Alerts",
+    "meta_description": "Set up Stripe's official Slack app, choose the failed payment event that fits your workflow, and test the alert in a sandbox without a custom webhook.",
+    "h1": "Set up the Stripe Slack integration for failed payment alerts",
+    "primary_keyword": "stripe slack integration",
+    "related_slugs": [
+      "slack-workflow-builder-form",
+      "slack-incoming-webhook",
+      "slack-incident-management"
+    ],
+    "faq": [
+      {
+        "q": "Do I need a webhook to get Stripe notifications in Slack?",
+        "a": "Not for the official Stripe Workflows app. It sends a Slack message with the configured action. Consider a custom webhook receiver only if you already operate one or need specific behavior such as deduplication across systems or delivery to an internal queue. A custom receiver must handle signature verification and duplicate delivery. A Slack incoming webhook is a separate mechanism for posting the resulting message. , and"
+      },
+      {
+        "q": "Can I use Checkout completion as a successful payment alert?",
+        "a": "Not for every payment method. With a delayed method such as ACH Direct Debit, Checkout can complete while the payment is still processing. Use checkout.session.asyncpaymentsucceeded to alert when a delayed payment succeeds, and test the actual payment methods your business accepts."
+      },
+      {
+        "q": "How do I get notified if the alert workflow itself fails?",
+        "a": "Stripe doesn’t send a failure notification by default. Check Recent runs, or use a separate Stripe workflow with Workflow run failed as its trigger. Stripe shows how to send that notification to another Slack channel or email a team member. If the issue could be the Slack connection itself, email gives you a different delivery path. and"
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "04e151f105093db4",
+    "card": "b6467cbdac0af829"
+  },
+  {
+    "slug": "cursor-slack-integration",
+    "rank": 23,
+    "day": 4,
+    "cluster": "integrations",
+    "title_tag": "Cursor Slack Integration: Set Up @Build and Target a Repo",
+    "meta_description": "Cursor in Slack is now Grok Build. Connect the Build app, choose a repository or environment plus a branch, and verify where status and replies appear.",
+    "h1": "Set up the Cursor Slack integration, now Grok Build",
+    "primary_keyword": "cursor slack integration",
+    "related_slugs": [
+      "slack-mcp-server",
+      "slack-coding-agent",
+      "codex-slack-integration",
+      "slack-github-integration"
+    ],
+    "faq": [
+      {
+        "q": "Why did @Cursor stop responding, or why won't Build follow the thread?",
+        "a": "Use @Build for the initial request. For an existing run, check the team's Reply mode and Team follow-ups. Mentions only ignores plain replies but accepts mentions and answers to a question the agent asked in that thread, subject to follow-up access. Run @Build help to see whether the intended app can respond before reinstalling anything."
+      },
+      {
+        "q": "Does Switch repository move my branch to the other repo?",
+        "a": "No. Grok Build says Switch repository starts a new agent with the same request on the other target's default branch. The first run's edits, branch and PR stay with the original repo."
+      },
+      {
+        "q": "Can people in an external Slack channel see code from a Build run?",
+        "a": "They can see what the app posts to that channel. Grok Build says agent summaries and diff images can include file paths or code snippets, and it has a separate setting for displaying summaries in conversations with external people. The link previews for links you post are another setting. Check both before using Build in Slack Connect. Neither setting grants access to the repository or permission to launch a run."
+      },
+      {
+        "q": "Is this the Slack MCP plugin for Cursor?",
+        "a": "No. Slack's MCP plugin connects the coding client to Slack as a tool. The native Build app described here starts a Cloud Agent when you ask from Slack. Test that separate direction before connecting both tools to the same workflow."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "a6b142a099b5f636",
+    "card": "b914b441eca41087"
+  },
+  {
+    "slug": "codex-slack-integration",
+    "rank": 24,
+    "day": 4,
+    "cluster": "integrations",
+    "title_tag": "Codex Slack Integration: Set Up @ChatGPT for Repo Work",
+    "meta_description": "Move from @Codex to @ChatGPT in Slack, publish a shared Codex Cloud environment, and verify which account and repository the task uses before editing.",
+    "h1": "Set up the Codex Slack integration for repository work",
+    "primary_keyword": "codex slack integration",
+    "related_slugs": ["slack-coding-agent", "cursor-slack-integration", "slack-github-integration"],
+    "faq": [
+      {
+        "q": "Why does Slack say there is no eligible Cloud environment?",
+        "a": "Check it was published, shared with the current workspace, and usable by the account running the task. Confirm that the intended repository is in the environment and that the requester can authenticate to it. A personal environment won't appear."
+      },
+      {
+        "q": "Does the Slack plugin in Codex start this type of task?",
+        "a": "That's the other direction. The Slack plugin gives a supported ChatGPT or Codex surface tools for working with Slack. This workflow starts from @ChatGPT in Slack and delegates repository work to a shared Codex Cloud environment."
+      },
+      {
+        "q": "Can another member use Follow along or continue my task?",
+        "a": "A channel reply doesn't grant task access. Follow along and Cancel are for the requester when the deployment shows them. Related prompts using the same execution account can continue a task; a different account may start a separate one."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "26487f0dbc4ded27",
+    "card": "9fc5ff83f84b0de4"
+  },
+  {
+    "slug": "slack-mcp-bot",
+    "rank": 25,
+    "day": 4,
+    "cluster": "self-host",
+    "title_tag": "Slack MCP Bot: Connect Read-Only Tools to Carl",
+    "meta_description": "Connect Linear or a trusted MCP server to Carl in Slack. Choose read-only access, verify your first lookup, and check which tools the bot can call.",
+    "h1": "Set up a Slack MCP bot with read-only tools",
+    "primary_keyword": "slack mcp bot",
+    "related_slugs": [
+      "slack-mcp-server",
+      "self-hosted-slack-ai-bot",
+      "slack-ai-bot-permissions",
+      "linear-slack-summary",
+      "slack-ai-api"
+    ],
+    "faq": [
+      {
+        "q": "Can I switch Linear workspaces just by reconnecting?",
+        "a": "Don't count on it. Linear's FAQ says each workspace needs a separate authentication context and reconnecting alone won't switch an existing session. In Carl, reconnecting an active connection reports its current state rather than offering a fresh grant. Use a distinct test setup when you need to validate a different Linear workspace, and verify the test issue's link before relying on the result."
+      },
+      {
+        "q": "Do I have to reconnect Linear every 25 days?",
+        "a": "Not necessarily. Linear describes a 25-day refresh window that can renew when the client refreshes its credentials. Linear also says a server response of 401 invalidtoken doesn't distinguish expiration from revocation. Check which grant was affected and whether the client can refresh it. If you have to authorize again, rerun the known-issue test and recheck the selected access."
+      },
+      {
+        "q": "How do I pause or remove a connection?",
+        "a": "A Slack admin can use @Carl disable <id> to pause use. An admin or the owner of a private connection can use @Carl disconnect <id> to remove it from Carl. For a permanent shutdown, also check Authorized applications in the authorizing account's Linear settings and revoke the relevant grant if it is still listed. Verify the removal on each side and repeat a fresh test prompt. This checks future access, not whether an old Slack reply is still visible."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "fa0640587d26aade",
+    "card": "983657ff2fc993a8"
+  },
+  {
+    "slug": "slack-ai-bot-permissions",
+    "rank": 26,
+    "day": 4,
+    "cluster": "self-host",
+    "title_tag": "Slack AI Bot Permissions: What Admins Should Check",
+    "meta_description": "Review what a Slack AI bot can read, what people can ask it to do, and who sees the output. Use this admin checklist before expanding a Carl pilot.",
+    "h1": "Slack AI bot permissions to check before rollout",
+    "primary_keyword": "slack ai bot permissions",
+    "related_slugs": [
+      "slack-mcp-server",
+      "slack-mcp-bot",
+      "self-hosted-slack-ai-bot",
+      "google-drive-slack-integration"
+    ],
+    "faq": [
+      {
+        "q": "Can a Slack bot read every private channel?",
+        "a": "A bot token with groups:history can use the history method for private channels the bot belongs to. Installing the bot does not add it to every channel. A user token is a different grant, so check the credential type rather than judging by the scope name alone."
+      },
+      {
+        "q": "Does disabling Slack AI also disable an installed agent?",
+        "a": "No. An installed agent's Slack access depends on its app scopes, separate from the controls for native Slack AI. Review the app and its authorization in Slack's app management settings."
+      },
+      {
+        "q": "Does uninstalling remove all the data?",
+        "a": "Don't assume that removing an app deletes previous replies, external authorizations or provider records. Carl says it deletes channel knowledge when Slack reports an uninstall or bot token revocation, and keeps usage and charge metadata in billing records. Review removal in Slack, revocation at the source, and retention at the model provider as separate steps."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "972529829e9752f1",
+    "card": "604debf04aaa6258"
+  },
+  {
+    "slug": "slack-bot-not-responding",
+    "rank": 27,
+    "day": 4,
+    "cluster": "how-to",
+    "title_tag": "Slack Bot Not Responding? Check the Event and Reply",
+    "meta_description": "Find why a Slack bot ignores mentions or DMs. Check the app installation, event subscriptions, response deadlines, and chat.postMessage errors in order.",
+    "h1": "Why a Slack bot doesn't respond to a mention or DM",
+    "primary_keyword": "slack bot not responding",
+    "related_slugs": [
+      "slack-app-manifest",
+      "self-hosted-slack-ai-bot",
+      "slack-bot-token",
+      "slack-incoming-webhook"
+    ],
+    "faq": [
+      {
+        "q": "Why does the bot only fail in private channels?",
+        "a": "The app may not be a member of that private channel, or your workspace may restrict who can add apps. Verify membership and permissions with a workspace admin rather than copying the content into a public channel for testing."
+      },
+      {
+        "q": "Why does the bot reply to mentions but not direct messages?",
+        "a": "A DM doesn't generate appmention. For an app receiving bot DMs, verify the Messages tab interaction settings and message.im with the correctly installed im:history scope. Check for the DM event in the same deployment before changing how the handler responds."
+      },
+      {
+        "q": "What's the quickest way to report the problem?",
+        "a": "Include the app name, destination, test time, message link, and which stage failed. For an app you maintain, include a redacted error code or event ID if available. A report that says “event received, reply failed with notinchannel” is much more useful than “the bot is down.”"
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "7c172e973bf5457f",
+    "card": "b75267779495cc81"
+  },
+  {
+    "slug": "slack-thread-summary",
+    "rank": 28,
+    "day": 5,
+    "cluster": "slack-ai-agent",
+    "title_tag": "Slack Thread Summary: Capture Decisions and Next Steps",
+    "meta_description": "Summarize a Slack thread with the native feature or Carl. Check the final decision, action owners, deadlines, and open questions against the conversation.",
+    "h1": "How to get a Slack thread summary that tells you what to do next",
+    "primary_keyword": "slack thread summary",
+    "related_slugs": [
+      "investor-update-from-slack",
+      "async-standup-in-slack",
+      "slack-ai-agent",
+      "linear-slack-summary",
+      "self-hosted-slack-ai-bot"
+    ],
+    "faq": [
+      {
+        "q": "Where is the Summarize button for a Slack thread?",
+        "a": "Open the replies and look at the top of the thread, not in the channel summary menu. If the button isn't there, check that your plan includes conversation summaries and that admins allow the feature for you. On desktop, use More details to inspect source messages."
+      },
+      {
+        "q": "Can Carl summarize a whole Slack workspace?",
+        "a": "The documented thread workflow reads an original message and recent replies that Carl can access. It is not a workspace export or a guarantee that every old reply is in context. For a wide catch-up, narrow your request to a specific thread and provide any missing material you're allowed to share."
+      },
+      {
+        "q": "Do I need Linear or GitHub to summarize a thread?",
+        "a": "No. A thread handoff uses Slack context. A report that reads issue state is a different workflow. See how to summarize Linear issues in Slack."
+      },
+      {
+        "q": "Can I run Carl on my own Cloudflare account?",
+        "a": "Yes. Start with the self-hosted Slack AI bot guide. The Slack app needs access to the relevant conversation, and your configured model provider processes the context sent for the task."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "242313e4ace457b1",
+    "card": "7577cc8324b36267"
+  },
+  {
+    "slug": "linear-slack-summary",
+    "rank": 29,
+    "day": 5,
+    "cluster": "slack-ai-agent",
+    "title_tag": "Linear Slack Summary: Post a Weekly Issue Digest",
+    "meta_description": "Summarize Linear issues in Slack by shipped, in progress, and blocked. Verify a read-only Carl reply before choosing a recurring digest or a manual post.",
+    "h1": "How to post a weekly Linear summary in Slack",
+    "primary_keyword": "linear slack summary",
+    "related_slugs": [
+      "linear-slack-integration",
+      "self-hosted-slack-ai-bot",
+      "slack-reminder-bot",
+      "slack-mcp-bot"
+    ],
+    "faq": [
+      {
+        "q": "Can I ask Linear itself for a summary in Slack?",
+        "a": "Yes. @Linear can answer questions about workspace data when Linear Agent for Slack is set up. Name the Linear project and ask for issue links, dates, and blocker evidence. Asking it to summarize a Slack conversation is a different request. Linear says channel summaries don't include most thread replies, so ask in the thread when those replies are the material you need."
+      },
+      {
+        "q": "Is a project update reminder a scheduled issue digest?",
+        "a": "No. A project update reminder nudges the lead of an active project to write an update. A weekly digest runs against a defined issue window. Use the reminder if you need the lead's judgment about delivery risk. Use the digest if you need a checkable list of completed and blocked issues."
+      },
+      {
+        "q": "Can I run the weekly digest manually before its scheduled date?",
+        "a": "Yes. Linear has Run now for enabled automations with a scheduled trigger. Use a dry run or a pilot channel first if the regular destination isn't ready. Carl runs a test when a recurring task is confirmed, and the creator or a workspace admin or owner can later use @Carl schedule run <id> to trigger another run."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "ffdb7ce80bdc46a3",
+    "card": "54265af2bde4d327"
+  },
+  {
+    "slug": "async-standup-in-slack",
+    "rank": 30,
+    "day": 5,
+    "cluster": "how-to",
+    "title_tag": "Async Standup Slack Workflow: Updates and Blockers",
+    "meta_description": "Collect daily async standup updates in Slack, review blockers, and compare replies against the roster of people expected to report on that workday.",
+    "h1": "How to run an async standup in Slack",
+    "primary_keyword": "async standup slack",
+    "related_slugs": [
+      "slack-workflow-builder-form",
+      "slack-bug-triage-template",
+      "slack-reminder-bot",
+      "slack-thread-summary"
+    ],
+    "faq": [
+      {
+        "q": "Can I run a daily standup on Slack's free plan?",
+        "a": "Yes, use a dated channel message and its reply thread. A full member can use a simple channel reminder. Slack documents reminders on all subscriptions, while Workflow Builder and List form automations are paid features. If your plan supports Workflow Builder but you don't see it, check whether an owner or admin has limited access."
+      },
+      {
+        "q": "Does the Slack form remind only the people who haven't replied?",
+        "a": "Not in this setup. A channel prompt sends the same message to the selected channel, and the form adds a row when someone submits. The roster comparison and nudge belong to your reviewer. If those are the tasks you want to automate, Geekbot documents personal reporting times, reminders for people who haven't reported, and out-of-office periods. Test the behavior with a missed update and an absence before replacing your roster check."
+      },
+      {
+        "q": "Can someone launch the form from a link in their calendar or email?",
+        "a": "Use the calendar or email to point people to the channel message that contains the link. Slack says link-triggered workflows must be opened from within Slack. A link pasted directly into an email or opened in the browser isn't a substitute."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "5712cfc73eb82f05",
+    "card": "d654c6e37d966034"
+  },
+  {
+    "slug": "slack-bug-triage-template",
+    "rank": 31,
+    "day": 5,
+    "cluster": "how-to",
+    "title_tag": "Slack Bug Triage Template for QA and Engineering",
+    "meta_description": "Copy a Slack bug triage template for QA and engineering. Collect useful reports, separate severity from priority, and decide what to investigate or file.",
+    "h1": "Slack bug triage template for QA and engineering",
+    "primary_keyword": "slack bug triage template",
+    "related_slugs": [
+      "slack-github-integration",
+      "slack-coding-agent",
+      "slack-incident-management",
+      "slack-workflow-builder-form",
+      "slack-support-escalation"
+    ],
+    "faq": [
+      {
+        "q": "Does every Slack bug report need a new ticket?",
+        "a": "No. Link a verified duplicate to its existing issue. If it's unclear whether it matches, ask for the build and actual result before deciding. A report that appears after the fix may need a regression investigation."
+      },
+      {
+        "q": "How is this different from support escalation?",
+        "a": "Bug triage decides whether and where a reported defect should be tracked. A support escalation to engineering also assigns responsibility for communicating with the customer and sets the next update time."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "bc0eb812a68f97a3",
+    "card": "9c9b7ccadc2b38a5"
+  },
+  {
+    "slug": "slack-support-escalation",
+    "rank": 32,
+    "day": 5,
+    "cluster": "how-to",
+    "title_tag": "Escalate a Support Ticket to Engineering in Slack",
+    "meta_description": "Copy a Slack support escalation template that gives engineering a clear ask, keeps the customer update with support, and records the outcome on the ticket.",
+    "h1": "How to escalate a support ticket to engineering in Slack",
+    "primary_keyword": "escalate a support ticket to engineering in Slack",
+    "related_slugs": [
+      "slack-bug-triage-template",
+      "zendesk-slack-integration",
+      "slack-ai-agent",
+      "slack-incident-management"
+    ],
+    "faq": [
+      {
+        "q": "Who owns the ticket after engineering accepts it?",
+        "a": "Unless your team explicitly transfers customer communication, the support owner still owns the ticket and customer updates. Engineering owns the technical investigation it accepted."
+      },
+      {
+        "q": "What should support say if engineering has no fix yet?",
+        "a": "Give the customer the newest verified information, state whether a workaround exists, and say when you'll update them again. Avoid naming a cause or promising a fix date before it's confirmed."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "0981ca298c5c4ee0",
+    "card": "d5e3b6043322f797"
+  },
+  {
+    "slug": "slack-incident-management",
+    "rank": 34,
+    "day": 6,
+    "cluster": "how-to",
+    "title_tag": "Slack Incident Management: Set Up a Response Channel",
+    "meta_description": "Use Slack as an incident room. Set response roles, keep a timeline, and separate internal posts from customer updates while the team verifies recovery.",
+    "h1": "Set up a Slack channel for incident management",
+    "primary_keyword": "slack incident management",
+    "related_slugs": [
+      "sentry-slack-integration",
+      "slack-ai-agent",
+      "slack-support-escalation",
+      "slack-bug-triage-template",
+      "slack-thread-summary"
+    ],
+    "faq": [
+      {
+        "q": "Should I add customers to the incident room?",
+        "a": "Use the communication process your organization approves. A public status page or separate partner communication channel can keep updates available without exposing raw traces, hypotheses, or internal assignments. If you use Slack Connect, check which organizations are in the channel before posting."
+      },
+      {
+        "q": "Why wasn't a dedicated channel created when I declared the incident in Slack?",
+        "a": "Some integrations have different rules for PagerDuty-originated and Slack-originated incidents. PagerDuty's Slack user guide says declaring an incident in Slack doesn't automatically create the dedicated channel using its naming conventions. Choose Create or link channel and then Create a dedicated incident channel if responders need their own room. Don't confuse that room with an existing notification channel. Test the declaration route your team actually uses."
+      },
+      {
+        "q": "Does a Slack message acknowledge the incident in my paging tool?",
+        "a": "An ordinary reply like “looking” does not change PagerDuty's incident state. With the integration configured and your authorized account linked, use Acknowledge on the incident card or /pd ack in the dedicated incident channel. Verify the state in PagerDuty."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "6922f423b5d48349",
+    "card": "4962a6d56c0fae0d"
+  },
+  {
+    "slug": "slack-workflow-webhook",
+    "rank": 35,
+    "day": 6,
+    "cluster": "how-to",
+    "title_tag": "Slack Workflow Webhook: Trigger Workflow Builder From JSON",
+    "meta_description": "Trigger a Slack Workflow Builder automation with a JSON POST. Define required fields, test a safe message, and handle missing or repeated events.",
+    "h1": "Start a Slack workflow from a webhook",
+    "primary_keyword": "slack workflow webhook",
+    "related_slugs": [
+      "slack-incoming-webhook",
+      "slack-workflow-builder-form",
+      "slack-bot-not-responding"
+    ],
+    "faq": [
+      {
+        "q": "Can I use a workflow link instead of a webhook URL?",
+        "a": "No. A Builder workflow that starts from a link is for people clicking inside Slack. Pasting that link into an HTTP sender or opening it in a browser does not substitute for the POST trigger. Use a webhook for external events and a link-triggered workflow for a person starting the process inside Slack."
+      },
+      {
+        "q": "Can the webhook read nested JSON?",
+        "a": "Workflow Builder webhook variables don't accept nested JSON. If the build runner emits run.url, map that value to the top-level runurl key before sending it. Slack's GitHub Action can flatten and stringify payload fields, but a small explicit mapping keeps you from sending the entire source event."
+      },
+      {
+        "q": "Can I export the workflow activity log?",
+        "a": "Slack says you can't export the activity log, and the in-product view covers the last 90 days. If you need longer operational history, retain minimal delivery records on the sender side. A sender record is useful for tracing attempts, but it doesn't replace proof that the final Slack step ran."
+      },
+      {
+        "q": "Is a workflow webhook the same as a bot that answers in Slack?",
+        "a": "No. The webhook starts a defined sequence when an outside service sends a request. If you want someone in Slack to ask a follow-up and get a reply, use a conversational app alongside the workflow. Carl is live and documents app mentions and threaded replies in its Slack setup guide. Carl can also run its own task from a JSON webhook, but that uses a Carl URL rather than the Slack Workflow Builder URL you just created."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "0ef5a127ac722c07",
+    "card": "ac5c58da676f1ef9"
+  },
+  {
+    "slug": "slack-workflow-builder-form",
+    "rank": 36,
+    "day": 6,
+    "cluster": "how-to",
+    "title_tag": "Slack Workflow Builder Form: Set Up Request Intake",
+    "meta_description": "Build a short form in Slack, share the workflow link, and route submissions to an intake channel with the right fields, permissions, and follow-up.",
+    "h1": "How to build a Slack Workflow Builder form for team requests",
+    "primary_keyword": "slack workflow builder form",
+    "related_slugs": [
+      "async-standup-in-slack",
+      "slack-sales-cs-handoff",
+      "slack-workflow-webhook",
+      "slack-bug-triage-template"
+    ],
+    "faq": [
+      {
+        "q": "Can I send the Slack form link by email or put it on a public site?",
+        "a": "It’s not a public form link. Slack says link-triggered workflows must be shared and opened within Slack. Share the link in an accessible channel, DM, or canvas. Members can also find a published link workflow by typing / followed by its name after the link has been shared in a conversation they can access. For responses from people outside Slack, use an approved external form."
+      },
+      {
+        "q": "Can someone in Slack Connect submit it?",
+        "a": "Potentially. An admin must allow external workflow use, and the builder must include connected external organizations in that workflow’s audience. Third-party connector steps have a separate Slack Connect setting, and Slack prohibits certain workflow steps for external people. Test with an actual partner account before using it for external intake."
+      },
+      {
+        "q": "How do I download my Slack form responses?",
+        "a": "A workflow manager can open Managed by you, edit the workflow, and choose Download form responses from the top-right menu. If there are multiple forms, select the one you need. Slack sends the CSV download link by DM. If the menu item isn’t available, check that you’re a manager of the workflow and ask an admin whether exports are enabled. This is a separate export from the message where you chose to show a subset of answers."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "9b8a4caa501f3d77",
+    "card": "44d42ec78c051c09"
+  },
+  {
+    "slug": "slack-ai-api",
+    "rank": 37,
+    "day": 6,
+    "cluster": "self-host",
+    "title_tag": "Slack AI API: Search Slack From Your Own App",
+    "meta_description": "Use Slack's Real-time Search API for an authorized user query, choose the right token and scopes, and verify that restricted results stay out of reach.",
+    "h1": "Slack AI API: search Slack from your own app",
+    "primary_keyword": "slack ai api",
+    "related_slugs": [
+      "slack-mcp-server",
+      "slack-ai-bot-permissions",
+      "slack-app-manifest",
+      "slack-bot-not-responding"
+    ],
+    "faq": [
+      {
+        "q": "My event arrives but search fails. What should I check?",
+        "a": "Verify that the app is eligible, that the token belongs to the intended installation, and that your event subscription supplied an action token for a bot call. Check requested channel types against granted scopes. A missing event and a denied Web API call are different failures. See the and Slack bot troubleshooting guide."
+      },
+      {
+        "q": "Can the search API retrieve Slack files too?",
+        "a": "Slack documents file search through search:read.files together with the relevant conversation-search scope. Search access doesn't authorize downloading file contents. Slack documents a separate files:read scope when the app needs those bytes. Leave both out of a message-only pilot. First establish which user's request and conversation should be allowed to search, then test authorized file access separately if needed."
+      },
+      {
+        "q": "Why does the API return fewer messages when I sort by date?",
+        "a": "Slack uses keyword retrieval when you set sort to timestamp. A natural-language question on an eligible AI-enabled workspace can use semantic retrieval under the default score sort. Switching sort can change which messages match, not only their order. Check assistant.search.info and test a known keyword separately."
+      },
+      {
+        "q": "Can I use this to index our Slack history every night?",
+        "a": "No. Slack documents this API for real-time retrieval tied to user interactions. It prohibits storing returned data or using the API to scrape workspace data unrelated to those queries. If you only need one already identified thread, consult the and use only the access appropriate to that interaction."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "1dc4122fbb38fe2f",
+    "card": "39fae6632db77978"
+  },
+  {
+    "slug": "tasklet-alternative",
+    "rank": 38,
+    "day": 6,
+    "cluster": "alternatives",
+    "title_tag": "Tasklet Alternative for Slack Teams: Tasklet vs Carl",
+    "meta_description": "Compare Tasklet and Carl on the same GitHub issue intake. See when app-event triggers make sense and when a Slack handoff gives your team more control.",
+    "h1": "A Tasklet alternative for Slack issue triage",
+    "primary_keyword": "tasklet alternative",
+    "related_slugs": [
+      "slack-github-integration",
+      "self-hosted-slack-ai-bot",
+      "runbear-alternative",
+      "slack-coding-agent"
+    ],
+    "faq": [
+      {
+        "q": "Does adding Tasklet to Slack give it permission to search or post there?",
+        "a": "Not by itself. Tasklet makes a Slack app so people can reach the agent. To give that agent Slack MCP tools, separately add the underlying Slack connection and select its tools. Review the destination and tool permissions before enabling automatic delivery."
+      },
+      {
+        "q": "Can Tasklet take direct requests in Slack too?",
+        "a": "Yes. After you create its Slack app, you can message the agent directly or invite it to a channel and mention it. You don't need an app-event trigger for a direct request."
+      },
+      {
+        "q": "Does a Carl pull request approve or release the fix?",
+        "a": "No. The documented workflow opens a PR for review, not a release. The self-hosted coding add-on requires Cloudflare Workers Paid and a private GitHub App. Start with the self-hosted Slack bot guide, then see the Slack issue-to-PR walkthrough."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "097da551c2c8ba44",
+    "card": "9d81bac42bd30002"
+  },
+  {
+    "slug": "runbear-alternative",
+    "rank": 39,
+    "day": 6,
+    "cluster": "alternatives",
+    "title_tag": "Runbear Alternative for Slack Teams That Want to Self-Host",
+    "meta_description": "Compare Runbear and Carl for Slack. Decide whether to configure named team agents in a managed platform or run a shared Slack agent on Cloudflare.",
+    "h1": "A Runbear alternative for Slack teams that want to self-host",
+    "primary_keyword": "runbear alternative for slack",
+    "related_slugs": [
+      "self-hosted-slack-ai-bot",
+      "slack-ai-bot-permissions",
+      "tasklet-alternative",
+      "viktor-alternatives"
+    ],
+    "faq": [
+      {
+        "q": "Does restricting who edits the Runbear agent also restrict who can message it?",
+        "a": "No. Dashboard access controls who can work on the configuration. If your workspace has Runbear's named-user Slack restriction, set it for the relevant Slack connection and test new requests separately from replies to a thread."
+      },
+      {
+        "q": "Does Runbear support bringing your own model key?",
+        "a": "Yes. Runbear's pricing page lists BYOK on Business and Enterprise. With BYOK you pay your provider directly. The pricing page says credits become a processing fee, while the settings guide says an agent on your own key uses no Runbear credits. The source pages differ, so confirm the current treatment for your workspace and runtime. A provider bill does not replace the Runbear subscription. With Carl self-hosted, budget separately for your model provider and Cloudflare."
+      },
+      {
+        "q": "Does adding a Runbear agent to Slack index the channel history?",
+        "a": "Slack chat and knowledge indexing are separate settings to inspect. Runbear's Slack knowledge setup indexes messages from selected channels and can apply a start and end date. A reply posted after that end date stays out even if the thread started earlier. If you need only current-thread intake, decide whether you need that extra historical source. If you do, test a dated synthetic message inside the window and another outside it before expanding the channel list."
+      },
+      {
+        "q": "Do I need a different agent for each Slack channel?",
+        "a": "Not necessarily. Decide whether the jobs need different instructions, tools, or access. Runbear documents a shared bot option as well as dedicated bots, and separate connections to Slack channels. For a Carl pilot, start in a single channel, keep connectors off until the reply works, and expand only after the access review. Carl self-hosted setup"
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "91841044b3336a5b",
+    "card": "eb189335bf698eac"
+  },
+  {
+    "slug": "slack-app-manifest",
+    "rank": 40,
+    "day": 7,
+    "cluster": "self-host",
+    "title_tag": "Slack App Manifest: Set Up an App From YAML or JSON",
+    "meta_description": "Create a Slack app from YAML or JSON, review bot scopes, install in a test workspace, and learn when a manifest change needs a separate reinstall.",
+    "h1": "Create a Slack app from a manifest",
+    "primary_keyword": "slack app manifest",
+    "related_slugs": [
+      "slack-bot-token",
+      "slack-incoming-webhook",
+      "self-hosted-slack-ai-bot",
+      "slack-bot-not-responding"
+    ],
+    "faq": [
+      {
+        "q": "Do I have to reinstall Slack after changing the manifest?",
+        "a": "Reinstall the app in the affected workspace when adding scopes. Existing installations retain their current token permissions until reauthorization. If removing a permission, revoke the old token or uninstall the app in the affected workspace rather than assuming a saved manifest removes the grant. A display-name change doesn't need an app reinstall. This is a change to the app installation, not a reinstall of the Slack client."
+      },
+      {
+        "q": "Is the signing secret the bot token?",
+        "a": "No. The signing secret lets the app verify requests sent by Slack. The bot token authorizes Web API calls the app makes to Slack. Store and rotate them separately."
+      },
+      {
+        "q": "Does a valid manifest mean my production app will behave the same way?",
+        "a": "No. Validate the file, compare it with the remote app settings, then check the actual workspace installation. On an authorized test app, a display-name-only change is a good control: the diff should not add any scopes or change the event route. If a scope difference appears, figure out whether local and remote were already out of sync before assuming the name edit caused it."
+      },
+      {
+        "q": "Can I use a manifest that already comes with an app?",
+        "a": "Yes. Review its scopes and follow the project's deployment instructions. For an example with real HTTP event URLs and a test reply, see the self-hosted Slack AI bot guide. If the bot is installed but doesn't answer, use the Slack bot troubleshooting guide."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "c36605b369803f00",
+    "card": "4e58dcc0795b782c"
+  },
+  {
+    "slug": "glean-vs-moveworks",
+    "rank": 42,
+    "day": 7,
+    "cluster": "alternatives",
+    "title_tag": "Glean vs Moveworks for Search and Employee Support in Slack",
+    "meta_description": "Compare Glean and Moveworks on Slack search, source permissions, and employee ticket handoffs. Use the same 2-user test to check both before buying.",
+    "h1": "Glean vs Moveworks in Slack",
+    "primary_keyword": "glean vs moveworks",
+    "related_slugs": [
+      "dust-slack-integration",
+      "slack-ai-bot-permissions",
+      "glean-slack-integration",
+      "slack-ai-agent"
+    ],
+    "faq": [
+      {
+        "q": "Does Glean support ticket actions from Slack?",
+        "a": "Glean can run supported agents in the Slack sidebar. Verify the specific ticket tool on your account and what its approval path requires. Glean says agents requiring Wait for User Input or interactive write approval should run in the Glean web app instead. Test the real queue and configured action before buying. Glean Slack setup"
+      },
+      {
+        "q": "Does Carl replace either platform?",
+        "a": "Not for broad enterprise search or service desk routing. We build Carl for scoped work in a Slack thread, such as a self-hosted team setup, approved read-only lookups, or, with the coding add-on enabled, a code change submitted as a PR for a human to review. Try the Slack AI agent guide if that's the job."
+      },
+      {
+        "q": "Where does ServiceNow Otto fit into this comparison?",
+        "a": "ServiceNow's August product notes document a shift from Now Assist, Moveworks and AI Experience branding to ServiceNow Otto in product labels and documentation. If Otto is the name on your proposal, confirm which Slack search and ticket actions that proposal includes. Don't infer current entitlements from an older Moveworks demo. Use the same employee, source and workflow tests either way."
+      },
+      {
+        "q": "Can I compare them just on whether they have Slack?",
+        "a": "No. Look at which requests run in a DM, channel or sidebar, how identities map from Slack, and whether the connected records and actions you need are available in your configuration."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "51b1a550230cc529",
+    "card": "b19b97c28a9808da"
+  },
+  {
+    "slug": "glean-slack-integration",
+    "rank": 43,
+    "day": 7,
+    "cluster": "integrations",
+    "title_tag": "Glean Slack Integration: Setup and Rollout Checklist",
+    "meta_description": "Set up Glean in Slack, test /glean search and Real Time Search, and check who can see channel replies before you turn on Public Mode for your team.",
+    "h1": "Glean Slack integration setup and rollout guide",
+    "primary_keyword": "glean slack integration",
+    "related_slugs": ["dust-slack-integration", "slack-mcp-server", "glean-vs-moveworks"],
+    "faq": [
+      {
+        "q": "Can coworkers see my Glean answers in Slack?",
+        "a": "Your /glean search results are private unless you share them. Public Mode answers are visible to the channel in the reply thread. Check the reply mode before asking a question whose answer shouldn't be posted to everyone."
+      },
+      {
+        "q": "Does Glean answer in Slack Connect channels with external parties?",
+        "a": "Glean documents that its standard channel responder doesn't answer in channels that include external parties. Start the pilot in an internal channel rather than assuming Slack app installation changes that rule."
+      },
+      {
+        "q": "Is Slack Real Time Search optional?",
+        "a": "Glean's current upgrade guide says RTS is required to maintain Slack search and Glean in Slack. Its older general FAQ calls RTS optional, but the newer, dedicated upgrade guide says Discovery API use ended on March 3, 2026. Follow the dedicated guide for a new setup or migration."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "66270a2eeeb41fc1",
+    "card": "f70b67a12c74b9d8"
+  },
+  {
+    "slug": "dust-slack-integration",
+    "rank": 44,
+    "day": 7,
+    "cluster": "integrations",
+    "title_tag": "Dust Slack Integration: Set Up @Dust and Channel Defaults",
+    "meta_description": "Install @Dust, call a named agent, and set a channel default. Learn when Dust Data Sync or Slack tools are needed and which permissions apply in each case.",
+    "h1": "How to set up the Dust Slack integration",
+    "primary_keyword": "dust slack integration",
+    "related_slugs": [
+      "slack-ai-bot-permissions",
+      "glean-vs-moveworks",
+      "glean-slack-integration",
+      "self-hosted-slack-ai-bot",
+      "slack-thread-summary"
+    ],
+    "faq": [
+      {
+        "q": "Why did @Dust call the wrong agent?",
+        "a": "Check whether the agent's name follows @Dust with a leading +. You can call one agent per message. Without a name, Dust uses the channel default if configured. Otherwise the workspace's fallback agent answers. A DM with the app doesn't need the @Dust mention."
+      },
+      {
+        "q": "Can Dust reply without an @mention?",
+        "a": "Yes, in configured public channels. Dust documents that a workspace admin can turn on auto-reply for a published channel-default agent when the Slack connection is set up. Top-level posts only excludes thread replies. Auto-reply is designed to answer the eligible messages it receives. Leave it off if you want the agent to decide nothing until someone explicitly asks. Private channels still require an @Dust mention."
+      },
+      {
+        "q": "Why is @Dust working but older channel posts aren't searchable?",
+        "a": "The reply bot isn't the data-sync app. Check that Dust Data Sync joined the channel, the channel was selected on the connection, and the data was added to a Space the agent uses. Dust documents that sync history starts when the sync bot joined, so test with a message posted after the sync app joined that specific channel."
+      },
+      {
+        "q": "Does giving a person an app connection also give a Dust agent a bot identity?",
+        "a": "No. Dust separates personal Slack tools from its Slack Bot tool. If the task is just a reply to the current thread, test the named Dust agent with both optional tool paths disabled before configuring a tool that searches or posts separately. If a later run needs a Slack Bot tool, verify the intended channel membership with a harmless test and keep it separate from a personal connector test."
+      },
+      {
+        "q": "What if I just need a bot to handle the current Slack thread?",
+        "a": "Try a mention-only pilot before enabling history sync or automatic replies. If you want to run the bot on your own Cloudflare account with your own model key, see the self-hosted Slack AI bot guide. If you only need a quick summary, start with the Slack thread summary guide."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "657488d6fdd80ca4",
+    "card": "30332105d858942e"
+  },
+  {
+    "slug": "investor-update-from-slack",
+    "rank": 45,
+    "day": 7,
+    "cluster": "how-to",
+    "title_tag": "Draft an Investor Update From Slack With Verified Numbers",
+    "meta_description": "Turn approved Slack notes and checked metrics into a monthly investor update. Copy the source sheet, writing prompt, and founder review checklist.",
+    "h1": "How to draft an investor update from Slack",
+    "primary_keyword": "draft an investor update from Slack",
+    "related_slugs": ["slack-thread-summary", "linear-slack-summary", "slack-ai-bot-permissions"],
+    "faq": [
+      {
+        "q": "How often should a startup write an investor update?",
+        "a": "Monthly is a reasonable starting point for pre-seed and seed teams. Quarterly may work for a more established company. Pick a cadence you can sustain and keep any reporting commitments you already have. If investors need to know about a time-sensitive issue, the monthly draft isn't a reason to wait."
+      },
+      {
+        "q": "Which numbers should I put in the draft?",
+        "a": "Use the few measures that show the company's financial health and operating progress. For a subscription business, MRR and an activity or retention measure may tell different parts of the story. Finance can confirm which cash, burn, or runway figures are useful and how they're defined. Keep the periods and definitions consistent across updates."
+      },
+      {
+        "q": "What if the month went badly?",
+        "a": "Lead with the result if it's the main thing investors should know. State what missed and by how much, then say what you're doing and what is still unknown. Don't fill a blank cause with the explanation that got the most reactions in Slack. An honest next step is more useful than a confident prediction you can't support."
+      },
+      {
+        "q": "Should I attach a deck?",
+        "a": "Put the main points in the body so the update works without an attachment. Use a chart or deck if it answers a question the email can't, such as showing how activation changed across several cohorts. Check the attachment separately for data, dates, and the audience allowed to see it."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "8c413a917dfdffc1",
+    "card": "9467e20539efd455"
+  },
+  {
+    "slug": "slack-sales-cs-handoff",
+    "rank": 45,
+    "day": 5,
+    "cluster": "how-to",
+    "title_tag": "Sales to Customer Success Handoff Template for Slack",
+    "meta_description": "Copy a signed-deal handoff for Slack. Give customer success the buyer's goal, source-backed commitments, a kickoff plan, and an owner for open items.",
+    "h1": "Sales to customer success handoff template for Slack",
+    "primary_keyword": "sales to customer success handoff template for Slack",
+    "related_slugs": [
+      "hubspot-slack-integration",
+      "slack-thread-summary",
+      "slack-workflow-builder-form"
+    ],
+    "faq": [
+      {
+        "q": "What belongs in a sales-to-customer-success handoff?",
+        "a": "Include the buyer’s outcome, signed scope, known commitments, the unresolved questions, and a named receiving owner. Keep unsourced expectations out of the customer introduction and link evidence in the CRM or onboarding tracker."
+      },
+      {
+        "q": "When should sales hand the account over?",
+        "a": "Prepare deal context and identify the customer success owner before close. Transfer ownership after the signed scope is available and the receiving owner accepts, before the customer introduction. If the deal is Closed Won but the signed source or receiving owner is missing, keep the transfer pending. A Slack alert starts the checklist. The receiving owner's documented acceptance closes it."
+      },
+      {
+        "q": "Should the customer join the internal handoff thread?",
+        "a": "No. Use the thread for internal scope and ownership checks. Send a separate introduction with the agreed next step after the customer success owner has reviewed it."
+      }
+    ],
+    "updated": "2026-12-10",
+    "hash": "a2bb9d893faed3f6",
+    "card": "3e3d07d51a2ffe5c"
   }
 ]

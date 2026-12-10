@@ -74,6 +74,10 @@ Before using sync in production, post a harmless reply in a test thread, sync it
 
 If the next step is fixing code in GitHub rather than filing a Jira item, that's a different handoff. Carl is a Slack teammate with public source code. With the optional coding add-on and access to the repository, Carl can take a GitHub issue link in Slack and open a pull request. Keep the Jira issue as the triage record and treat any GitHub implementation task as a separate step. [Carl's public README](https://github.com/hirecarl/carl/blob/main/README.md)
 
+Use a [Slack Workflow Builder form](/guides/slack-workflow-builder-form) when intake needs consistent fields before someone checks Jira. For work that warrants a response room, use the [Slack incident workflow](/guides/slack-incident-management). If the team has already chosen a GitHub implementation task, try the [Slack-to-PR guide](/guides/slack-coding-agent).
+
+Teams on Linear should use the [Linear Slack integration](/guides/linear-slack-integration) for its separate thread sync checks.
+
 ## FAQ
 
 ### Can Jira send notifications to a private Slack channel?

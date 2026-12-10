@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="371" viewBox="0 0 1040 371" role="img" aria-labelledby="title description">
+  <title id="title">Three access checks for a Carl lookup</title>
+  <desc id="description">A Linear OAuth grant governs source data. A private or workspace connection governs who can invoke the tool in Carl. A Slack DM or thread governs who can see the reply.</desc>
+  <rect x="1" y="1" width="1038" height="369" rx="25" fill="#F1F6F4" stroke="#C9DBD5" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="34" y="45" font-size="15" font-weight="750" letter-spacing="2" fill="#30675D">SLACK MCP PILOT</text>
+    <text x="34" y="86" font-size="34" font-weight="750" fill="#123B34">Check 3 separate permissions</text>
+    <text x="35" y="119" font-size="18" fill="#3C605A">Read-only at the source does not make the Slack reply private.</text>
+    <g fill="#FFFFFF" stroke="#B5CFC6" stroke-width="1.5">
+      <rect x="34" y="150" width="298" height="177" rx="16"/>
+      <rect x="371" y="150" width="298" height="177" rx="16"/>
+      <rect x="708" y="150" width="298" height="177" rx="16"/>
+    </g>
+    <g fill="none" stroke="#688884" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M339 237H361m-7-6 7 6-7 6"/>
+      <path d="M676 237H698m-7-6 7 6-7 6"/>
+    </g>
+    <g font-size="14" font-weight="750" letter-spacing="1.4" fill="#30675D">
+      <text x="53" y="181">01  SOURCE GRANT</text>
+      <text x="390" y="181">02  WHO CAN ASK</text>
+      <text x="727" y="181">03  REPLY AUDIENCE</text>
+    </g>
+    <g font-size="24" font-weight="730" fill="#123B34">
+      <text x="53" y="218">Linear</text>
+      <text x="390" y="218">Carl</text>
+      <text x="727" y="218">Slack</text>
+    </g>
+    <g font-size="17" fill="#36554F">
+      <text x="53" y="254">What can the credential read?</text>
+      <text x="390" y="254">Who can call the tool?</text>
+      <text x="727" y="254">Who can see the answer?</text>
+    </g>
+    <g fill="#DBEDE6">
+      <rect x="52" y="276" width="257" height="32" rx="9"/>
+      <rect x="389" y="276" width="257" height="32" rx="9"/>
+      <rect x="726" y="276" width="257" height="32" rx="9"/>
+    </g>
+    <g font-size="15" font-weight="650" fill="#184E40">
+      <text x="63" y="297">Read-only + selected test team</text>
+      <text x="400" y="297">Private to the Slack owner</text>
+      <text x="737" y="297">Start and finish in a DM</text>
+    </g>
+  </g>
+</svg>

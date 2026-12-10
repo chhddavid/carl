@@ -81,6 +81,8 @@ Even with `ok` set to `true`, neither identity matches the deployment record. Th
 - The bot has access to the intended test channel. If it listens for events, you have verified that path separately from outgoing messages.
 - Someone owns token replacement, reinstall approvals, and the check that the bot is back in its approved channels if access is revoked.
 
+Use a [Slack app manifest](/guides/slack-app-manifest) to track intended scopes without recording secrets. If the event arrives but no reply follows, use the [bot response diagnostic](/guides/slack-bot-not-responding). For an end-to-end app test, follow the [self-hosted bot setup](/guides/self-hosted-slack-ai-bot).
+
 ## Frequently asked questions
 
 ### Is the xoxb token the same as the xoxp or xapp token?

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Choose the Slack access path</title><desc id="desc">Dust thread replies, synced channel history, personal tools and the Slack Bot tool use four separate access paths.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Choose the Slack access path</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">An app reply is not a history grant</text>
+<rect x="35.0" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">Thread reply</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">Mention @Dust inside</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">the thread.</text>
+<path d="M249.5 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="274.5" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="290.5" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="290.5" y="201" font-size="21" font-weight="750" fill="#102824">History</text>
+<text x="290.5" y="231" font-size="17" fill="#294a41">Sync selected</text>
+<text x="290.5" y="253" font-size="17" fill="#294a41">channels in the</text>
+<text x="290.5" y="275" font-size="17" fill="#294a41">intended Space.</text>
+<path d="M489.0 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="514.0" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="530.0" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="530.0" y="201" font-size="21" font-weight="750" fill="#102824">Personal tool</text>
+<text x="530.0" y="231" font-size="17" fill="#294a41">Connect the Slack</text>
+<text x="530.0" y="253" font-size="17" fill="#294a41">member’s account.</text>
+<path d="M728.5 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="753.5" y="135" width="211.5" height="181" rx="15" fill="#eafff1"/>
+<text x="769.5" y="169" font-size="15" font-weight="700" fill="#21735c">04</text>
+<text x="769.5" y="201" font-size="21" font-weight="750" fill="#102824">Bot tool</text>
+<text x="769.5" y="231" font-size="17" fill="#294a41">Use the separate bot</text>
+<text x="769.5" y="253" font-size="17" fill="#294a41">connection and</text>
+<text x="769.5" y="275" font-size="17" fill="#294a41">channel access.</text>
+</g></svg>

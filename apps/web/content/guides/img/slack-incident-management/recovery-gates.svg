@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Verify recovery after mitigation</title><desc id="desc">During the example incident, a completed rollback is followed by returns to baseline and then an agreed monitoring check before closure.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Verify recovery after mitigation</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">Synthetic checkout slowdown, time in UTC</text>
+<rect x="35.0" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">14:17</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">Rollback completed. The cause</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">remains unconfirmed.</text>
+<path d="M329.3333333333333 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="354.3333333333333" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="370.3333333333333" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="370.3333333333333" y="201" font-size="21" font-weight="750" fill="#102824">14:25</text>
+<text x="370.3333333333333" y="231" font-size="17" fill="#294a41">Latency returned to baseline.</text>
+<text x="370.3333333333333" y="253" font-size="17" fill="#294a41">Keep monitoring.</text>
+<path d="M648.6666666666666 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="673.6666666666666" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="689.6666666666666" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="689.6666666666666" y="201" font-size="21" font-weight="750" fill="#102824">14:40</text>
+<text x="689.6666666666666" y="231" font-size="17" fill="#294a41">Close only if the agreed</text>
+<text x="689.6666666666666" y="253" font-size="17" fill="#294a41">recovery checks passed.</text>
+</g></svg>

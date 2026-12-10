@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="354" viewBox="0 0 760 354" role="img" aria-labelledby="title description">
+  <title id="title">Pick the Slack webhook by what it should do</title>
+  <desc id="description">One build runner can use either of two endpoints. A flat JSON request to a Workflow Builder trigger can format an alert and wait for an acknowledgment. A message payload to an incoming webhook directly posts into a fixed channel.</desc>
+  <rect x="1" y="1" width="758" height="352" rx="20" fill="#f2f7f5" stroke="#d0e0d9"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="28" y="44" fill="#173a33" font-size="25" font-weight="700">Pick the webhook by what it should do</text>
+    <text x="29" y="71" fill="#36594e" font-size="15">Same external build failure, two different Slack interfaces.</text>
+    <rect x="28" y="156" width="149" height="108" rx="13" fill="#234b41"/>
+    <g fill="#f5fff9">
+      <text x="46" y="185" font-size="12" font-weight="700" letter-spacing="1.2">SOURCE</text>
+      <text x="46" y="215" font-size="17" font-weight="700">Build runner</text>
+      <text x="46" y="239" font-size="13">Staging failed</text>
+    </g>
+    <path d="M184 209h19v-61h24v-4l7 5-7 5v-4h-22v120h22v-4l7 5-7 5v-4h-24v-61h-19z" fill="#426359"/>
+    <path d="M472 148h24v-4l7 5-7 5v-4h-24z M472 270h24v-4l7 5-7 5v-4h-24z" fill="#426359"/>
+    <g>
+      <rect x="238" y="100" width="226" height="98" rx="11" fill="#fff" stroke="#b2cabf"/>
+      <rect x="238" y="222" width="226" height="98" rx="11" fill="#fff" stroke="#b2cabf"/>
+      <rect x="510" y="100" width="222" height="98" rx="11" fill="#dbede3" stroke="#9abbaa"/>
+      <rect x="510" y="222" width="222" height="98" rx="11" fill="#e4eeeb" stroke="#b1c8be"/>
+    </g>
+    <g fill="#173a33" font-size="16" font-weight="700">
+      <text x="254" y="128">Workflow Builder trigger</text><text x="526" y="128">Starts steps</text>
+      <text x="254" y="250">Incoming message webhook</text><text x="526" y="250">Posts a message</text>
+    </g>
+    <g fill="#36594e" font-size="13">
+      <text x="254" y="176">Flat JSON variable values</text><text x="526" y="152">1. Post the build alert</text><text x="526" y="176">2. Wait for acknowledgment</text>
+      <text x="254" y="298">JSON with message text</text><text x="526" y="275">Send to the channel bound</text><text x="526" y="298">to the webhook URL</text>
+    </g>
+    <g fill="#21584a" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">
+      <text x="254" y="151">POST /triggers/…</text><text x="254" y="273">POST /services/…</text>
+    </g>
+  </g>
+</svg>

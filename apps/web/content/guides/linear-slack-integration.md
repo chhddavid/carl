@@ -83,6 +83,10 @@ If public-team previews still fail and Asks was installed before the ordinary Sl
 
 A report thread is useful when someone needs an answer about one issue. For a weekly handoff, the question is broader. Which export bugs closed this week, which are still open, and which need a decision? Carl is a Slack agent with public source code and a separate Linear connection. Its setup guide directs you to select read-only access during Linear authorization. A starter request is `@Carl use linear to list the reporting team's export bugs closed this week and link the ones still open.` Use that as a recap for a known audience. Keep the native integration for filing individual issues and maintaining their synced conversations. [Carl's Linear connection setup](https://github.com/hirecarl/carl/blob/main/apps/agent/README.md#connect-services-with-mcp)
 
+Use the [bug triage template](/guides/slack-bug-triage-template) to collect the minimum needed before filing an issue. For weekly progress across issues, test the [read-only Linear Slack summary](/guides/linear-slack-summary) with a separate [Carl MCP connection](/guides/slack-mcp-bot).
+
+If your team tracks work in Jira instead, run the [Jira Slack integration checks](/guides/jira-slack-integration); don't assume fields or sync behavior match Linear.
+
 ## FAQ
 
 ### Can someone without a Linear account create an issue from Slack?

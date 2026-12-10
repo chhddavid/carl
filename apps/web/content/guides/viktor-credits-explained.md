@@ -88,6 +88,8 @@ Keep review time in both columns. If the managed option returns a brief you can 
 - Check both automatic purchase settings. If using refills, record the threshold, pack cost, and spend limit.
 - Set a review after the first renewal. Check credits spent per usable result and any additional purchases.
 
+If the credit bill is the reason to switch, use the [Viktor alternatives pilot](/guides/viktor-alternatives). For a separate native comparison, estimate [Slack AI pricing](/guides/slack-ai-pricing). If you plan to own the runtime, run the [Cloudflare setup test](/guides/self-hosted-slack-ai-bot) and count the time you spend maintaining it.
+
 ## FAQ
 
 ### Is Viktor free to try?

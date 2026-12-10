@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="424" viewBox="0 0 920 424" role="img" aria-labelledby="title desc">
+  <title id="title">Sentry alert pilot test paths</title>
+  <desc id="desc">The test button checks the Slack action. A new error in pilot checks the saved alert and channel together. A distinct QA error creates an issue but should not run the alert.</desc>
+  <rect x="1" y="1" width="918" height="422" rx="22" fill="#f3f6fa" stroke="#d7e1eb" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="30" y="40" font-weight="750" font-size="24" fill="#17283c">What each Sentry pilot test proves</text>
+    <text x="30" y="67" font-size="16" fill="#40566c">Sandbox project: checkout-pilot</text>
+    <g font-size="12" font-weight="750" letter-spacing="1.25" fill="#40566c">
+      <text x="47" y="105">INPUT</text><text x="332" y="105">SENTRY</text><text x="628" y="105">SLACK</text>
+    </g>
+    <g fill="#65798c">
+      <rect x="272" y="155" width="30" height="2"/><rect x="568" y="155" width="30" height="2"/>
+      <rect x="272" y="249" width="30" height="2"/><rect x="568" y="249" width="30" height="2"/>
+      <rect x="272" y="343" width="30" height="2"/><rect x="568" y="343" width="30" height="2"/>
+      <path d="M300 152l8 4-8 4ZM596 152l8 4-8 4ZM300 246l8 4-8 4ZM596 246l8 4-8 4ZM300 340l8 4-8 4ZM596 340l8 4-8 4Z"/>
+    </g>
+    <g fill="#fff" stroke="#c8d6e5" stroke-width="2">
+      <rect x="30" y="120" width="240" height="72" rx="12"/><rect x="315" y="120" width="251" height="72" rx="12"/>
+      <rect x="30" y="214" width="240" height="72" rx="12"/><rect x="315" y="214" width="251" height="72" rx="12"/>
+      <rect x="30" y="308" width="240" height="72" rx="12"/><rect x="315" y="308" width="251" height="72" rx="12"/>
+    </g>
+    <g stroke-width="2">
+      <rect x="611" y="120" width="279" height="72" rx="12" fill="#e1f4ec" stroke="#a8d7c3"/>
+      <rect x="611" y="214" width="279" height="72" rx="12" fill="#e1f4ec" stroke="#a8d7c3"/>
+      <rect x="611" y="308" width="279" height="72" rx="12" fill="#f9eddb" stroke="#e5cda9"/>
+    </g>
+    <g font-size="17" font-weight="700" fill="#17283c">
+      <text x="47" y="150">Send Test Notification</text><text x="332" y="150">Runs the block's action</text>
+      <text x="47" y="244">New pilot error</text><text x="332" y="244">New issue + alert run</text>
+      <text x="47" y="338">New QA error</text><text x="332" y="338">New issue, no alert run</text>
+    </g>
+    <g font-size="14" fill="#40566c">
+      <text x="47" y="173">Use the alert builder</text><text x="332" y="173">Does not prove event matching</text>
+      <text x="47" y="267">Fingerprint: checkout-positive-41</text><text x="332" y="267">Matches the saved rule</text>
+      <text x="47" y="361">Fingerprint: checkout-qa-41</text><text x="332" y="361">Environment does not match</text>
+    </g>
+    <g font-size="17" font-weight="700">
+      <text x="628" y="150" fill="#164b39">Test post</text><text x="628" y="244" fill="#164b39">Matching issue card</text>
+      <text x="628" y="338" fill="#62421d">No post from this alert</text>
+    </g>
+    <g font-family="ui-monospace, monospace" font-size="14" fill="#315744">
+      <text x="628" y="173">#checkout-alerts-pilot</text><text x="628" y="267">#checkout-alerts-pilot</text>
+    </g>
+    <text x="628" y="361" font-size="14" fill="#62421d">The quiet channel is expected</text>
+    <text x="30" y="405" font-size="13" fill="#40566c">Example fixtures. Use a fresh fingerprint suffix for each new test run.</text>
+  </g>
+</svg>

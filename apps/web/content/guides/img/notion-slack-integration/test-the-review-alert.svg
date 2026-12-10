@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="386" viewBox="0 0 960 386" role="img" aria-labelledby="alert-title alert-desc">
+  <title id="alert-title">Expected results for the Slack review alert test</title>
+  <desc id="alert-desc">Editing the task description leaves the review state set to Working and produces zero alerts. Changing Review state to Ready for review produces one alert if the row is still within the automation's scope. A Working-only view drops the row at that point.</desc>
+  <rect x="1" y="1" width="958" height="384" rx="24" fill="#f8fafc" stroke="#ccd7e4" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif">
+    <text x="34" y="50" fill="#17263a" font-size="27" font-weight="700">Test what triggers the review alert</text>
+    <text x="34" y="78" fill="#3f536b" font-size="17">Start with the export task in Working, then try these edits in order.</text>
+    <g stroke-width="1.5">
+      <rect x="34" y="104" width="267" height="74" rx="14" fill="#f3eefe" stroke="#c5b3e8"/>
+      <rect x="347" y="104" width="266" height="74" rx="14" fill="#e8f4ff" stroke="#a5c5e0"/>
+      <rect x="659" y="104" width="267" height="74" rx="14" fill="#edf2f7" stroke="#c6d1de"/>
+      <rect x="34" y="193" width="267" height="74" rx="14" fill="#f3eefe" stroke="#c5b3e8"/>
+      <rect x="347" y="193" width="266" height="74" rx="14" fill="#e8f4ff" stroke="#a5c5e0"/>
+      <rect x="659" y="193" width="267" height="74" rx="14" fill="#e6f4eb" stroke="#a5cdb2"/>
+      <rect x="34" y="290" width="892" height="65" rx="14" fill="#fff1de" stroke="#dfbb82"/>
+    </g>
+    <g fill="#17263a" font-size="20" font-weight="680">
+      <text x="51" y="133">Edit description</text>
+      <text x="364" y="133">State stays Working</text>
+      <text x="676" y="133">0 alerts</text>
+      <text x="51" y="222">Edit Review state</text>
+      <text x="364" y="222">Ready for review</text>
+      <text x="676" y="222">1 alert</text>
+    </g>
+    <g fill="#3f536b" font-size="15.5">
+      <text x="51" y="155">Change the test notes</text>
+      <text x="364" y="155">Watched value stays the same</text>
+      <text x="676" y="155">Slack channel stays quiet</text>
+      <text x="51" y="244">Select the watched value</text>
+      <text x="364" y="244">Watched value changes</text>
+      <text x="676" y="244">#reporting-review-test</text>
+    </g>
+    <rect x="309" y="140" width="24" height="2" fill="#526279"/>
+    <polygon points="331,136 341,141 331,146" fill="#526279"/>
+    <rect x="621" y="140" width="24" height="2" fill="#526279"/>
+    <polygon points="643,136 653,141 643,146" fill="#526279"/>
+    <rect x="309" y="229" width="24" height="2" fill="#526279"/>
+    <polygon points="331,225 341,230 331,235" fill="#526279"/>
+    <rect x="621" y="229" width="24" height="2" fill="#526279"/>
+    <polygon points="643,225 653,230 643,235" fill="#526279"/>
+    <text x="51" y="316" fill="#5b411a" font-size="17" font-weight="700">Check the automation’s view if Slack stays quiet</text>
+    <text x="51" y="339" fill="#5b411a" font-size="16">A Working-only view drops the row as soon as the state changes.</text>
+  </g>
+</svg>

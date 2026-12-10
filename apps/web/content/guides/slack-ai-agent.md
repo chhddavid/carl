@@ -1,6 +1,6 @@
 # A Slack AI agent for work your team can review
 
-Start by tagging `@Carl` in a thread your team already understands. Ask it to separate the decision from the discussion, link the evidence, and leave anything unresolved marked unknown. That's a better first test than connecting every app and asking for a company-wide report. You can tell whether the result is right, and teammates can correct it where the work happened. Carl is a Slack AI agent. You can try the hosted version or self-host on Cloudflare. If an open source license matters to your team, read Carl's terms before choosing. The source is public and the license permits internal use but restricts competing commercial use. [Carl on GitHub](https://github.com/hirecarl/carl/blob/main/README.md) · [License terms](https://github.com/hirecarl/carl/blob/main/LICENSE)
+Start by tagging `@Carl` in a thread your team already understands. Ask it to separate the decision from the discussion, link the evidence, and leave anything unresolved marked unknown. That's a better first test than connecting every app and asking for a company-wide report. You can tell whether the result is right, and teammates can correct it where the work happened. Carl is an open source Slack AI agent. You can try the hosted version or self-host on Cloudflare. If an open source license matters to your team, read Carl's terms before choosing. The source is public and the license permits internal use but restricts competing commercial use. [Carl on GitHub](https://github.com/hirecarl/carl/blob/main/README.md) · [License terms](https://github.com/hirecarl/carl/blob/main/LICENSE)
 
 ## Choose the tool for the job
 
@@ -75,6 +75,12 @@ Start with an issue that names one visibly wrong behavior, such as a typo in the
 - [ ] Check both what the app can read and who can see what it returns. A read-only grant prevents writes but doesn't make a shared post private.
 - [ ] Name the person who reviews the handoff, owns the schedule, or merges the PR. These can be different people.
 - [ ] Compare correction time and run cost with the manual process. Add just 1 new tool, channel, or schedule when the simpler pilot passes.
+
+For a first run with a known answer, use this [Slack thread summary test](/guides/slack-thread-summary). Then compare [Slack AI alternatives](/guides/slack-ai-alternative) or follow the [self-hosted Slack AI bot setup](/guides/self-hosted-slack-ai-bot) if your team needs to run the service.
+
+If the first thread checks out, try a read-only [Linear issue digest in Slack](/guides/linear-slack-summary) before you turn on recurring delivery.
+
+If you're specifically testing Claude compatibility, use the [Claude Slack bot guide](/guides/claude-slack-bot) to distinguish a vendor app from a bot you host.
 
 ## FAQ
 

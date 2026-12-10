@@ -103,6 +103,10 @@ After the scheduled time, open the destination and check the generated reply und
 - Get the destination reviewed. Check that the team can see the channel and that all readers can see any material you intend to post.
 - Keep the old reminder until the new timer has fired once and someone has checked the actual reply. If your real goal is tracking who responded, agree on where to collect replies and who follows up. A posted reminder alone doesn't tell you who finished the handoff.
 
+If you need to report which issues moved rather than remind someone to check, test a [Linear Slack summary](/guides/linear-slack-summary). For a daily check-in, use the [async standup workflow](/guides/async-standup-in-slack). If you need structured answers rather than a message, build a [Workflow Builder form](/guides/slack-workflow-builder-form).
+
+Use [Slackbot custom responses](/guides/slackbot-custom-responses) only when a fixed phrase and a fixed answer are sufficient.
+
 ## FAQ
 
 ### Where can I see my Slack reminders?

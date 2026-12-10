@@ -94,6 +94,7 @@ The agent's coding jobs use their own queue. Create it once before the first dep
 
 The SEO guides at `/guides` and `/guides/<slug>` are bundled from [`content/guides/`](content/guides): one Markdown file per guide, its figures in `img/<slug>/`, its share card in `og/<slug>.png` and `manifest.json` (title tag, meta description, cluster, related guides, FAQ, release day 1-7). `build/guides/plugin.ts` renders the Markdown to HTML at build time, so pages need no client script.
 
+- **Figures.** SVG figures are served by the Worker at `/guides/<slug>/img/<file>` and gated by the same date. Share cards are static assets.
 - **Release schedule.** Guide day N goes live at 00:00 UTC on `GUIDES_LAUNCH_DAY` + (N - 1), set in [`app/guides/schedule.ts`](app/guides/schedule.ts). The Worker serves a guide, and lists it in the hub, footer and sitemap, only from that date; earlier, its URL returns 404. One deploy covers the whole schedule.
 - **Sync the drafts.** `pnpm --filter @carl/web guides:sync -- --from <drafts folder>` copies `<slug>.md`, `img/<slug>/*` and `manifest.json` into `content/guides/`, renders the 1200x630 share cards and keeps each guide's `updated` date unless its content changed. Without a `manifest.json` it builds one from the shortlist and the drafts' front matter. It fails if a guide still says "pre-release", "beta" or "FSL".
 - **Preview a later day locally.** Set `GUIDES_PREVIEW_DATE=2026-12-20` in `.dev.vars`. It only applies on `localhost`.

@@ -25,7 +25,7 @@ Start with a disposable private repository and an internal test channel. Put an 
 
 ### Self-hosted Carl
 
-Carl describes its public repository as open source. The current license permits internal use and restricts competing commercial use. Each version also becomes available under Apache 2.0 after 2 years. The basic Worker can reply in Slack. For coding, the documented path adds Workers Paid, a Docker-based sandbox deployment, and a private GitHub App. Carl’s guide says the Deploy button flow and running containers on Cloudflare still need a live test, so prove the entire path in your pilot before putting it in front of a team. [Carl repository][carl-repo] · [Carl license][carl-license] · [Self-hosted coding guide][carl-coding]
+Carl describes its public repository as open source. The current license permits internal use and restricts competing commercial use. Each version also becomes available under Apache 2.0 after 2 years. The basic Worker can reply in Slack. For coding, the documented path adds Workers Paid, a Docker-based sandbox deployment, and a private GitHub App. Run a complete issue-to-PR pilot in your own test repository before offering the workflow to the team. [Carl repository][carl-repo] · [Carl license][carl-license] · [Self-hosted coding guide][carl-coding]
 
 1. **Get a Slack reply first.** Create the app from Carl’s self-hosted manifest, install it, and deploy the base Worker with the Slack and model-provider secrets. Visit the Worker’s `/setup` page, apply the prefilled Slack settings, and verify the Events API URL. Invite Carl into the pilot channel and send a simple mention. A reply tests the Slack path without involving GitHub. [Carl Slack setup][carl-slack]
 2. **Compare the Worker settings before you deploy the sandbox.** `pnpm deploy:sandbox` deploys the sandbox environment under the root Worker’s name. Compare the root queue block with `env.sandbox.queues` in `apps/agent/wrangler.jsonc`. Check `env.sandbox.vars` separately for your intended provider, priced model, spend caps, and channel learning settings. Wrangler does not inherit vars and bindings from the top level, and the script’s queue check does not verify those other settings. [Carl deployment script][sandbox-script] · [Carl sandbox configuration][sandbox-config] · [Wrangler environments][wrangler-env]
@@ -102,6 +102,8 @@ Use the same inputs and assertions on both revisions. If both pass, first check 
 | The goal is to file a bug or follow PR activity, with no code change from an agent.                   | Use the GitHub Slack integration. `/github open OWNER/REPO` starts issue creation, while `/github subscribe OWNER/REPO` sets up notifications. [GitHub in Slack][github-in-slack]                                  |
 
 If you’re evaluating 2 coding workflows, give them the same small issue in an approved test repo. Compare what each reviewer receives, how much clarification is needed, and whether the evidence is enough to confirm the behavior. One reviewable PR is a better signal for this use case than a shorter time to first reply.
+
+If the report isn't actionable yet, use the [Slack bug triage template](/guides/slack-bug-triage-template). For issue creation and PR alerts alone, set up the [native Slack GitHub integration](/guides/slack-github-integration). Compare the operator-owned route with [Codex in Slack](/guides/codex-slack-integration) if both are candidates.
 
 ## FAQ
 

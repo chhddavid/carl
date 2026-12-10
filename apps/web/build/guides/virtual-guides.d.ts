@@ -18,4 +18,6 @@ declare module "virtual:carl-guides" {
   }
 
   export const guides: readonly Guide[];
+  /** SVG figures by guide slug, then file name. */
+  export const figures: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }

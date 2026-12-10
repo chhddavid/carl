@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="470" viewBox="0 0 920 470" role="img" aria-labelledby="setup-title setup-desc">
+  <title id="setup-title">Glean in Slack setup and reply audience</title>
+  <desc id="setup-desc">Set up the native Slack connector before Slack Real Time Search. Test search and posting separately. Slash-command results are private unless shared. Public Mode replies are visible to members of an allowed channel and use the Company knowledge profile.</desc>
+  <rect x="1" y="1" width="918" height="468" rx="25" fill="#f7fafb" stroke="#cbd9df" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif">
+    <text x="33" y="48" fill="#142a3b" font-size="28" font-weight="700">Install the connectors, then test both outputs</text>
+    <text x="33" y="80" fill="#51697d" font-size="16" font-weight="700" letter-spacing="1">SETUP ORDER</text>
+    <rect x="34" y="97" width="390" height="94" rx="16" fill="#eff5ff" stroke="#8aa9d0"/>
+    <rect x="496" y="97" width="390" height="94" rx="16" fill="#e6f4f4" stroke="#78aeb0"/>
+    <g fill="#17344d" font-size="20" font-weight="700">
+      <text x="54" y="134">1. Native Slack connector</text>
+      <text x="516" y="134">2. Slack Real Time Search</text>
+    </g>
+    <g fill="#37566c" font-size="16">
+      <text x="54" y="162">Engagement signals and channel features</text>
+      <text x="516" y="162">Fetches Slack messages at query time</text>
+    </g>
+    <rect x="435" y="143" width="42" height="2.5" rx="1" fill="#61768d"/>
+    <polygon points="475,136 486,144 475,152" fill="#61768d"/>
+    <path d="M 34 219 H 886" stroke="#cfdae0" stroke-width="1.5"/>
+    <text x="33" y="251" fill="#51697d" font-size="16" font-weight="700" letter-spacing="1">WHAT EACH PERSON SEES</text>
+    <rect x="34" y="269" width="390" height="158" rx="16" fill="#eff5ff" stroke="#8aa9d0"/>
+    <rect x="496" y="269" width="390" height="158" rx="16" fill="#e6f4f4" stroke="#78aeb0"/>
+    <g fill="#17344d" font-size="21" font-weight="700">
+      <text x="54" y="306">/glean search</text>
+      <text x="516" y="306">Public Mode reply</text>
+    </g>
+    <g fill="#213f55" font-size="17">
+      <text x="54" y="340">Only the requester sees the results.</text>
+      <text x="54" y="366">They can choose to share them.</text>
+      <text x="516" y="340">Channel members see the thread reply.</text>
+      <text x="516" y="366">Sources come from the configured</text>
+      <text x="516" y="392">Company knowledge profile.</text>
+    </g>
+  </g>
+</svg>
