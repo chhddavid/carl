@@ -267,11 +267,11 @@ it("saves workspace instructions from App Home and adds them to every thread's t
     '"initial_value":"Reply in British English.\\nNo emojis."',
   );
   const tooLong = await interact(
-    submission(team, admin, "home:instructions:submit", { instructions: text("a".repeat(4_001)) }),
+    submission(team, admin, "home:instructions:submit", { instructions: text("a".repeat(3_001)) }),
   );
   expect(await tooLong.json()).toMatchObject({
     response_action: "errors",
-    errors: { instructions: "Keep the instructions to 4000 characters or fewer." },
+    errors: { instructions: "Keep the instructions to 3000 characters or fewer." },
   });
 
   // An empty box removes them.

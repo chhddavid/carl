@@ -614,7 +614,7 @@ it("prefills the instructions modal and lets an empty value clear them", () => {
         type: "plain_text_input",
         action_id: HOME_INPUTS.instructions,
         multiline: true,
-        max_length: 4_000,
+        max_length: 3_000,
         initial_value: "Be brief.",
       },
     },
