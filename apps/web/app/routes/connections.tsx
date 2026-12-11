@@ -159,7 +159,7 @@ function Catalog({ data }: { readonly data: Data }) {
                     {connection
                       ? `${statusText[connection.status]}${connection.private ? " · only you" : ""}`
                       : unavailable
-                        ? "Not set up on this deployment"
+                        ? "Coming soon"
                         : auth === "bearer"
                           ? "API key"
                           : "Sign in"}
