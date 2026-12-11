@@ -1,5 +1,8 @@
-/** The most characters an admin can save as workspace instructions. */
-export const WORKSPACE_INSTRUCTIONS_LIMIT = 4_000;
+/**
+ * The most characters an admin can save as workspace instructions. Slack caps a text input's
+ * `max_length` at 3,000 and refuses the whole App Home editor above it.
+ */
+export const WORKSPACE_INSTRUCTIONS_LIMIT = 3_000;
 
 const open = "<workspace_instructions>";
 const close = "</workspace_instructions>";
