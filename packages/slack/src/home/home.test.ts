@@ -200,6 +200,8 @@ it("lists the presets that aren't connected yet with their connect commands", ()
   const text = json(view(connected).blocks);
   expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
   expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
+  expect(text).toContain("monday.com (`connect monday-com`), Airtable (`connect airtable`)");
+  expect(text).toContain("Amplitude (`connect amplitude`), Mixpanel (`connect mixpanel`).");
   // Each member connects their own personal presets, so those are offered apart.
   expect(text).toContain(
     ". Connect your own: Gmail (`connect gmail`), Google Calendar (`connect google-calendar`), Google Drive (`connect google-drive`).",
