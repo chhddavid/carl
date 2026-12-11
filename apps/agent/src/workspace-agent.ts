@@ -22,6 +22,7 @@ import {
 import type {
   DeferredStoppedCharge,
   Logger,
+  McpActor,
   McpOAuthClients,
   McpSearchRequest,
   McpSearchResult,
@@ -59,7 +60,14 @@ import {
 } from "./mcp/oauth.js";
 import { McpStore } from "./mcp/store.js";
 import { WorkspaceMcp, mcpSetupRequired } from "./mcp/workspace.js";
-import type { RouteResult, ScheduleRouteRequest, Selection } from "./mcp/workspace.js";
+import type {
+  RouteResult,
+  ScheduleRouteRequest,
+  Selection,
+  WebCommandRequest,
+  WebCommandResult,
+  WebConnections,
+} from "./mcp/workspace.js";
 import {
   draftOwner,
   draftSchedule,
@@ -316,6 +324,7 @@ export class WorkspaceAgent extends Agent<Env> {
         logger,
         chat,
         currentOrg: async () => (await mode.credentials(account)).orgId,
+        webUrl: config.CARL_MODE === "hosted" ? config.CARL_WEB_URL : undefined,
         client: new WorkspaceMcpClient(
           this.mcp,
           store,
@@ -347,6 +356,10 @@ export class WorkspaceAgent extends Agent<Env> {
         crypto: config.secretsKey === undefined ? undefined : new McpCrypto(config.secretsKey),
         memory,
         connections: (org, member, admin) => this.integrations?.homeConnections(org, member, admin),
+        connectionsUrl:
+          config.CARL_MODE === "hosted" && config.CARL_WEB_URL
+            ? `${new URL("/app/connections", config.CARL_WEB_URL).href}?team=${account}`
+            : undefined,
         presetsNotSetUp: mcpPreset.options.filter((preset) =>
           presetNotSetUp(preset, config.mcp?.oauthClients ?? {}),
         ),
@@ -400,6 +413,23 @@ export class WorkspaceAgent extends Agent<Env> {
             }
           : undefined,
       (id) => preRegisteredSignIn(state.store.get(id)?.preset, state.oauthClients),
+    );
+  }
+
+  /** The web app's Connections page. Callers check the workspace belongs to the actor's org. */
+  async mcpWebConnections(actor: McpActor): Promise<WebConnections> {
+    return (
+      (await this.integrations?.webConnections(actor)) ?? {
+        role: "ineligible",
+        connections: [],
+        notSetUp: [],
+      }
+    );
+  }
+
+  async mcpWebCommand(request: WebCommandRequest): Promise<WebCommandResult> {
+    return (
+      (await this.integrations?.webCommand(request)) ?? { kind: "message", text: mcpSetupRequired }
     );
   }
 

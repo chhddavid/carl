@@ -12,6 +12,7 @@ export const HOME_ACTIONS = Object.freeze({
   openAutoTopUp: "home:auto-top-up:open",
   /** A link button. Slack still sends the click, which needs no handling. */
   addCredits: "home:auto-top-up:credits",
+  manageConnections: "home:connections:web",
 });
 
 export const HOME_MODALS = Object.freeze({

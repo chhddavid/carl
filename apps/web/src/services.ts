@@ -14,6 +14,7 @@ import { D1SlackInstallations, importTokenKey } from "@carl/slack";
 import Stripe from "stripe";
 import { purchaseParams, serverAnalytics } from "./analytics.js";
 import { createWebAuth, webAuth } from "./auth.js";
+import type { ConnectionsBinding } from "./connections-binding.js";
 import { autoTopUpCharger, creditPayment } from "./auto-top-up.js";
 import { billingLogger, logRequestError } from "./log.js";
 
@@ -24,6 +25,8 @@ interface Bindings {
   readonly CF_WEB_ANALYTICS_TOKEN?: string;
   readonly GA4_MEASUREMENT_ID?: string;
   readonly GA4_API_SECRET?: string;
+  /** Hosted: the agent Worker's ConnectionsApi entrypoint, for the Connections page. */
+  readonly CARL_AGENT?: ConnectionsBinding;
   /** Local previews only: pretend it is this date (ISO) to see scheduled guides. */
   readonly GUIDES_PREVIEW_DATE?: string;
 }
@@ -82,6 +85,7 @@ export function webServices(env: Bindings, now: () => number) {
     installations: async () =>
       new D1SlackInstallations(env.DB, await importTokenKey(config.SLACK_TOKEN_ENCRYPTION_KEY)),
     ledger: new D1LedgerRepository(env.DB),
+    connections: env.CARL_AGENT,
   };
 }
 

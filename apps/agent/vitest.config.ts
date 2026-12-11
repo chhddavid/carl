@@ -60,6 +60,7 @@ function loopProject(mode: "hosted" | "selfhost") {
         "test/schedule-loop.test.ts",
         "test/spend-loop.test.ts",
         "test/schedule-mcp.test.ts",
+        "test/connections-api.test.ts",
       ],
     },
   });
@@ -99,6 +100,7 @@ export default defineConfig({
             "test/schedule-loop.test.ts",
             "test/spend-loop.test.ts",
             "test/schedule-mcp.test.ts",
+            "test/connections-api.test.ts",
             "test/wrangler-config.test.ts",
           ],
         },

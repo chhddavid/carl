@@ -1046,6 +1046,49 @@ it("lists usable connections without server text, whether or not a request names
   expect((await stub.mcpTools({ actor: member, text: "find notes" })).catalog).toEqual([]);
 });
 
+it("connects from the web app with Slack's rules and sends the summary by DM", async () => {
+  fakeTavily();
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_WEB");
+  const connect = { kind: "connect" as const, target: "tavily", private: false };
+  await expect(stub.mcpWebCommand({ actor: member, action: connect })).resolves.toEqual({
+    kind: "message",
+    text: expect.stringContaining("admin") as unknown,
+  });
+  // Only connect, reconnect and disconnect are offered on the web.
+  await expect(
+    stub.mcpWebCommand({ actor: admin, action: { kind: "connections" } }),
+  ).resolves.toEqual({ kind: "message", text: "That change isn't available here." });
+
+  const started = await stub.mcpWebCommand({ actor: admin, action: connect });
+  if (started.kind !== "redirect") throw new Error("Expected a setup link");
+  expect(started.url).toContain("/mcp/connect/");
+  // Nothing is posted in Slack until the connection works.
+  expect(messages.filter(({ method }) => method.startsWith("chat."))).toEqual([]);
+  expect((await submit(started.url)).status).toBe(200);
+  const summary = messages.find(({ text }) => text.includes("is connected"));
+  expect(summary).toMatchObject({ channel: "D_MCP", thread: "" });
+  expect(messages.some(({ channel }) => channel === "web")).toBe(false);
+
+  const listed = await stub.mcpWebConnections(member);
+  expect(listed.role).toBe("member");
+  expect(listed.connections).toEqual([
+    expect.objectContaining({
+      name: "Tavily",
+      preset: "tavily",
+      host: "mcp.tavily.com",
+      status: "active",
+      private: false,
+    }),
+  ]);
+  const id = listed.connections[0]?.id ?? "";
+  await expect(
+    stub.mcpWebCommand({ actor: member, action: { kind: "disconnect", id } }),
+  ).resolves.toMatchObject({ kind: "message" });
+  expect((await stub.mcpWebConnections(admin)).connections).toHaveLength(1);
+  await stub.mcpWebCommand({ actor: admin, action: { kind: "disconnect", id } });
+  expect((await stub.mcpWebConnections(admin)).connections).toEqual([]);
+});
+
 it("connects the Notion preset with OAuth and runs only its curated reads unattended", async () => {
   const notionUrl = "https://mcp.notion.com/mcp";
   const read: JSONSchema7 = { type: "object", properties: { query: { type: "string" } } };

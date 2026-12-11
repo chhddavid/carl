@@ -54,6 +54,13 @@ if (overrides.name) config.name = overrides.name;
 target.vars = { ...target.vars, ...overrides.vars };
 // Hosted Google Analytics for the web Worker only, from the deploy environment. Never committed,
 // so self-hosted copies send nothing to Google.
+// The Connections page calls the agent Worker's ConnectionsApi over a service binding. It is on
+// only when hosted.json names the deployed agent Worker, so a deploy never binds a missing one.
+if (app === "web" && overrides.agentService) {
+  config.services = [
+    { binding: "CARL_AGENT", service: overrides.agentService, entrypoint: "ConnectionsApi" },
+  ];
+}
 if (app === "web" && process.env.GA4_MEASUREMENT_ID) {
   target.vars.GA4_MEASUREMENT_ID = process.env.GA4_MEASUREMENT_ID;
 }

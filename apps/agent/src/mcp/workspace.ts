@@ -24,6 +24,7 @@ import type {
   McpActor,
   McpCatalogEntry,
   McpOAuthClients,
+  McpPreset,
   McpSearchRequest,
   McpSearchResult,
   McpToolRequest,
@@ -48,7 +49,13 @@ import {
 } from "./browser.js";
 import { argumentProblem, refused } from "./client.js";
 import type { WorkspaceMcpClient } from "./client.js";
-import { commandRequest, customConnectionName, escapeSlack, slackToolName } from "./commands.js";
+import {
+  commandRequest,
+  connectionCommand,
+  customConnectionName,
+  escapeSlack,
+  slackToolName,
+} from "./commands.js";
 import { linkTtlMs } from "./crypto.js";
 import type { McpCrypto } from "./crypto.js";
 import { mcpCallbackState } from "./oauth.js";
@@ -62,6 +69,41 @@ type ConnectAction = Extract<Command["action"], { kind: "connect" }>;
 interface CommandReply {
   readonly text: string;
   readonly acknowledgment?: string;
+  /** The setup link, when the reply carries one. */
+  readonly url?: string;
+}
+
+/**
+ * The origin channel and thread of a connection started from the web app. Carl then sends its
+ * summary by DM and returns the browser to the web app's Connections page.
+ */
+const webOrigin = "web";
+
+const webCommandRequest = z.object({
+  actor: mcpActor,
+  action: connectionCommand.refine(
+    ({ kind }) => kind === "connect" || kind === "reconnect" || kind === "disconnect",
+    "The web app can only connect, reconnect or disconnect.",
+  ),
+});
+export type WebCommandRequest = z.input<typeof webCommandRequest>;
+export type WebCommandResult =
+  | { readonly kind: "redirect"; readonly url: string }
+  | { readonly kind: "message"; readonly text: string };
+
+interface WebConnection {
+  readonly id: string;
+  readonly name: string;
+  readonly preset: McpConnection["preset"];
+  readonly host: string;
+  readonly status: McpConnection["status"];
+  readonly private: boolean;
+}
+export interface WebConnections {
+  readonly role: MemberRole;
+  readonly connections: readonly WebConnection[];
+  /** Presets this deployment can't sign in to, because their vendor's OAuth app isn't set. */
+  readonly notSetUp: readonly McpPreset[];
 }
 interface TaskRole {
   readonly expires: number;
@@ -122,6 +164,8 @@ interface Services {
   readonly chat: ChatPlatform;
   readonly logger: Logger;
   readonly currentOrg: () => Promise<OrgId | undefined>;
+  /** CARL_WEB_URL: where a connection started from the web app returns the browser. */
+  readonly webUrl?: string | undefined;
 }
 
 /** A log-safe failure label: the error class, never its message. */
@@ -208,6 +252,61 @@ export class WorkspaceMcp {
         }
         return admin ? [{ name: "Private connection", status }] : [];
       });
+  }
+
+  /**
+   * For the web app's Connections page: this org's workspace connections and the actor's own
+   * private ones. Nothing for someone who isn't a full member of the Slack workspace.
+   */
+  async webConnections(raw: McpActor): Promise<WebConnections> {
+    const actor = mcpActor.parse(raw);
+    const notSetUp = mcpPreset.options.filter((preset) =>
+      presetNotSetUp(preset, this.services.oauthClients),
+    );
+    if (!(await this.orgMatches(actor.orgId)))
+      return { role: "ineligible", connections: [], notSetUp };
+    const role = await this.role(actor);
+    if (role === "ineligible") return { role, connections: [], notSetUp };
+    const connections = this.visible(actor).map((row) => ({
+      id: row.id,
+      name: row.name,
+      preset: row.preset,
+      host: new URL(row.url).host,
+      status: row.status,
+      private: row.visibility === "private",
+    }));
+    return { role, connections, notSetUp };
+  }
+
+  /** Connect, reconnect or disconnect from the web app, with the same rules as in Slack. */
+  async webCommand(raw: WebCommandRequest): Promise<WebCommandResult> {
+    const parsed = webCommandRequest.safeParse(raw);
+    if (!parsed.success) return { kind: "message", text: "That change isn't available here." };
+    const { actor, action } = parsed.data;
+    const reply = await this.executeCommand({
+      action,
+      actor,
+      channelId: webOrigin,
+      threadTs: webOrigin,
+    });
+    return reply.url ? { kind: "redirect", url: reply.url } : { kind: "message", text: reply.text };
+  }
+
+  /** The web app's Connections page with an outcome, for connections started there. */
+  private toWeb(row: McpConnection, outcome: "connected" | "failed") {
+    const { webUrl } = this.services;
+    if (row.origin_channel !== webOrigin || !webUrl) return undefined;
+    const url = new URL("/app/connections", webUrl);
+    url.searchParams.set("team", row.workspace_id);
+    url.searchParams.set(outcome, row.id);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: url.href,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+      },
+    });
   }
 
   private withConnection<Result>(id: string, job: () => Promise<Result>) {
@@ -550,6 +649,7 @@ export class WorkspaceMcp {
     this.store.issueLink(row.id, nonce);
     const url = new URL(`/mcp/connect/${token}`, this.services.baseUrl).href;
     return {
+      url,
       text: `<${url}|Connect ${escapeSlack(row.name).replaceAll("|", " ")}> in the browser. This link expires in 15 minutes.`,
       acknowledgment: "I sent you a setup link in a direct message.",
     };
@@ -939,7 +1039,7 @@ export class WorkspaceMcp {
       auth ? "authorization_failed" : "connect_failed",
     );
     this.services.logger.warn("mcp.connect.failed", { connectionId: row.id, auth, reason });
-    return failedPage();
+    return this.toWeb(row, "failed") ?? failedPage();
   }
 
   private async connected(row: McpConnection, authorized = false) {
@@ -954,7 +1054,10 @@ export class WorkspaceMcp {
       threadTs: row.origin_thread_ts,
     };
     try {
-      if (row.visibility === "private")
+      // Started from the web app: no thread to post in, so the person who connected gets a DM.
+      if (row.origin_channel === webOrigin)
+        await this.services.chat.postPrivateMessage?.(ref, row.owner_member_id, summary, "");
+      else if (row.visibility === "private")
         await replyPrivately(
           this.services.chat,
           ref,
@@ -966,6 +1069,6 @@ export class WorkspaceMcp {
     } catch {
       this.services.logger.warn("mcp.discovery.reply_failed", { connectionId: row.id });
     }
-    return connectedPage();
+    return this.toWeb(row, "connected") ?? connectedPage();
   }
 }

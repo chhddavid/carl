@@ -20,5 +20,6 @@ export default [
   layout("routes/app-layout.tsx", [
     route("app", "routes/dashboard.tsx"),
     route("app/usage", "routes/usage.tsx"),
+    route("app/connections", "routes/connections.tsx"),
   ]),
 ] satisfies RouteConfig;

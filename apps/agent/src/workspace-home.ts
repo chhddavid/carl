@@ -77,6 +77,8 @@ interface HomeServices {
   /** Presets whose vendor's pre-registered OAuth client isn't set on this deployment. */
   readonly presetsNotSetUp: readonly McpPreset[];
   readonly github: boolean;
+  /** Hosted only: the web app's Connections page for this workspace. */
+  readonly connectionsUrl?: string | undefined;
   readonly currentOrg: () => Promise<OrgId | undefined>;
   /** Hosted only: the workspace's own-key switch. */
   readonly access?: HostedAccess | undefined;
@@ -223,6 +225,7 @@ export class WorkspaceHome {
         mcp: connections(org, member, isAdmin),
         notSetUp: this.services.presetsNotSetUp,
         github,
+        ...(this.services.connectionsUrl ? { webUrl: this.services.connectionsUrl } : {}),
       },
       spend,
       memory: memory.listAll(org, MAX_HOME_FACTS),

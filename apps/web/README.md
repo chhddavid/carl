@@ -77,6 +77,8 @@ pnpm deploy:hosted web
 pnpm deploy:hosted agent
 ```
 
+Set `web.agentService` to the deployed agent Worker's name to turn on the Connections page at `/app/connections`: the web Worker then calls the agent's `ConnectionsApi` entrypoint over a service binding. Without it, the page tells people to connect from Slack.
+
 Each command writes `wrangler.hosted.jsonc` next to the app's config, applies pending D1 migrations, then uploads and deploys a new version. Add `--dry-run` to check the bindings without deploying. Set secrets with `wrangler secret put` against the hosted Worker name.
 
 The agent's coding jobs use their own queue. Create it once before the first deploy that includes it: `npx wrangler queues create carl-hosted-coding-jobs && npx wrangler queues create carl-hosted-coding-jobs-dlq`.

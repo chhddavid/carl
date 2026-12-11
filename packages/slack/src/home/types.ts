@@ -44,6 +44,8 @@ export interface ConnectionsHome {
   /** Presets whose vendor needs a pre-registered OAuth client this deployment hasn't set. */
   readonly notSetUp?: readonly McpPreset[];
   readonly github: boolean;
+  /** Hosted only: the web app's Connections page. */
+  readonly webUrl?: string | undefined;
 }
 
 export type BudgetView =

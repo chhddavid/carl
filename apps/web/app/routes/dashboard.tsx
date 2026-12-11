@@ -168,6 +168,25 @@ function SetupChecklist({
 
 type ActiveOrg = NonNullable<Route.ComponentProps["loaderData"]["active"]>;
 
+/** After Slack: the services Carl can work in, one click each, as in Slack's `@Carl connect`. */
+function ConnectTools({ workspaces }: Pick<ActiveOrg, "workspaces">) {
+  if (!workspaces.length) return null;
+  return (
+    <section className="card" aria-labelledby="tools-title">
+      <div className="card-head">
+        <h2 id="tools-title">Connect your tools</h2>
+        <a className="btn ghost" href="/app/connections">
+          Browse connections
+        </a>
+      </div>
+      <p className="fine">
+        Connect Linear, web search or any MCP server. Carl reads from them when your team asks, and
+        asks before changing anything.
+      </p>
+    </section>
+  );
+}
+
 function Plan({
   plan,
   planAvailable,
@@ -542,6 +561,7 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
       {active ? (
         <>
           <SetupChecklist {...active} />
+          <ConnectTools workspaces={active.workspaces} />
           <Plan
             plan={active.plan}
             planAvailable={active.planAvailable}

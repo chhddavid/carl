@@ -98,13 +98,13 @@ it("starts with the unchanged intro and lists every settings section for admins"
     "button",
   ]);
   const text = json(blocks);
-  // Auto top-up is hosted only, so a self-hosted view has none of its actions,
+  // Auto top-up, the own-key switch and the web Connections link are hosted only,
   // and the channel picker appears only when channel learning is on.
   for (const id of Object.values(HOME_ACTIONS)) {
-    // Auto top-up and the own-key switch are hosted only.
     if (
       id.startsWith("home:auto-top-up:") ||
       id.startsWith("home:ai-mode:") ||
+      id === HOME_ACTIONS.manageConnections ||
       id === HOME_ACTIONS.learningChannels
     ) {
       expect(text).not.toContain(id);
@@ -720,4 +720,15 @@ it("opens the add-key step with a provider choice when someone picks their own k
   expect(readKeyModalMetadata("|own")).toEqual({ provider: undefined, switchToOwn: true });
   expect(readKeyModalMetadata("google")).toEqual({ provider: "google", switchToOwn: false });
   expect(readKeyModalMetadata("openai|own")).toEqual({ provider: "openai", switchToOwn: true });
+});
+
+it("links to the web app's Connections page only when there is one", () => {
+  const webUrl = "https://carl.example.test/app/connections?team=T1";
+  const linked = view(state({ connections: { mcp: [], github: false, webUrl } })).blocks;
+  expect(json(linked)).toContain(HOME_ACTIONS.manageConnections);
+  expect(json(linked)).toContain(webUrl);
+  expect(json(view(state()).blocks)).not.toContain(HOME_ACTIONS.manageConnections);
+  expect(
+    json(view(state({ connections: { mcp: undefined, github: false, webUrl } })).blocks),
+  ).not.toContain(HOME_ACTIONS.manageConnections);
 });

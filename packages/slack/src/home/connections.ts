@@ -1,6 +1,7 @@
 import { mcpPreset, mcpPresets } from "@carl/core";
 import { escapeSlack } from "../escape.js";
-import { context, divider, header, section } from "./blocks.js";
+import { actions, button, context, divider, header, section } from "./blocks.js";
+import { HOME_ACTIONS } from "./ids.js";
 import type { McpPreset } from "@carl/core";
 import type { ConnectionsHome } from "./types.js";
 import type { HomeSection } from "./view.js";
@@ -30,7 +31,12 @@ function presetHint(
   );
 }
 
-export function connectionsSection({ mcp, notSetUp, github }: ConnectionsHome): HomeSection {
+export function connectionsSection({
+  mcp,
+  notSetUp,
+  github,
+  webUrl,
+}: ConnectionsHome): HomeSection {
   let mcpText = "*MCP:* not set up on this deployment.";
   if (mcp?.length === 0) mcpText = "*MCP:* no connections yet.";
   else if (mcp) {
@@ -45,6 +51,9 @@ export function connectionsSection({ mcp, notSetUp, github }: ConnectionsHome): 
     header("Connections"),
     section(mcpText),
     section(`*GitHub:* ${github ? "configured" : "not configured"}`),
+    ...(mcp && webUrl
+      ? [actions({ ...button("Manage in browser", HOME_ACTIONS.manageConnections), url: webUrl })]
+      : []),
     context(
       "Manage MCP connections with `@Carl connect` and `@Carl connections`." +
         (mcp ? presetHint(mcp, notSetUp ?? []) : ""),
