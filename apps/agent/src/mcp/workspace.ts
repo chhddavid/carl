@@ -24,6 +24,7 @@ import type {
   McpActor,
   McpCatalogEntry,
   McpOAuthClients,
+  McpPreset,
   McpSearchRequest,
   McpSearchResult,
   McpToolRequest,
@@ -101,6 +102,8 @@ interface WebConnection {
 export interface WebConnections {
   readonly role: MemberRole;
   readonly connections: readonly WebConnection[];
+  /** Presets this deployment can't sign in to, because their vendor's OAuth app isn't set. */
+  readonly notSetUp: readonly McpPreset[];
 }
 interface TaskRole {
   readonly expires: number;
@@ -257,9 +260,13 @@ export class WorkspaceMcp {
    */
   async webConnections(raw: McpActor): Promise<WebConnections> {
     const actor = mcpActor.parse(raw);
-    if (!(await this.orgMatches(actor.orgId))) return { role: "ineligible", connections: [] };
+    const notSetUp = mcpPreset.options.filter((preset) =>
+      presetNotSetUp(preset, this.services.oauthClients),
+    );
+    if (!(await this.orgMatches(actor.orgId)))
+      return { role: "ineligible", connections: [], notSetUp };
     const role = await this.role(actor);
-    if (role === "ineligible") return { role, connections: [] };
+    if (role === "ineligible") return { role, connections: [], notSetUp };
     const connections = this.visible(actor).map((row) => ({
       id: row.id,
       name: row.name,
@@ -268,7 +275,7 @@ export class WorkspaceMcp {
       status: row.status,
       private: row.visibility === "private",
     }));
-    return { role, connections };
+    return { role, connections, notSetUp };
   }
 
   /** Connect, reconnect or disconnect from the web app, with the same rules as in Slack. */

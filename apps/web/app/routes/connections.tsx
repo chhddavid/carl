@@ -17,6 +17,11 @@ const logos: Partial<Record<string, string>> = {
   posthog: "/assets/logos/posthog.svg",
   granola: "/assets/logos/granola.png",
   intercom: "/assets/logos/intercom.svg",
+  hubspot: "/assets/logos/hubspot.svg",
+  asana: "/assets/logos/asana.svg",
+  gmail: "/assets/logos/gmail.svg",
+  "google-calendar": "/assets/logos/google-calendar.svg",
+  "google-drive": "/assets/logos/google-drive.svg",
 };
 
 const statusText = {
@@ -106,10 +111,13 @@ function ConnectForm({
   team,
   target,
   name,
+  personal = false,
 }: {
   readonly team: string;
   readonly target: string;
   readonly name: string;
+  /** Personal data such as mail: always private, so there's no choice to offer. */
+  readonly personal?: boolean;
 }) {
   return (
     <form method="post" className="connect-form">
@@ -118,24 +126,29 @@ function ConnectForm({
       <button className="btn accent" type="submit" name="intent" value="connect">
         Connect<span className="sr-only"> {name}</span>
       </button>
-      <label className="fine private-toggle">
-        <input type="checkbox" name="private" />
-        Only me
-      </label>
+      {personal ? (
+        <span className="fine">Only you</span>
+      ) : (
+        <label className="fine private-toggle">
+          <input type="checkbox" name="private" />
+          Only me
+        </label>
+      )}
     </form>
   );
 }
 
 function Catalog({ data }: { readonly data: Data }) {
-  const { presets, connections, role, team } = data;
+  const { presets, connections, notSetUp, role, team } = data;
   if (!team) return null;
   const admin = role === "admin";
   const custom = connections.filter((row) => row.preset === null);
   return (
     <>
       <ul className="services" aria-label="Services">
-        {presets.map(({ preset, name, capabilities, auth }) => {
+        {presets.map(({ preset, name, capabilities, auth, private: personal }) => {
           const connection = connections.find((row) => row.preset === preset);
+          const unavailable = !connection && notSetUp.includes(preset);
           return (
             <li key={preset} className="service">
               <div className="service-head">
@@ -145,9 +158,11 @@ function Catalog({ data }: { readonly data: Data }) {
                   <p className="fine">
                     {connection
                       ? `${statusText[connection.status]}${connection.private ? " · only you" : ""}`
-                      : auth === "bearer"
-                        ? "API key"
-                        : "Sign in"}
+                      : unavailable
+                        ? "Not set up on this deployment"
+                        : auth === "bearer"
+                          ? "API key"
+                          : "Sign in"}
                   </p>
                 </div>
               </div>
@@ -155,7 +170,10 @@ function Catalog({ data }: { readonly data: Data }) {
               {connection ? (
                 <ConnectionButtons team={team} connection={connection} admin={admin} />
               ) : (
-                admin && <ConnectForm team={team} target={preset} name={name} />
+                admin &&
+                !unavailable && (
+                  <ConnectForm team={team} target={preset} name={name} personal={personal} />
+                )
               )}
             </li>
           );

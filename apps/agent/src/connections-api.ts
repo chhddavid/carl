@@ -9,7 +9,7 @@ import { modeServices } from "./wiring/mode.js";
 const caller = z.object({ workspaceId, memberId, orgId });
 type Caller = z.input<typeof caller>;
 
-const notInstalled: WebConnections = { role: "ineligible", connections: [] };
+const notInstalled: WebConnections = { role: "ineligible", connections: [], notSetUp: [] };
 
 /**
  * Hosted only: the web app's Connections page, over a service binding. The web app has already

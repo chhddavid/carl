@@ -103,19 +103,27 @@ const hosted = it.runIf(Boolean(env.DB));
 
 it.runIf(!env.DB)("is off for self-hosted Carl, which has no web app", async () => {
   const caller = { workspaceId: "T_SELF", memberId: installer, orgId: "self" };
-  await expect(api().list(caller)).resolves.toEqual({ role: "ineligible", connections: [] });
+  await expect(api().list(caller)).resolves.toEqual({
+    role: "ineligible",
+    connections: [],
+    notSetUp: [],
+  });
 });
 
 hosted("serves only the workspace's own organization", async () => {
   const { team } = await install("other");
   const caller = { workspaceId: team, memberId: installer, orgId: "someone-else" };
-  await expect(api().list(caller)).resolves.toEqual({ role: "ineligible", connections: [] });
+  await expect(api().list(caller)).resolves.toEqual({
+    role: "ineligible",
+    connections: [],
+    notSetUp: [],
+  });
   await expect(
     api().run({ ...caller, action: { kind: "connect", target: "tavily", private: false } }),
   ).resolves.toEqual({ kind: "message", text: "Carl isn't installed in that Slack workspace." });
   await expect(
     api().list({ workspaceId: "T_WEB_MISSING", memberId: installer, orgId: "web-other" }),
-  ).resolves.toEqual({ role: "ineligible", connections: [] });
+  ).resolves.toEqual({ role: "ineligible", connections: [], notSetUp: [] });
 });
 
 hosted(
@@ -123,7 +131,12 @@ hosted(
   async () => {
     const { team, org } = await install("connect");
     const caller = { workspaceId: team, memberId: installer, orgId: org };
-    await expect(api().list(caller)).resolves.toEqual({ role: "admin", connections: [] });
+    await expect(api().list(caller)).resolves.toEqual({
+      role: "admin",
+      connections: [],
+      // No vendor OAuth apps are set in tests, so the presets that need one can't connect.
+      notSetUp: ["hubspot", "asana", "gmail", "google-calendar", "google-drive"],
+    });
     const started = await api().run({
       ...caller,
       action: { kind: "connect", target: "tavily", private: false },

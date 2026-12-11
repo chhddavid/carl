@@ -1,5 +1,5 @@
 import { connectionId, memberId, mcpPreset, mcpPresets, workspaceId } from "@carl/core";
-import type { MemberId } from "@carl/core";
+import type { McpPreset, MemberId } from "@carl/core";
 import { account } from "@carl/db";
 import { and, eq } from "drizzle-orm";
 import { redirect } from "react-router";
@@ -59,6 +59,7 @@ const presetCatalog = mcpPreset.options.map((preset) => ({
   name: mcpPresets[preset].name,
   capabilities: mcpPresets[preset].capabilities,
   auth: mcpPresets[preset].auth,
+  private: mcpPresets[preset].private ?? false,
 }));
 
 export async function connectionsPage(request: Request, services: Services) {
@@ -76,6 +77,7 @@ export async function connectionsPage(request: Request, services: Services) {
     presets: presetCatalog,
   };
   const none: { readonly connected?: string; readonly failed?: string } = {};
+  const allSetUp: readonly McpPreset[] = [];
   const binding = services.connections;
   if (!binding || !chosen || !member) {
     return {
@@ -84,6 +86,7 @@ export async function connectionsPage(request: Request, services: Services) {
       available: Boolean(binding),
       role: "ineligible" as const,
       connections: [],
+      notSetUp: allSetUp,
     };
   }
   const listed = await binding.list({ workspaceId: chosen.teamId, memberId: member, orgId: org });
@@ -93,6 +96,7 @@ export async function connectionsPage(request: Request, services: Services) {
     available: true,
     role: listed.role,
     connections: listed.connections,
+    notSetUp: listed.notSetUp,
     connected: listed.connections.some((row) => row.id === connected && row.status === "active")
       ? named(connected)
       : undefined,

@@ -21,6 +21,8 @@ export interface ConnectionsBinding {
       readonly status: Status;
       readonly private: boolean;
     }[];
+    /** Presets this deployment can't sign in to, because their vendor's OAuth app isn't set. */
+    readonly notSetUp: readonly McpPreset[];
   }>;
   run(
     request: Caller & { readonly action: Action },

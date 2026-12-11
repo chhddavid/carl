@@ -1521,6 +1521,7 @@ it("lists and starts connections for the signed-in Slack member through the agen
         private: false,
       },
     ],
+    notSetUp: ["gmail"],
   });
   const run = vi
     .fn<ConnectionsBinding["run"]>()
@@ -1538,8 +1539,16 @@ it("lists and starts connections for the signed-in Slack member through the agen
 
   const shown = await page(owner.cookie, "?team=TCONNECT&connected=c_aaaaaaaa");
   if (shown instanceof Response) throw new Error("Expected connections data");
-  expect(shown).toMatchObject({ team: "TCONNECT", role: "admin", connected: "Linear" });
+  expect(shown).toMatchObject({
+    team: "TCONNECT",
+    role: "admin",
+    connected: "Linear",
+    notSetUp: ["gmail"],
+  });
   expect(shown.presets.map(({ preset }) => preset)).toContain("linear");
+  // Personal data presets connect privately only, so the page offers no "Only me" choice.
+  expect(shown.presets.find(({ preset }) => preset === "gmail")?.private).toBe(true);
+  expect(shown.presets.find(({ preset }) => preset === "linear")?.private).toBe(false);
   expect(list).toHaveBeenCalledWith({
     workspaceId: "TCONNECT",
     memberId: "UWebConnect",

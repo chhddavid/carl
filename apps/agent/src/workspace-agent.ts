@@ -419,7 +419,11 @@ export class WorkspaceAgent extends Agent<Env> {
   /** The web app's Connections page. Callers check the workspace belongs to the actor's org. */
   async mcpWebConnections(actor: McpActor): Promise<WebConnections> {
     return (
-      (await this.integrations?.webConnections(actor)) ?? { role: "ineligible", connections: [] }
+      (await this.integrations?.webConnections(actor)) ?? {
+        role: "ineligible",
+        connections: [],
+        notSetUp: [],
+      }
     );
   }
 
