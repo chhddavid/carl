@@ -49,6 +49,19 @@ const staleRow = z.object({ connection_id: connectionId });
 const columnRow = z.object({ name: z.string() });
 
 const valueRow = z.object({ sealed: z.string() });
+const schemaRow = z.object({ sql: z.string() });
+
+/** A private connection's name is unique per owner; see `migrateNames`. */
+const connectionsTable = `CREATE TABLE IF NOT EXISTS mcp_connections (
+  id TEXT PRIMARY KEY NOT NULL, workspace_id TEXT NOT NULL, org_id TEXT,
+  name TEXT NOT NULL COLLATE NOCASE, preset TEXT, url TEXT NOT NULL, auth TEXT NOT NULL,
+  visibility TEXT NOT NULL, owner_member_id TEXT NOT NULL, status TEXT NOT NULL,
+  sdk_server_id TEXT NOT NULL UNIQUE, origin_channel TEXT NOT NULL, origin_thread_ts TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_error_code TEXT,
+  link_nonce TEXT, oauth_state TEXT, oauth_expires INTEGER
+)`;
+/** Tables whose rows reference a connection. */
+const dependents = ["mcp_credentials", "mcp_tools", "mcp_tool_policy"] as const;
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 const encoder = new TextEncoder();
 
@@ -74,14 +87,7 @@ export class McpStore {
   constructor(private readonly storage: DurableObjectStorage) {
     const { sql } = storage;
     this.sql = sql;
-    sql.exec(`CREATE TABLE IF NOT EXISTS mcp_connections (
-      id TEXT PRIMARY KEY NOT NULL, workspace_id TEXT NOT NULL, org_id TEXT,
-      name TEXT NOT NULL UNIQUE COLLATE NOCASE, preset TEXT, url TEXT NOT NULL, auth TEXT NOT NULL,
-      visibility TEXT NOT NULL, owner_member_id TEXT NOT NULL, status TEXT NOT NULL,
-      sdk_server_id TEXT NOT NULL UNIQUE, origin_channel TEXT NOT NULL, origin_thread_ts TEXT NOT NULL,
-      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_error_code TEXT,
-      link_nonce TEXT, oauth_state TEXT, oauth_expires INTEGER
-    )`);
+    sql.exec(connectionsTable);
     sql.exec(`CREATE TABLE IF NOT EXISTS mcp_credentials (
       connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
       kind TEXT NOT NULL, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -107,6 +113,7 @@ export class McpStore {
       .parse(sql.exec("PRAGMA table_info(mcp_tool_policy)").toArray());
     if (!policyColumns.some(({ name }) => name === "access"))
       sql.exec("ALTER TABLE mcp_tool_policy ADD COLUMN access TEXT NOT NULL DEFAULT 'allow'");
+    this.migrateNames();
     // FTS5 is supported in Durable Object SQLite. `search` weights name words highest.
     sql.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS mcp_tool_search USING fts5(
       connection_id UNINDEXED, name UNINDEXED, words_name, words_description, words_params,
@@ -128,6 +135,37 @@ export class McpStore {
         for (const row of rows) this.index(row.connection_id, row);
       });
     }
+  }
+
+  /**
+   * Names were unique per workspace, so only one member could connect a personal preset such as
+   * Gmail. A private name is now unique per owner. SQLite can't drop a column's UNIQUE, so a
+   * Durable Object with the old table gets it rebuilt, with every row and its dependents kept.
+   */
+  private migrateNames() {
+    const { sql } = this;
+    const table = schemaRow.parse(
+      sql
+        .exec("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mcp_connections'")
+        .one(),
+    );
+    if (/name TEXT NOT NULL UNIQUE/i.test(table.sql)) {
+      // Dropping the old table deletes its dependents' rows (ON DELETE CASCADE): copy them first.
+      const tables = ["mcp_connections", ...dependents];
+      this.storage.transactionSync(() => {
+        for (const name of tables)
+          sql.exec(`CREATE TABLE carl_migrate_${name} AS SELECT * FROM ${name}`);
+        sql.exec("DROP TABLE mcp_connections");
+        sql.exec(connectionsTable);
+        for (const name of tables) {
+          sql.exec(`DELETE FROM ${name}`);
+          sql.exec(`INSERT INTO ${name} SELECT * FROM carl_migrate_${name}`);
+          sql.exec(`DROP TABLE carl_migrate_${name}`);
+        }
+      });
+    }
+    sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS mcp_connections_name ON mcp_connections
+      (name COLLATE NOCASE, (CASE visibility WHEN 'private' THEN owner_member_id ELSE '' END))`);
   }
 
   private index(id: string, tool: Pick<McpToolRow, "name" | "description" | "input_schema">) {

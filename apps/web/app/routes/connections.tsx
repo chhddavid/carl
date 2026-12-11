@@ -150,7 +150,7 @@ function Catalog({ data }: { readonly data: Data }) {
   return (
     <>
       <ul className="services" aria-label="Services">
-        {presets.map(({ preset, name, capabilities, auth, private: personal }) => {
+        {presets.map(({ preset, name, capabilities, auth, private: personal, connectable }) => {
           const connection = connections.find((row) => row.preset === preset);
           const unavailable = !connection && notSetUp.includes(preset);
           return (
@@ -174,8 +174,7 @@ function Catalog({ data }: { readonly data: Data }) {
               {connection ? (
                 <ConnectionButtons team={team} connection={connection} admin={admin} />
               ) : (
-                admin &&
-                !unavailable && (
+                connectable && (
                   <ConnectForm team={team} target={preset} name={name} personal={personal} />
                 )
               )}
@@ -243,6 +242,7 @@ export default function Connections({ loaderData, actionData }: Route.ComponentP
     }
   }, [searchParams, setSearchParams]);
   const notice = actionData && "notice" in actionData ? actionData.notice : undefined;
+  const personal = data.presets.filter((preset) => preset.connectable).map(({ name }) => name);
   return (
     <>
       <title>Connections | Carl</title>
@@ -303,8 +303,9 @@ export default function Connections({ loaderData, actionData }: Route.ComponentP
         <>
           {data.role !== "admin" && (
             <p className="alert" role="status">
-              Only Slack workspace admins and owners can add connections. Ask one to connect a
-              service.
+              Only Slack workspace admins and owners can add connections for the whole workspace.
+              Ask one to connect a service.
+              {personal.length > 0 && ` You can connect your own ${personal.join(", ")}.`}
             </p>
           )}
           <Catalog data={data} />

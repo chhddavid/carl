@@ -349,6 +349,21 @@ it("reads each vendor's pre-registered OAuth client only when both variables are
       MCP_ASANA_CLIENT_SECRET: " ",
     }).mcp?.oauthClients,
   ).toEqual({ google: { clientId: "fixture-google-id", clientSecret: "fixture-google-secret" } });
+  expect(
+    parseAgentEnv({
+      ...mcp,
+      MCP_GOOGLE_CLIENT_ID: "fixture-google-id",
+      MCP_GOOGLE_CLIENT_SECRET: "fixture-google-secret",
+      MCP_GOOGLE_WORKSPACES: " T0FIXTURE1, T0FIXTURE2 ",
+      MCP_ASANA_WORKSPACES: "T0FIXTURE1",
+    }).mcp?.oauthClients,
+  ).toEqual({
+    google: {
+      clientId: "fixture-google-id",
+      clientSecret: "fixture-google-secret",
+      workspaces: ["T0FIXTURE1", "T0FIXTURE2"],
+    },
+  });
 });
 
 it("exposes the agent origin on its own, without the MCP key", () => {

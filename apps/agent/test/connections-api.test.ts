@@ -163,3 +163,23 @@ hosted(
     expect(posted.some(({ channel }) => channel === "web")).toBe(false);
   },
 );
+
+hosted(
+  "lets a member connect a personal preset from the web, but not a workspace one",
+  async () => {
+    const { team, org } = await install("member");
+    const caller = { workspaceId: team, memberId: memberId.parse("U_WEB_MEMBER"), orgId: org };
+    await expect(api().list(caller)).resolves.toMatchObject({ role: "member", connections: [] });
+    const connect = (target: string) =>
+      api().run({ ...caller, action: { kind: "connect", target, private: false } });
+    await expect(connect("tavily")).resolves.toEqual({
+      kind: "message",
+      text: "Only a Slack workspace admin or owner can do that.",
+    });
+    // Past the admin check: only the missing Google OAuth app stops a member's own Gmail here.
+    await expect(connect("gmail")).resolves.toMatchObject({
+      kind: "message",
+      text: expect.stringContaining("Gmail isn't set up on this deployment") as unknown,
+    });
+  },
+);

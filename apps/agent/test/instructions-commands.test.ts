@@ -69,8 +69,8 @@ it("refuses members and over-long text without saving", async () => {
   expect(await instructionsCommand(message("instructions set Be rude.", member), deps)).toBe(
     "Only workspace admins and owners can change the workspace instructions.",
   );
-  expect(await instructionsCommand(message(`instructions set ${"a".repeat(4_001)}`), deps)).toBe(
-    "Keep the instructions to 4000 characters or fewer.",
+  expect(await instructionsCommand(message(`instructions set ${"a".repeat(3_001)}`), deps)).toBe(
+    "Keep the instructions to 3000 characters or fewer.",
   );
   expect(saved).toEqual([]);
 });

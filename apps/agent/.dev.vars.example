@@ -65,3 +65,8 @@ MCP_ASANA_CLIENT_SECRET=
 # Gmail, Google Calendar and Google Drive presets.
 MCP_GOOGLE_CLIENT_ID=
 MCP_GOOGLE_CLIENT_SECRET=
+# Optional, any vendor: MCP_<VENDOR>_WORKSPACES limits its presets to these Slack team IDs
+# (comma-separated), e.g. while Google reviews unverified scopes. Empty, every workspace.
+MCP_HUBSPOT_WORKSPACES=
+MCP_ASANA_WORKSPACES=
+MCP_GOOGLE_WORKSPACES=

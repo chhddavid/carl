@@ -99,7 +99,7 @@ Use these commands in a channel mention or a DM:
 
 ## Workspace instructions
 
-Workspace instructions are a custom prompt that Carl follows for everyone in the workspace, in every reply, scheduled task, connection task and coding task. Use them for tone, format, language and how your team works, for example "Reply in British English" or "Keep summaries to five bullets". They can be up to 4,000 characters.
+Workspace instructions are a custom prompt that Carl follows for everyone in the workspace, in every reply, scheduled task, connection task and coding task. Use them for tone, format, language and how your team works, for example "Reply in British English" or "Keep summaries to five bullets". They can be up to 3,000 characters.
 
 Workspace admins and owners set them in Carl's App Home under **Workspace instructions**, or in a mention or DM:
 

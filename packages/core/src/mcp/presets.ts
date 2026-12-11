@@ -35,22 +35,28 @@ export const mcpOAuthVendor = z.enum(["hubspot", "asana", "google"]);
 export type McpOAuthVendor = z.output<typeof mcpOAuthVendor>;
 
 export const mcpOAuthClientVars: Readonly<
-  Record<McpOAuthVendor, { vendor: string; clientId: string; clientSecret: string }>
+  Record<
+    McpOAuthVendor,
+    { vendor: string; clientId: string; clientSecret: string; workspaces: string }
+  >
 > = {
   hubspot: {
     vendor: "HubSpot",
     clientId: "MCP_HUBSPOT_CLIENT_ID",
     clientSecret: "MCP_HUBSPOT_CLIENT_SECRET",
+    workspaces: "MCP_HUBSPOT_WORKSPACES",
   },
   asana: {
     vendor: "Asana",
     clientId: "MCP_ASANA_CLIENT_ID",
     clientSecret: "MCP_ASANA_CLIENT_SECRET",
+    workspaces: "MCP_ASANA_WORKSPACES",
   },
   google: {
     vendor: "Google",
     clientId: "MCP_GOOGLE_CLIENT_ID",
     clientSecret: "MCP_GOOGLE_CLIENT_SECRET",
+    workspaces: "MCP_GOOGLE_WORKSPACES",
   },
 };
 
@@ -58,6 +64,12 @@ export const mcpOAuthClientVars: Readonly<
 export interface McpOAuthClient {
   readonly clientId: string;
   readonly clientSecret: string;
+  /**
+   * The only Slack workspaces that may use this client, from MCP_<VENDOR>_WORKSPACES. Absent,
+   * every workspace may. Keeps a vendor's presets to test workspaces while the vendor reviews
+   * the app, as Google does before unverified scopes reach real users.
+   */
+  readonly workspaces?: readonly string[];
 }
 /** The pre-registered clients this deployment has, by vendor. */
 export type McpOAuthClients = Readonly<Partial<Record<McpOAuthVendor, McpOAuthClient>>>;
@@ -754,6 +766,15 @@ export const mcpPresets: Record<McpPreset, McpPresetDefinition> = {
     ]),
   },
 };
+
+/** The clients one workspace may use: those without a workspace list, or whose list names it. */
+export function oauthClientsFor(clients: McpOAuthClients, workspace: string): McpOAuthClients {
+  return Object.fromEntries(
+    Object.entries(clients).filter(
+      ([, client]) => !client.workspaces || client.workspaces.includes(workspace),
+    ),
+  );
+}
 
 /** Why a preset can't connect on this deployment: its vendor's client variables aren't set. */
 export function presetNotSetUp(preset: McpPreset, clients: McpOAuthClients) {

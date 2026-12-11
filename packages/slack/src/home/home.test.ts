@@ -200,9 +200,12 @@ it("lists the presets that aren't connected yet with their connect commands", ()
   const text = json(view(connected).blocks);
   expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
   expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
-  expect(text).toContain("Google Drive (`connect google-drive`), ClickUp (`connect clickup`)");
   expect(text).toContain("monday.com (`connect monday-com`), Airtable (`connect airtable`)");
   expect(text).toContain("Amplitude (`connect amplitude`), Mixpanel (`connect mixpanel`).");
+  // Each member connects their own personal presets, so those are offered apart.
+  expect(text).toContain(
+    ". Connect your own: Gmail (`connect gmail`), Google Calendar (`connect google-calendar`), Google Drive (`connect google-drive`).",
+  );
   expect(text).not.toContain("connect notion");
   expect(text).not.toContain("Not set up on this deployment");
   const unconfigured = state({ connections: { mcp: undefined, github: false } });
@@ -222,7 +225,7 @@ it("says which presets this deployment hasn't set up instead of offering them", 
     ).blocks,
   );
   expect(text).toContain(
-    "Asana (`connect asana`), Google Calendar (`connect google-calendar`), ClickUp",
+    ". Connect your own: Google Calendar (`connect google-calendar`). Not set up",
   );
   expect(text).toContain("Not set up on this deployment: HubSpot, Google Drive.");
   expect(text).not.toContain("connect hubspot");
@@ -618,7 +621,7 @@ it("prefills the instructions modal and lets an empty value clear them", () => {
         type: "plain_text_input",
         action_id: HOME_INPUTS.instructions,
         multiline: true,
-        max_length: 4_000,
+        max_length: 3_000,
         initial_value: "Be brief.",
       },
     },
