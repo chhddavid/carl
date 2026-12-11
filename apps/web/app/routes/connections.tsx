@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useRef } from "react";
+import { useSearchParams, useSubmit } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { connectionsAction, connectionsPage } from "../../src/connections.js";
 import { servicesContext } from "../context.js";
@@ -159,7 +159,7 @@ function Catalog({ data }: { readonly data: Data }) {
                     {connection
                       ? `${statusText[connection.status]}${connection.private ? " · only you" : ""}`
                       : unavailable
-                        ? "Not set up on this deployment"
+                        ? "Coming soon"
                         : auth === "bearer"
                           ? "API key"
                           : "Sign in"}
@@ -230,6 +230,8 @@ function Catalog({ data }: { readonly data: Data }) {
 export default function Connections({ loaderData, actionData }: Route.ComponentProps) {
   const data = loaderData;
   const [searchParams, setSearchParams] = useSearchParams();
+  const submit = useSubmit();
+  const picker = useRef<HTMLFormElement>(null);
   // The outcome banner shows once; a reload keeps the chosen workspace only.
   useEffect(() => {
     if (searchParams.has("connected") || searchParams.has("failed")) {
@@ -269,18 +271,29 @@ export default function Connections({ loaderData, actionData }: Route.ComponentP
         </p>
       )}
       {data.workspaces.length > 1 && (
-        <form method="get" className="row workspace-picker">
+        <form method="get" className="row workspace-picker" ref={picker}>
           <label htmlFor="team">Slack workspace</label>
-          <select id="team" name="team" className="field" defaultValue={data.team}>
+          <select
+            id="team"
+            name="team"
+            className="field"
+            defaultValue={data.team}
+            // Choosing a workspace shows its connections right away.
+            onChange={() => {
+              if (picker.current) void submit(picker.current, { preventScrollReset: true });
+            }}
+          >
             {data.workspaces.map(({ teamId, teamName }) => (
               <option key={teamId} value={teamId}>
                 {teamName}
               </option>
             ))}
           </select>
-          <button className="btn ghost" type="submit">
-            Show
-          </button>
+          <noscript>
+            <button className="btn ghost" type="submit">
+              Show
+            </button>
+          </noscript>
         </form>
       )}
       {!data.workspaces.length ? (
