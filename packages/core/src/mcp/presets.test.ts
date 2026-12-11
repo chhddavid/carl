@@ -5,6 +5,7 @@ import {
   findMcpPreset,
   mcpPreset,
   mcpPresets,
+  oauthClientsFor,
   presetNotSetUp,
   selectConnections,
 } from "./presets.js";
@@ -159,4 +160,14 @@ describe("preset tool policy defaults", () => {
     const destructive = { ...tool, name: "stripe_api_read", destructiveHint: true };
     expect(decideToolPolicy(destructive, { preset: "stripe" }, clean)).toBe("ask");
   });
+});
+
+it("limits a client to its listed workspaces", () => {
+  const google = { clientId: "id", clientSecret: "secret", workspaces: ["T0TEST"] };
+  const asana = { clientId: "id", clientSecret: "secret" };
+  expect(oauthClientsFor({ google, asana }, "T0TEST")).toEqual({ google, asana });
+  expect(oauthClientsFor({ google, asana }, "T0OTHER")).toEqual({ asana });
+  expect(presetNotSetUp("gmail", oauthClientsFor({ google }, "T0OTHER"))).toContain(
+    "MCP_GOOGLE_CLIENT_ID",
+  );
 });

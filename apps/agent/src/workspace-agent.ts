@@ -12,6 +12,7 @@ import {
   mcpPresets,
   memberId,
   microUsd,
+  oauthClientsFor,
   presetNotSetUp,
   orgId,
   reservationId,
@@ -310,7 +311,8 @@ export class WorkspaceAgent extends Agent<Env> {
       }),
     });
     if (config.mcp) {
-      const { baseUrl, secret, allowPrivate, oauthClients } = config.mcp;
+      const { baseUrl, secret, allowPrivate } = config.mcp;
+      const oauthClients = oauthClientsFor(config.mcp.oauthClients, account);
       const store = new McpStore(this.ctx.storage);
       const cipher = new McpCrypto(secret);
       this.mcpState = { store, crypto: cipher, baseUrl, oauthClients };
@@ -361,7 +363,7 @@ export class WorkspaceAgent extends Agent<Env> {
             ? `${new URL("/app/connections", config.CARL_WEB_URL).href}?team=${account}`
             : undefined,
         presetsNotSetUp: mcpPreset.options.filter((preset) =>
-          presetNotSetUp(preset, config.mcp?.oauthClients ?? {}),
+          presetNotSetUp(preset, oauthClientsFor(config.mcp?.oauthClients ?? {}, account)),
         ),
         github: Boolean(
           this.env.CODE_SANDBOX &&

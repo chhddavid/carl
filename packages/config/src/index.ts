@@ -157,8 +157,12 @@ function mcpOAuthClients(env: Readonly<Record<string, unknown>>) {
     const vars = mcpOAuthClientVars[vendor];
     const clientId = env[vars.clientId];
     const clientSecret = env[vars.clientSecret];
+    const workspaces = env[vars.workspaces];
     if (typeof clientId === "string" && typeof clientSecret === "string")
-      clients[vendor] = { clientId, clientSecret };
+      clients[vendor] =
+        typeof workspaces === "string"
+          ? { clientId, clientSecret, workspaces: workspaces.split(/[\s,]+/).filter(Boolean) }
+          : { clientId, clientSecret };
   }
   return clients;
 }
@@ -169,9 +173,10 @@ const mcpFields = z
     MCP_TOKEN_ENCRYPTION_KEY: optionalSecret.pipe(slackTokenEncryptionKey.optional()),
     MCP_ALLOW_PRIVATE_HOSTS: z.literal("true").optional().catch(undefined).transform(Boolean),
     ...Object.fromEntries(
-      Object.values(mcpOAuthClientVars).flatMap(({ clientId, clientSecret }) => [
+      Object.values(mcpOAuthClientVars).flatMap(({ clientId, clientSecret, workspaces }) => [
         [clientId, optionalSecret],
         [clientSecret, optionalSecret],
+        [workspaces, optionalSecret],
       ]),
     ),
   })
