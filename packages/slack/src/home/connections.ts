@@ -9,8 +9,8 @@ import type { HomeSection } from "./view.js";
 const maxListed = 25;
 
 /**
- * The presets that no connection is named after yet, with their `connect` commands, then the
- * ones this deployment can't sign in to.
+ * The presets that no connection is named after yet, with their `connect` commands, personal
+ * ones apart, then the ones this deployment can't sign in to.
  */
 function presetHint(
   connected: readonly { readonly name: string }[],
@@ -22,9 +22,13 @@ function presetHint(
   );
   const ready = open.filter((preset) => !notSetUp.includes(preset));
   const missing = open.filter((preset) => notSetUp.includes(preset));
-  const listed = ready.map((preset) => `${mcpPresets[preset].name} (\`connect ${preset}\`)`);
+  const command = (preset: McpPreset) => `${mcpPresets[preset].name} (\`connect ${preset}\`)`;
+  // Personal presets such as Gmail: each member connects their own, so they're listed apart.
+  const listed = ready.filter((preset) => !mcpPresets[preset].private).map(command);
+  const personal = ready.filter((preset) => mcpPresets[preset].private).map(command);
   return (
     (listed.length ? ` Presets: ${listed.join(", ")}.` : "") +
+    (personal.length ? ` Connect your own: ${personal.join(", ")}.` : "") +
     (missing.length
       ? ` Not set up on this deployment: ${missing.map((preset) => mcpPresets[preset].name).join(", ")}.`
       : "")

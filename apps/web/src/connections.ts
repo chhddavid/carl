@@ -1,5 +1,5 @@
 import { connectionId, memberId, mcpPreset, mcpPresets, workspaceId } from "@carl/core";
-import type { McpPreset, MemberId } from "@carl/core";
+import type { McpPreset, MemberId, MemberRole } from "@carl/core";
 import { account } from "@carl/db";
 import { and, eq } from "drizzle-orm";
 import { redirect } from "react-router";
@@ -62,6 +62,19 @@ const presetCatalog = mcpPreset.options.map((preset) => ({
   private: mcpPresets[preset].private ?? false,
 }));
 
+/**
+ * Each preset, and whether this member may connect it: an admin any preset, any full member a
+ * personal one such as Gmail, for themselves. Never one this deployment can't sign in to.
+ */
+function presetsFor(role: MemberRole, notSetUp: readonly McpPreset[]) {
+  return presetCatalog.map((preset) => ({
+    ...preset,
+    connectable:
+      (role === "admin" || (role === "member" && preset.private)) &&
+      !notSetUp.includes(preset.preset),
+  }));
+}
+
 export async function connectionsPage(request: Request, services: Services) {
   const query = outcome.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   const { team, connected, failed } = query.success ? query.data : {};
@@ -74,7 +87,6 @@ export async function connectionsPage(request: Request, services: Services) {
       teamName: teamName ?? teamId,
     })),
     team: chosen?.teamId,
-    presets: presetCatalog,
   };
   const none: { readonly connected?: string; readonly failed?: string } = {};
   const allSetUp: readonly McpPreset[] = [];
@@ -84,6 +96,7 @@ export async function connectionsPage(request: Request, services: Services) {
       ...base,
       ...none,
       available: Boolean(binding),
+      presets: presetsFor("ineligible", allSetUp),
       role: "ineligible" as const,
       connections: [],
       notSetUp: allSetUp,
@@ -94,6 +107,7 @@ export async function connectionsPage(request: Request, services: Services) {
   return {
     ...base,
     available: true,
+    presets: presetsFor(listed.role, listed.notSetUp),
     role: listed.role,
     connections: listed.connections,
     notSetUp: listed.notSetUp,

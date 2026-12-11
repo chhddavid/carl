@@ -63,6 +63,15 @@ import { newConnectionId, toolAnnotations } from "./store.js";
 import type { McpConnection, McpStore, McpToolRow } from "./store.js";
 
 const presetList = mcpPreset.options.map((preset) => "`" + preset + "`").join(", ");
+/** Presets for personal data such as mail: any full member connects their own. */
+const personalPresets = mcpPreset.options.filter((preset) => mcpPresets[preset].private);
+const personalList = personalPresets.map((preset) => "`" + preset + "`").join(", ");
+
+/** Whether `connect <target>` names a personal preset. */
+function personalTarget(target: string) {
+  const preset = findMcpPreset(target);
+  return preset !== undefined && personalPresets.includes(preset);
+}
 
 type Command = z.input<typeof commandRequest>;
 type ConnectAction = Extract<Command["action"], { kind: "connect" }>;
@@ -240,7 +249,10 @@ export class WorkspaceMcp {
     }
   }
 
-  /** For App Home. Others' private connections show to admins only, without a name. */
+  /**
+   * For App Home. Others' private connections, personal presets included, show to admins only,
+   * without a name.
+   */
   homeConnections(org: OrgId | undefined, member: MemberId, admin: boolean) {
     return this.store
       .list()
@@ -428,7 +440,12 @@ export class WorkspaceMcp {
       return role === "ineligible" ? { text: accessDenied } : this.listConnections(actor, admin);
     }
     if (action.kind === "connect") {
-      return admin ? this.startConnection(action, actor, ref) : { text: adminRequired };
+      // Any full member connects a personal preset for themselves. Everything else is an admin's.
+      if (admin || (role === "member" && personalTarget(action.target)))
+        return this.startConnection(action, actor, ref);
+      return {
+        text: role === "ineligible" && personalTarget(action.target) ? accessDenied : adminRequired,
+      };
     }
 
     return this.withConnection(action.id, async () => {
@@ -478,7 +495,8 @@ export class WorkspaceMcp {
     });
     const text = output.length
       ? truncateUtf8(output.join("\n"), 12_000)
-      : `You have no connections. Ask an admin to use \`connect <preset>\` with one of: ${presetList}.`;
+      : `You have no connections. Connect your own with \`connect <preset>\` and one of: ${personalList}. ` +
+        `Ask an admin to connect one of: ${presetList}.`;
     return privateDetails
       ? { text, acknowledgment: "I sent your connection list in a direct message." }
       : { text };
@@ -538,8 +556,21 @@ export class WorkspaceMcp {
   ): Promise<CommandReply> {
     if (!(await this.orgMatches(actor.orgId))) return { text: missing };
     const { name, preset, url, visibility } = connection;
-    const existing = this.store.list().find((row) => row.name.toLowerCase() === name.toLowerCase());
-    if (existing && this.belongs(existing, actor.orgId)) {
+    // A private name is unique per owner: two members each connect their own Gmail. A workspace
+    // name is unique across every connection, so "use <name>" never means two things.
+    const clashing = this.store
+      .list()
+      .filter(
+        (row) =>
+          row.name.toLowerCase() === name.toLowerCase() &&
+          (visibility === "workspace" ||
+            row.visibility === "workspace" ||
+            row.owner_member_id === actor.memberId),
+      );
+    const current = clashing.filter((row) => this.belongs(row, actor.orgId));
+    const existing =
+      current.find((row) => row.visibility === "workspace" || this.owns(row, actor)) ?? current[0];
+    if (existing) {
       if (existing.visibility === "private" && !this.owns(existing, actor)) {
         return { text: "That connection name is already in use." };
       }
@@ -557,11 +588,11 @@ export class WorkspaceMcp {
       return this.reissue(existing, ref);
     }
 
-    if (existing) {
+    for (const stale of clashing) {
       // The workspace was installed into a new hosted org. Remove the old grant.
-      this.store.state(existing, "disabled");
-      await this.services.client.remove(existing);
-      this.store.delete(existing.id);
+      this.store.state(stale, "disabled");
+      await this.services.client.remove(stale);
+      this.store.delete(stale.id);
     }
     let id = newConnectionId();
     while (this.store.get(id)) id = newConnectionId();
@@ -936,7 +967,7 @@ export class WorkspaceMcp {
 
   private expired(row: McpConnection) {
     this.store.state(row, "needs_auth", "authorization_failed");
-    return refused("needs_auth", askAdmin);
+    return refused("needs_auth", row.visibility === "private" ? reconnectNotice(row.id) : askAdmin);
   }
 
   async connectLink(request: Request, token: string) {

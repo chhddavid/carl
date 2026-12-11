@@ -1,4 +1,12 @@
-import { encodeBase64Url, inboundMessage, memberId, taskId, workspaceId } from "@carl/core";
+import {
+  connectionId,
+  encodeBase64Url,
+  inboundMessage,
+  memberId,
+  taskId,
+  workspaceId,
+} from "@carl/core";
+import type { MemberId } from "@carl/core";
 import { FakeLanguageModel } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
 import { getAgentByName } from "agents";
@@ -13,6 +21,7 @@ import worker from "../src/index.js";
 import { threadAgentName } from "../src/job.js";
 import { customConnectionName, parseMcpCommand } from "../src/mcp/commands.js";
 import { McpCrypto } from "../src/mcp/crypto.js";
+import { McpStore } from "../src/mcp/store.js";
 import { wireThread } from "../src/wiring/thread.js";
 import type { WorkspaceAgent } from "../src/workspace-agent.js";
 import { fileId, slackFileUpload } from "./fixtures/slack-file-upload.js";
@@ -1412,4 +1421,185 @@ it("says plainly that Asana isn't set up when its client variables are missing",
   );
   const list = await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "connections" } });
   expect(list.text).toContain("You have no connections.");
+});
+
+const gmailUrl = "https://gmailmcp.googleapis.com/mcp/v1self";
+
+function mockGmail() {
+  return mockPreRegisteredMcp({
+    url: gmailUrl,
+    issuer: "https://accounts.google.example.test",
+    client: { id: "fixture-google-client", secret: "fixture-google-secret" },
+    authMethods: ["client_secret_post", "client_secret_basic"],
+    scopes: [],
+    answersUnsigned: true,
+    offered: [{ name: "search_threads", description: "Search", inputSchema: readArgs }],
+  });
+}
+
+/** `connect gmail` as this member, through Google's sign-in. Returns the new connection's ID. */
+async function connectGmail(
+  stub: DurableObjectStub<WorkspaceAgent>,
+  actor: { readonly memberId: MemberId },
+  seen: { challenge: string | null },
+) {
+  const start = await stub.mcpCommand({
+    actor,
+    ...anchor,
+    action: { kind: "connect", target: "gmail", private: false },
+  });
+  const url = connectUrl(start.text);
+  const { callback } = approveVendor(
+    await browser(url),
+    "https://accounts.google.example.test",
+    seen,
+  );
+  expect((await browser(callback.href)).status).toBe(200);
+  const payload = await new McpCrypto(env.MCP_TOKEN_ENCRYPTION_KEY).verify(tokenOf(url));
+  return z.string().parse(payload?.connectionId);
+}
+
+it("lets each member connect their own Gmail, and keeps each one to its owner", async () => {
+  const seen = mockGmail();
+  const other = { memberId: memberId.parse("U_MEMBER_TWO") };
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_OAUTH");
+  // Members connect personal presets without an admin; two of them don't clash on the name.
+  const mine = await connectGmail(stub, member, seen);
+  const theirs = await connectGmail(stub, other, seen);
+  expect(mine).not.toBe(theirs);
+
+  // A member's request only reaches their own Gmail, by name or by ID.
+  const ownTools = async (actor: { readonly memberId: MemberId }) => {
+    const chosen = await stub.mcpTools({ actor, text: "search my Gmail for the invoice" });
+    return [
+      ...new Set([
+        ...chosen.tools.map(({ connectionId }) => connectionId),
+        ...chosen.catalog.map(({ connectionId }) => connectionId),
+      ]),
+    ];
+  };
+  expect(await ownTools(member)).toEqual([mine]);
+  expect(await ownTools(other)).toEqual([theirs]);
+  expect(await ownTools(admin)).toEqual([]);
+  const borrowed = await stub.mcpTools({ actor: member, connectionIds: [theirs] });
+  expect(borrowed.tools).toEqual([]);
+  const work = {
+    taskId: taskId.parse("personal"),
+    connectionId: theirs,
+    tool: "search_threads",
+    args: { query: "invoice" },
+  };
+  for (const actor of [member, admin])
+    await expect(stub.callMcpTool({ ...work, actor })).resolves.toMatchObject({
+      code: "not_found",
+    });
+  await expect(
+    stub.searchMcpTools({ actor: member, taskId: work.taskId, query: "search threads" }),
+  ).resolves.toMatchObject({ ok: true, matches: [{ name: `${mine}/search_threads` }] });
+
+  // Only the owner reconnects; an admin sees that it exists, without its name.
+  const command = (actor: { readonly memberId: MemberId }, kind: "reconnect" | "disconnect") =>
+    stub.mcpCommand({ actor, ...anchor, action: { kind, id: theirs } });
+  for (const actor of [member, admin])
+    expect((await command(actor, "reconnect")).text).toBe(
+      "Only the connection owner can reconnect it.",
+    );
+  expect((await command(member, "disconnect")).text).toBe(
+    "Only a Slack workspace admin or owner can do that.",
+  );
+  const list = (actor: { readonly memberId: MemberId }) =>
+    stub.mcpCommand({ actor, ...anchor, action: { kind: "connections" } });
+  const listed = (await list(admin)).text;
+  expect(listed).toContain(`${mine} · private`);
+  expect(listed).toContain(`${theirs} · private`);
+  expect(listed).not.toContain("Gmail");
+  expect((await list(member)).text).toContain(`${mine} · Gmail`);
+  expect((await list(member)).text).not.toContain(theirs);
+  expect((await stub.mcpWebConnections(other)).connections.map(({ id }) => id)).toEqual([theirs]);
+
+  // An admin disconnects someone else's personal connection; the other member's keeps working.
+  expect((await command(admin, "disconnect")).text).toBe("Disconnected Gmail.");
+  expect(await ownTools(other)).toEqual([]);
+  expect(await ownTools(member)).toEqual([mine]);
+  await stub.mcpCommand({ actor: member, ...anchor, action: { kind: "disconnect", id: mine } });
+}, 25_000);
+
+it("keeps workspace-wide and custom connections for admins only", async () => {
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_MEMBER_CONNECT");
+  for (const target of ["tavily", "linear", "https://mcp.example.org/mcp"])
+    for (const visibility of [false, true])
+      await expect(
+        stub.mcpCommand({
+          actor: member,
+          ...anchor,
+          action: { kind: "connect", target, private: visibility },
+        }),
+      ).resolves.toEqual({ text: "Only a Slack workspace admin or owner can do that." });
+  const listed = await stub.mcpCommand({
+    actor: member,
+    ...anchor,
+    action: { kind: "connections" },
+  });
+  expect(listed.text).toContain("Connect your own with `connect <preset>`");
+  expect(listed.text).toContain("`gmail`");
+});
+
+it("moves connections to per-owner names and keeps their tools and credentials", async () => {
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_MIGRATE");
+  const legacy = connectionId.parse("c_aaaaaaaa");
+  const added = connectionId.parse("c_bbbbbbbb");
+  const after = await runInDurableObject(stub, (_agent, state) => {
+    const { sql } = state.storage;
+    sql.exec("DROP INDEX IF EXISTS mcp_connections_name");
+    sql.exec("DROP TABLE mcp_connections");
+    // The table as Durable Objects created before per-owner names have it.
+    sql.exec(`CREATE TABLE mcp_connections (
+      id TEXT PRIMARY KEY NOT NULL, workspace_id TEXT NOT NULL, org_id TEXT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE, preset TEXT, url TEXT NOT NULL, auth TEXT NOT NULL,
+      visibility TEXT NOT NULL, owner_member_id TEXT NOT NULL, status TEXT NOT NULL,
+      sdk_server_id TEXT NOT NULL UNIQUE, origin_channel TEXT NOT NULL, origin_thread_ts TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_error_code TEXT,
+      link_nonce TEXT, oauth_state TEXT, oauth_expires INTEGER
+    )`);
+    sql.exec(
+      `INSERT INTO mcp_connections VALUES (?, 'T_MCP_MIGRATE', NULL, 'Gmail', 'gmail', ?, 'oauth',
+      'private', ?, 'active', ?, 'C_MCP', '130.001', 1, 1, NULL, NULL, NULL, NULL)`,
+      legacy,
+      gmailUrl,
+      admin.memberId,
+      legacy,
+    );
+    sql.exec(
+      `INSERT INTO mcp_tools (connection_id, name, description, input_schema, annotations, allowed,
+      discovered_at) VALUES (?, 'search_threads', '', '{}', '{}', 0, 1)`,
+      legacy,
+    );
+    sql.exec(
+      "INSERT INTO mcp_credentials (connection_id, kind, sealed, updated_at) VALUES (?, 'bearer', 'sealed', 1)",
+      legacy,
+    );
+    const store = new McpStore(state.storage);
+    const row = store.get(legacy);
+    if (!row) throw new Error("Expected the legacy connection");
+    // A second member's Gmail no longer clashes with the first one's name; the same owner's does.
+    const theirs = { ...row, id: added, sdk_server_id: added, owner_member_id: member.memberId };
+    store.create(theirs);
+    const twice = connectionId.parse("c_cccccccc");
+    expect(() => {
+      store.create({ ...theirs, id: twice, sdk_server_id: twice });
+    }).toThrow();
+    return {
+      connections: store.list().map(({ id, owner_member_id }) => [id, owner_member_id]),
+      tools: store.tools(legacy).map(({ name }) => name),
+      bearer: store.bearer(legacy),
+    };
+  });
+  expect(after).toEqual({
+    connections: [
+      [legacy, admin.memberId],
+      [added, member.memberId],
+    ],
+    tools: ["search_threads"],
+    bearer: "sealed",
+  });
 });
