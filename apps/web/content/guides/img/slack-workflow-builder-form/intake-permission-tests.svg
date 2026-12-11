@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="449" viewBox="0 0 1000 449" role="img" aria-labelledby="title desc">
+  <title id="title">Who can submit, read, and manage the equipment workflow</title>
+  <desc id="desc">Example pilot permissions are configured for 4 roles. The invited employee can run the form but cannot read the private intake queue or manage the workflow. The IT reviewer can run the form and read the private queue but cannot manage the workflow. The designated workflow manager can do all 3. The excluded employee can do none.</desc>
+  <rect x="1" y="1" width="998" height="447" rx="23" fill="#f7f5fb" stroke="#d7cee1" stroke-width="2"/>
+  <g font-family="Inter, system-ui, sans-serif">
+    <text x="42" y="47" fill="#624a74" font-size="15" font-weight="700" letter-spacing="2">PILOT ACCESS CHECK</text>
+    <text x="42" y="89" fill="#30233a" font-size="34" font-weight="750">Test 3 permissions separately</text>
+    <text x="43" y="121" fill="#584c61" font-size="17">Example setup for a restricted form and a private IT queue.</text>
+    <rect x="42" y="149" width="916" height="239" rx="14" fill="#fff" stroke="#d8cee1" stroke-width="2"/>
+    <path d="M43 198h914v1H43zm0 47h914v1H43zm0 47h914v1H43zm0 47h914v1H43zm313-189h1v237h-1zm194 0h1v237h-1zm202 0h1v237h-1z" fill="#e1d9e8"/>
+
+    <g fill="#624a74" font-size="15" font-weight="750">
+      <text x="62" y="179">Role in the pilot</text>
+      <text x="453" y="179" text-anchor="middle">Run the form</text>
+      <text x="651" y="179" text-anchor="middle">Read the private queue</text>
+      <text x="853" y="179" text-anchor="middle">Manage the workflow</text>
+    </g>
+    <g fill="#30233a" font-weight="650" font-size="18">
+      <text x="62" y="228">Invited employee</text>
+      <text x="62" y="275">IT reviewer</text>
+      <text x="62" y="322">Designated workflow manager</text>
+      <text x="62" y="369">Excluded employee</text>
+    </g>
+    <g fill="#e3f3e9">
+      <rect x="416" y="209" width="74" height="26" rx="13"/>
+      <rect x="416" y="256" width="74" height="26" rx="13"/>
+      <rect x="614" y="256" width="74" height="26" rx="13"/>
+      <rect x="416" y="303" width="74" height="26" rx="13"/>
+      <rect x="614" y="303" width="74" height="26" rx="13"/>
+      <rect x="816" y="303" width="74" height="26" rx="13"/>
+    </g>
+    <g fill="#235440" font-size="15" font-weight="750" text-anchor="middle">
+      <text x="453" y="228">Yes</text>
+      <text x="453" y="275">Yes</text>
+      <text x="651" y="275">Yes</text>
+      <text x="453" y="322">Yes</text>
+      <text x="651" y="322">Yes</text>
+      <text x="853" y="322">Yes</text>
+    </g>
+    <g fill="#63596b" font-size="15" font-weight="650" text-anchor="middle">
+      <text x="651" y="228">No</text>
+      <text x="853" y="228">No</text>
+      <text x="853" y="275">No</text>
+      <text x="453" y="369">No</text>
+      <text x="651" y="369">No</text>
+      <text x="853" y="369">No</text>
+    </g>
+    <text x="43" y="420" fill="#584c61" font-size="16">Use separate accounts to test each role. These are pilot settings, not Slack defaults.</text>
+  </g>
+</svg>

@@ -1,6 +1,14 @@
 import type { HostedAccess } from "@carl/billing";
 import { memberId, microUsd, workspaceId } from "@carl/core";
-import type { Logger, MemberId, ModelProvider, ModelSpec, OrgId, WorkspaceId } from "@carl/core";
+import type {
+  Logger,
+  McpPreset,
+  MemberId,
+  ModelProvider,
+  ModelSpec,
+  OrgId,
+  WorkspaceId,
+} from "@carl/core";
 import { modelPrice } from "@carl/metering";
 import { MAX_HOME_FACTS, modelOptionValue } from "@carl/slack";
 import type { HomeState, KeyProvider, ModelOption } from "@carl/slack";
@@ -66,6 +74,8 @@ interface HomeServices {
   readonly crypto: McpCrypto | undefined;
   readonly memory: WorkspaceMemory;
   readonly connections: (org: OrgId | undefined, member: MemberId, admin: boolean) => Connections;
+  /** Presets whose vendor's pre-registered OAuth client isn't set on this deployment. */
+  readonly presetsNotSetUp: readonly McpPreset[];
   readonly github: boolean;
   /** Hosted only: the web app's Connections page for this workspace. */
   readonly connectionsUrl?: string | undefined;
@@ -213,6 +223,7 @@ export class WorkspaceHome {
       instructions: this.services.settings.instructions(),
       connections: {
         mcp: connections(org, member, isAdmin),
+        notSetUp: this.services.presetsNotSetUp,
         github,
         ...(this.services.connectionsUrl ? { webUrl: this.services.connectionsUrl } : {}),
       },

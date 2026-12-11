@@ -55,10 +55,9 @@ export default function Security() {
       </ul>
       <p>
         We aim to acknowledge reports within 3 business days and to ship a fix or mitigation for
-        confirmed high-severity issues within 14 days. Carl is pre-release, so only the latest{" "}
-        <code>main</code> is supported. Please give us a reasonable time to fix a problem before you
-        share it publicly, and don’t access other people’s data or disrupt the service while
-        testing.
+        confirmed high-severity issues within 14 days. Only the latest <code>main</code> is
+        supported. Please give us a reasonable time to fix a problem before you share it publicly,
+        and don’t access other people’s data or disrupt the service while testing.
       </p>
 
       <h2>Where data is stored</h2>

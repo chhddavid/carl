@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="334" viewBox="0 0 840 334" role="img" aria-labelledby="issue-pr-title issue-pr-desc">
+  <title id="issue-pr-title">From a Slack issue handoff to a reviewed pull request</title>
+  <desc id="issue-pr-desc">The requester names the GitHub issue and expected behavior in a Slack thread. Carl uses the selected repository, opens a branch and replies in the thread with a pull request and test result. A human checks the diff and GitHub checks and decides whether to approve. Carl cannot merge or write to the default branch.</desc>
+  <rect x="1" y="1" width="838" height="332" rx="25" fill="#faf8ff" stroke="#e1d8f1" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="33" y="41" fill="#5a387b" font-size="14" font-weight="700" letter-spacing="1.7">SLACK CODING WORKFLOW</text>
+    <text x="33" y="76" fill="#261841" font-size="28" font-weight="700">From a bug thread to a reviewable PR</text>
+    <rect x="32" y="104" width="236" height="127" rx="15" fill="#fff" stroke="#d7cce9" stroke-width="2"/>
+    <rect x="302" y="104" width="236" height="127" rx="15" fill="#efe7ff" stroke="#bb9eea" stroke-width="2"/>
+    <rect x="572" y="104" width="236" height="127" rx="15" fill="#fff" stroke="#d7cce9" stroke-width="2"/>
+    <g fill="#60427d" font-size="13" font-weight="750" letter-spacing="1.2">
+      <text x="50" y="132">01 · REQUESTER</text><text x="320" y="132">02 · CARL</text><text x="590" y="132">03 · REVIEWER</text>
+    </g>
+    <g fill="#261841" font-size="21" font-weight="700">
+      <text x="50" y="164">Scope the issue</text><text x="320" y="164">Open a PR</text><text x="590" y="164">Decide on merge</text>
+    </g>
+    <g fill="#443654" font-size="16">
+      <text x="50" y="191">Exact GitHub issue URL</text><text x="50" y="214">Expected behavior</text>
+      <text x="320" y="191">Selected repo, new branch</text><text x="320" y="214">PR link and test result</text>
+      <text x="590" y="191">Inspect diff and GitHub CI</text><text x="590" y="214">Apply repository rules</text>
+    </g>
+    <g fill="#5d5374">
+      <polygon points="274,167 288,167 288,162 296,168 288,174 288,169 274,169"/>
+      <polygon points="544,167 558,167 558,162 566,168 558,174 558,169 544,169"/>
+      <rect x="419" y="233" width="2" height="27"/><rect x="148" y="258" width="272" height="2"/>
+      <polygon points="148,260 148,244 143,244 149,235 155,244 150,244 150,260"/>
+    </g>
+    <rect x="175" y="246" width="224" height="25" rx="12" fill="#faf8ff"/>
+    <text x="287" y="264" fill="#443654" text-anchor="middle" font-size="15" font-weight="650">Result returns to Slack thread</text>
+    <rect x="32" y="284" width="776" height="32" rx="9" fill="#e9def7"/>
+    <text x="420" y="305" text-anchor="middle" fill="#38264d" font-size="15" font-weight="650">Carl cannot write to the default branch or merge the PR.</text>
+  </g>
+</svg>

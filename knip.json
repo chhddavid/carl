@@ -15,15 +15,20 @@
       "project": []
     },
     "apps/web": {
-      "entry": ["test/**/*.test.ts"],
+      "entry": ["test/**/*.test.ts", "scripts/*.mjs"],
       "project": [
         "app/**/*.{ts,tsx}",
+        "build/**/*.ts",
         "src/**/*.ts",
         "test/**/*.ts",
         "workers/**/*.ts",
         "*.config.ts"
       ],
-      "ignoreDependencies": ["@fontsource-variable/hanken-grotesk", "@fontsource/jetbrains-mono"]
+      "ignoreDependencies": [
+        "@fontsource-variable/hanken-grotesk",
+        "@fontsource/jetbrains-mono",
+        "@fontsource/hanken-grotesk"
+      ]
     },
     ".": {
       "entry": ["scripts/*.mjs"]

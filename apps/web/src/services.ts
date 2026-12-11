@@ -27,6 +27,8 @@ interface Bindings {
   readonly GA4_API_SECRET?: string;
   /** Hosted: the agent Worker's ConnectionsApi entrypoint, for the Connections page. */
   readonly CARL_AGENT?: ConnectionsBinding;
+  /** Local previews only: pretend it is this date (ISO) to see scheduled guides. */
+  readonly GUIDES_PREVIEW_DATE?: string;
 }
 
 export interface WebEnv {

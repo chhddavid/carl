@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="488" viewBox="0 0 900 488" role="img" aria-labelledby="title description">
+  <title id="title">What Jira keeps when you unsync a Slack thread</title>
+  <desc id="description">Reply A is written before sync, then copies on confirmation. Reply B copies while sync is on. Unsync stops Reply C from copying but Reply A and Reply B remain as Jira comments.</desc>
+  <rect x="1" y="1" width="898" height="486" rx="24" fill="#f3f6fe" stroke="#cdd7ec" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+    <text x="34" y="44" fill="#3654a4" font-size="15" font-weight="700" letter-spacing="2">SLACK THREAD → JIRA COMMENTS</text>
+    <text x="34" y="84" fill="#132443" font-size="31" font-weight="750">What Jira keeps after you unsync</text>
+    <rect x="34" y="108" width="832" height="338" rx="14" fill="#fff" stroke="#c2cfea" stroke-width="1.5"/>
+    <path d="M34 122a14 14 0 0 1 14-14h804a14 14 0 0 1 14 14v38H34z" fill="#203d71"/>
+    <g fill="#fff" font-size="17" font-weight="700">
+      <text x="57" y="140">STEP</text>
+      <text x="245" y="140">IN THE SLACK THREAD</text>
+      <text x="600" y="140">IN JIRA COMMENTS</text>
+    </g>
+    <rect x="35" y="232" width="830" height="71" fill="#f4f7fd"/>
+    <rect x="35" y="375" width="830" height="59" fill="#eef4fc"/>
+    <g stroke="#d7e0f0" stroke-width="1.25">
+      <path d="M35 232H865M35 303H865M35 375H865"/>
+      <path d="M222 160V434M577 160V434"/>
+    </g>
+    <g font-size="19" fill="#132443" font-weight="700">
+      <text x="57" y="203">1  Before sync</text>
+      <text x="57" y="274">2  Confirm sync</text>
+      <text x="57" y="345">3  While synced</text>
+      <text x="57" y="415">4  After unsync</text>
+    </g>
+    <g font-size="18" fill="#4a5972">
+      <text x="245" y="203">Post Reply A</text>
+      <text x="245" y="274">Use Sync with thread</text>
+      <text x="245" y="345">Post Reply B</text>
+      <text x="245" y="415">Post Reply C</text>
+      <text x="600" y="203">Nothing copied yet</text>
+    </g>
+    <g font-size="18" fill="#194c3c" font-weight="700">
+      <text x="600" y="274">Reply A copied</text>
+      <text x="600" y="345">Reply B copied</text>
+    </g>
+    <text x="600" y="405" font-size="17" fill="#132443" font-weight="700">A and B remain.</text>
+    <text x="600" y="427" font-size="17" fill="#4a5972">Reply C does not copy.</text>
+  </g>
+</svg>

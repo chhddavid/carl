@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="339" viewBox="0 0 920 339" role="img" aria-labelledby="title description">
+  <title id="title">From Slack app configuration to a verified bot identity</title>
+  <desc id="description">Configure bot scopes, authorize in the correct Slack workspace, store the bot token in the intended environment, then check workspace and bot identity before a write.</desc>
+  <rect x="1" y="1" width="918" height="337" rx="22" fill="#f3f8f6" stroke="#c3d8d1" stroke-width="2"/>
+  <g font-family="system-ui,Segoe UI,sans-serif">
+    <text x="32" y="48" font-size="25" font-weight="740" fill="#122d28">A Slack bot token belongs to an installation</text>
+    <text x="32" y="77" font-size="15" fill="#365951">Follow the workspace grant all the way to the service that uses it.</text>
+    <g fill="#fff" stroke="#d0dfdb" stroke-width="1.4">
+      <rect x="31" y="106" width="192" height="144" rx="13"/>
+      <rect x="253" y="106" width="192" height="144" rx="13"/>
+      <rect x="475" y="106" width="192" height="144" rx="13"/>
+      <rect x="697" y="106" width="192" height="144" rx="13"/>
+    </g>
+    <path d="M229 178h12v-4l6 5-6 5v-4h-12z M451 178h12v-4l6 5-6 5v-4h-12z M673 178h12v-4l6 5-6 5v-4h-12z" fill="#477267"/>
+    <g fill="#d9efe8">
+      <circle cx="61" cy="137" r="15"/><circle cx="283" cy="137" r="15"/><circle cx="505" cy="137" r="15"/><circle cx="727" cy="137" r="15"/>
+    </g>
+    <g fill="#075a45" text-anchor="middle" font-size="13" font-weight="750">
+      <text x="61" y="142">1</text><text x="283" y="142">2</text><text x="505" y="142">3</text><text x="727" y="142">4</text>
+    </g>
+    <g fill="#122d28" font-size="17" font-weight="720">
+      <text x="47" y="180">Configure scopes</text><text x="269" y="180">Authorize the app</text><text x="491" y="180">Store the token</text><text x="713" y="180">Check identity</text>
+    </g>
+    <g fill="#365951" font-size="14">
+      <text x="47" y="208">Request only what</text><text x="47" y="228">your feature needs.</text>
+      <text x="269" y="208">Confirm the workspace</text><text x="269" y="228">before you select Allow.</text>
+      <text x="491" y="208">Save it in the runtime’s</text><text x="491" y="228">own secret store.</text>
+      <text x="713" y="208">Match both workspace</text><text x="713" y="228">and bot before a write.</text>
+    </g>
+    <rect x="31" y="270" width="858" height="42" rx="9" fill="#e1efe9"/>
+    <text x="47" y="296" fill="#233f38" font-size="15" font-weight="590">Changing a scope in app settings does not add it to an existing workspace grant.</text>
+  </g>
+</svg>

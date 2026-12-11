@@ -83,6 +83,11 @@ export default defineConfig({
                 SLACK_BOT_TOKEN: "fixture-slack-bot",
                 MONTHLY_CAP_USD: "0.05",
                 KNOWLEDGE_MODEL_ID: "claude-haiku-5-5",
+                // Pre-registered OAuth clients. Asana stays unset for the "not set up" path.
+                MCP_GOOGLE_CLIENT_ID: "fixture-google-client",
+                MCP_GOOGLE_CLIENT_SECRET: "fixture-google-secret",
+                MCP_HUBSPOT_CLIENT_ID: "fixture-hubspot-client",
+                MCP_HUBSPOT_CLIENT_SECRET: "fixture-hubspot-secret",
               },
             },
           }),

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="452" viewBox="0 0 900 452" role="img" aria-labelledby="route-title route-desc">
+  <title id="route-title">Route the event your team needs</title>
+  <desc id="route-desc">A CRM activity goes through a record association to the deal room. A qualifying deal-stage change goes through a workflow to sales ops. A confirmed promise in Slack becomes a HubSpot task using the message shortcut.</desc>
+  <defs>
+    <marker id="route-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#526277"/></marker>
+  </defs>
+  <rect x="1" y="1" width="898" height="450" rx="25" fill="#f4f7fc" stroke="#cbd7e5" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#172a42">
+    <text x="38" y="62" font-size="34" font-weight="750">Route the event your team needs</text>
+    <text x="39" y="96" font-size="18" fill="#44566c">HubSpot and Slack have 3 different paths for deal work.</text>
+    <g fill="#526277" font-size="15" font-weight="750" letter-spacing="1.25">
+      <text x="40" y="145">EVENT</text><text x="329" y="145">CONFIGURATION</text><text x="621" y="145">RESULT</text>
+    </g>
+    <g stroke="#526277" stroke-width="2.5" marker-end="url(#route-arrow)">
+      <path d="M290 202 H318"/><path d="M583 202 H610"/>
+      <path d="M290 285 H318"/><path d="M583 285 H610"/>
+      <path d="M290 368 H318"/><path d="M583 368 H610"/>
+    </g>
+    <g stroke-width="1.25">
+      <rect x="38" y="170" width="248" height="64" rx="12" fill="#fff" stroke="#d5deeb"/><rect x="329" y="170" width="249" height="64" rx="12" fill="#d5f1ed" stroke="#a4d6ce"/><rect x="621" y="170" width="240" height="64" rx="12" fill="#fff" stroke="#d5deeb"/>
+      <rect x="38" y="253" width="248" height="64" rx="12" fill="#fff" stroke="#d5deeb"/><rect x="329" y="253" width="249" height="64" rx="12" fill="#dee7ff" stroke="#b6c6ef"/><rect x="621" y="253" width="240" height="64" rx="12" fill="#fff" stroke="#d5deeb"/>
+      <rect x="38" y="336" width="248" height="64" rx="12" fill="#fff" stroke="#d5deeb"/><rect x="329" y="336" width="249" height="64" rx="12" fill="#ffe8d9" stroke="#ebc2a8"/><rect x="621" y="336" width="240" height="64" rx="12" fill="#fff" stroke="#d5deeb"/>
+    </g>
+    <g font-size="18" font-weight="650">
+      <text x="56" y="208">CRM call logged</text><text x="346" y="208">Record association</text><text x="639" y="208">Deal room update</text>
+      <text x="56" y="291">Qualifying stage change</text><text x="346" y="291">Deal-based workflow</text><text x="639" y="291">Sales ops alert</text>
+      <text x="56" y="374">Promise in Slack</text><text x="346" y="374">Create a task shortcut</text><text x="639" y="374">New HubSpot task</text>
+    </g>
+  </g>
+</svg>

@@ -1185,3 +1185,231 @@ it("accepts preset aliases in connect and keeps them out of custom names", () =>
   expect(customConnectionName("confluence")).toBeUndefined();
   expect(customConnectionName("reports")).toBe("reports");
 });
+
+interface PreRegisteredServer {
+  readonly url: string;
+  readonly issuer: string;
+  readonly client: { readonly id: string; readonly secret: string };
+  readonly authMethods: readonly string[];
+  readonly scopes: readonly string[];
+  readonly offered: readonly FixtureTool[];
+  /** Google answers `initialize` and `tools/list` without a token; others return 401. */
+  readonly answersUnsigned?: boolean;
+}
+
+/** A vendor without dynamic registration: any registration attempt fails the test. */
+function mockPreRegisteredMcp(server: PreRegisteredServer) {
+  const { url, issuer: vendor, client, authMethods, scopes, offered } = server;
+  const { origin, pathname } = new URL(url);
+  const resource = `${origin}/.well-known/oauth-protected-resource${pathname.replace(/\/$/, "")}`;
+  const seen = { challenge: null as string | null, registered: 0, unsigned: 0, signed: 0 };
+  network.use(
+    http.get(resource, () =>
+      HttpResponse.json({
+        resource: url,
+        authorization_servers: [vendor],
+        scopes_supported: scopes,
+      }),
+    ),
+    http.get(`${vendor}/.well-known/oauth-authorization-server`, () =>
+      HttpResponse.json({
+        issuer: vendor,
+        authorization_endpoint: `${vendor}/authorize`,
+        token_endpoint: `${vendor}/token`,
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: authMethods,
+      }),
+    ),
+    http.post(`${vendor}/register`, () => {
+      seen.registered++;
+      return HttpResponse.json({ error: "unsupported" }, { status: 404 });
+    }),
+    http.post(`${vendor}/token`, async ({ request }) => {
+      const data = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()));
+      const basic = request.headers.get("authorization");
+      if (authMethods.includes("client_secret_basic")) {
+        expect(basic).toBe(`Basic ${btoa(`${client.id}:${client.secret}`)}`);
+      } else {
+        expect(basic).toBeNull();
+        expect([data.get("client_id"), data.get("client_secret")]).toEqual([
+          client.id,
+          client.secret,
+        ]);
+      }
+      expect(data.get("code")).toBe("fixture-authorization-code");
+      const verifier = z.string().parse(data.get("code_verifier"));
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      expect(encodeBase64Url(new Uint8Array(digest))).toBe(seen.challenge);
+      return HttpResponse.json({
+        access_token: oauthToken,
+        token_type: "Bearer",
+        refresh_token: oauthRefresh,
+      });
+    }),
+  );
+  mockMcp(
+    url,
+    (request) => {
+      if (request.headers.get("authorization") === `Bearer ${oauthToken}`) {
+        seen.signed++;
+        return;
+      }
+      seen.unsigned++;
+      if (server.answersUnsigned) return;
+      return new HttpResponse(null, {
+        status: 401,
+        headers: { "www-authenticate": `Bearer resource_metadata="${resource}"` },
+      });
+    },
+    offered,
+  );
+  return seen;
+}
+
+/** Follows a pre-registered client's redirect and returns its authorize URL and callback. */
+function approveVendor(begin: Response, vendor: string, seen: { challenge: string | null }) {
+  expect(begin.status).toBe(302);
+  const authorize = new URL(z.url().parse(begin.headers.get("location")));
+  expect(`${authorize.origin}${authorize.pathname}`).toBe(`${vendor}/authorize`);
+  seen.challenge = authorize.searchParams.get("code_challenge");
+  const callback = new URL(z.url().parse(authorize.searchParams.get("redirect_uri")));
+  callback.searchParams.set("state", z.string().parse(authorize.searchParams.get("state")));
+  callback.searchParams.set("code", "fixture-authorization-code");
+  return { authorize, callback };
+}
+
+const readArgs: JSONSchema7 = { type: "object", properties: { query: { type: "string" } } };
+
+it("signs in to Gmail with the pre-registered Google client and keeps it private", async () => {
+  const google = "https://accounts.google.example.test";
+  const seen = mockPreRegisteredMcp({
+    url: "https://gmailmcp.googleapis.com/mcp/v1self",
+    issuer: google,
+    client: { id: "fixture-google-client", secret: "fixture-google-secret" },
+    authMethods: ["client_secret_post", "client_secret_basic"],
+    scopes: ["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.readonly"],
+    answersUnsigned: true,
+    offered: [
+      { name: "search_threads", description: "Search", inputSchema: readArgs },
+      { name: "create_draft", inputSchema: { type: "object" } },
+      { name: "trash_thread", inputSchema: readArgs, annotations: { readOnlyHint: true } },
+    ],
+  });
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_OAUTH");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "gmail", private: false },
+  });
+  expect(start.acknowledgment).toBe("I sent you a setup link in a direct message.");
+  // Google answers unsigned, but Carl still sends the member to sign in before connecting.
+  const { authorize, callback } = approveVendor(
+    await browser(connectUrl(start.text)),
+    google,
+    seen,
+  );
+  expect(seen.unsigned).toBeGreaterThan(0);
+  expect(authorize.searchParams.get("client_id")).toBe("fixture-google-client");
+  expect(authorize.searchParams.get("scope")).toBe(
+    [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/gmail.modify",
+    ].join(" "),
+  );
+  expect(authorize.searchParams.get("access_type")).toBe("offline");
+  expect(authorize.searchParams.get("prompt")).toBe("consent");
+  expect(await stub.mcpTools({ actor: admin, text: "search my Gmail" })).toMatchObject({
+    tools: [],
+  });
+
+  expect((await browser(callback.href)).status).toBe(200);
+  expect(seen.registered).toBe(0);
+  expect(seen.signed).toBeGreaterThan(0);
+  const summary = messages.find(({ text }) => text.includes("Gmail is connected"));
+  expect(summary?.text).toContain("Carl can search and read your email");
+  expect(summary?.channel).toBe("D_MCP");
+  const chosen = await stub.mcpTools({ actor: admin, text: "search my Gmail for the invoice" });
+  expect(chosen.private).toBe(true);
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["search_threads", "auto"],
+    ["create_draft", "ask"],
+    ["trash_thread", "ask"],
+  ]);
+  expect((await stub.mcpTools({ actor: member, text: "search Gmail" })).catalog).toEqual([]);
+  const raw = await runInDurableObject(stub, async (_agent, state) =>
+    JSON.stringify([...(await state.storage.list()).entries()]),
+  );
+  expect(raw).toContain("/carl/tokens");
+  expect(raw).not.toContain("/carl/client");
+  expect(raw).not.toContain("fixture-google-secret");
+  const id = z.string().parse(chosen.tools[0]?.connectionId);
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
+}, 25_000);
+
+it("signs in to HubSpot with its pre-registered client in the token request body", async () => {
+  const hubspot = "https://mcp.hubspot.com";
+  const seen = mockPreRegisteredMcp({
+    url: "https://mcp.hubspot.com/",
+    issuer: hubspot,
+    client: { id: "fixture-hubspot-client", secret: "fixture-hubspot-secret" },
+    authMethods: ["client_secret_post"],
+    scopes: [],
+    offered: [
+      { name: "search_crm_objects", description: "Search", inputSchema: readArgs },
+      { name: "manage_crm_objects", inputSchema: { type: "object" } },
+    ],
+  });
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_OAUTH");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "HubSpot", private: false },
+  });
+  const { authorize, callback } = approveVendor(
+    await browser(connectUrl(start.text)),
+    hubspot,
+    seen,
+  );
+  // One redirect URL for every workspace; the state's nonce names the workspace.
+  expect(callback.origin + callback.pathname).toBe(`${root}/mcp/callback`);
+  expect(callback.searchParams.get("state")).toMatch(/^T_MCP_OAUTH~[\w-]{21}\.c_\w+$/);
+  const forged = new URL(callback);
+  forged.searchParams.set(
+    "state",
+    z.string().parse(callback.searchParams.get("state")).replace("T_MCP_OAUTH~", "T_OTHER~"),
+  );
+  expect((await browser(forged.href)).status).toBe(400);
+  expect(authorize.searchParams.get("client_id")).toBe("fixture-hubspot-client");
+  expect(authorize.searchParams.has("scope")).toBe(false);
+  expect((await browser(callback.href)).status).toBe(200);
+  expect(seen.registered).toBe(0);
+  const chosen = await stub.mcpTools({ actor: member, text: "find the Acme deal in HubSpot" });
+  expect(chosen.private).toBe(false);
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["search_crm_objects", "auto"],
+    ["manage_crm_objects", "ask"],
+  ]);
+  const id = z.string().parse(chosen.tools[0]?.connectionId);
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
+}, 25_000);
+
+it("says plainly that Asana isn't set up when its client variables are missing", async () => {
+  network.use(
+    http.all("https://mcp.asana.com/*", () => {
+      throw new Error("Carl must not contact Asana without a client");
+    }),
+  );
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_ASANA");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "asana", private: false },
+  });
+  expect(start.text).toBe(
+    "Asana isn't set up on this deployment. Ask the operator to register an OAuth app with Asana and set MCP_ASANA_CLIENT_ID and MCP_ASANA_CLIENT_SECRET.",
+  );
+  const list = await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "connections" } });
+  expect(list.text).toContain("You have no connections.");
+});

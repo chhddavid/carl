@@ -22,8 +22,6 @@
 
 Mention `@Carl` in a Slack thread to ask a question, catch up on a conversation, or hand off real work. Carl replies in the same thread. Carl runs on your own AI key, with no token resale when you self-host.
 
-> Carl is in pre-release.
-
 If Carl is useful, please star the repo. It helps other teams find it.
 
 ## Why Carl
@@ -46,7 +44,6 @@ Viktor facts come from viktor.com as of December 2026. "Not public" means the si
 | Integrations | MCP connections, such as Linear and Tavily | 9,800+ tools, per viktor.com |
 | Writes code and opens pull requests | Yes, with the coding add-on | GitHub integration (per viktor.com) |
 | Scheduled and recurring tasks | Yes | Yes |
-| Maturity | Pre-release | Production |
 
 ## Quick start
 

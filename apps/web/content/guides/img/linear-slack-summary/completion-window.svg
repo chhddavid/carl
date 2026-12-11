@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 404" role="img" aria-labelledby="title desc">
+  <title id="title">The digest has two clocks</title>
+  <desc id="desc">The completion window is from Nov 30 at midnight, inclusive, to Dec 7 at midnight, exclusive. A completion at 8:15 am on Dec 7 belongs in the next digest. A blocker discovered at 8:30 am can appear in the 9 am open work snapshot. All times are in America/New_York.</desc>
+  <rect x="1" y="1" width="758" height="402" rx="25" fill="#f7f7ff" stroke="#dcdcf0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#20213a">
+    <text x="34" y="47" fill="#4c4a9f" font-size="16" font-weight="700" letter-spacing="1.5">WEEKLY DIGEST · AMERICA/NEW_YORK</text>
+    <text x="34" y="87" font-size="32" font-weight="750">The digest has two clocks</text>
+    <text x="34" y="133" fill="#39338d" font-size="19" font-weight="700">Count completions in this window</text>
+    <line x1="48" y1="157" x2="352" y2="157" stroke="#5751a7" stroke-width="9" stroke-linecap="round"/>
+    <line x1="356" y1="157" x2="711" y2="157" stroke="#8f93ba" stroke-width="3" stroke-dasharray="6 7"/>
+    <circle cx="48" cy="157" r="9" fill="#494393"/>
+    <circle cx="352" cy="157" r="10" fill="#f7f7ff" stroke="#494393" stroke-width="3"/>
+    <rect x="702" y="149" width="16" height="16" rx="4" fill="#166757"/>
+    <g font-size="18" font-weight="700">
+      <text x="34" y="190">Nov 30 · 00:00</text>
+      <text x="352" y="190" text-anchor="middle">Dec 7 · 00:00</text>
+      <text x="722" y="190" text-anchor="end">Dec 7 · 09:00</text>
+    </g>
+    <g font-size="16" fill="#494b68">
+      <text x="34" y="216">Start is included</text>
+      <text x="352" y="216" text-anchor="middle">Cutoff is excluded</text>
+      <text x="722" y="216" text-anchor="end">Post and snapshot</text>
+    </g>
+    <rect x="34" y="249" width="692" height="118" rx="15" fill="#fff" stroke="#cbcce3"/>
+    <line x1="380" y1="269" x2="380" y2="346" stroke="#dcdcf0"/>
+    <g font-size="20" font-weight="700">
+      <text x="55" y="287" fill="#39338d">Dec 7 · 08:15 completion</text>
+      <text x="401" y="287" fill="#145747">Dec 7 · 08:30 blocker</text>
+    </g>
+    <g font-size="18" fill="#30324d">
+      <text x="55" y="317">Count it next week if the</text>
+      <text x="55" y="342">issue is still complete.</text>
+      <text x="401" y="317">Include it in the 09:00 snapshot</text>
+      <text x="401" y="342">if the blocker is still open.</text>
+    </g>
+  </g>
+</svg>

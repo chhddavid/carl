@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="355" viewBox="0 0 1000 355" role="img" aria-labelledby="title desc">
+<title id="title">Separate two kinds of Slack request</title><desc id="desc">Three checks distinguish a normal Slack response from a separate Cloud run: conversation access, a shared environment, and the repository marker in the actual run.</desc>
+<rect width="1000" height="355" rx="26" fill="#102824"/>
+<g font-family="system-ui, sans-serif">
+<text x="35" y="58" font-size="33" font-weight="750" fill="#f3ffef">Separate two kinds of Slack request</text>
+<text x="36" y="92" font-size="19" fill="#b3d2c8">A plain answer and a task from a repo prove different things</text>
+<rect x="35.0" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="51.0" y="169" font-size="15" font-weight="700" fill="#21735c">01</text>
+<text x="51.0" y="201" font-size="21" font-weight="750" fill="#102824">Slack request</text>
+<text x="51.0" y="231" font-size="17" fill="#294a41">Check the app responds in the</text>
+<text x="51.0" y="253" font-size="17" fill="#294a41">approved conversation.</text>
+<path d="M329.3333333333333 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="354.3333333333333" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="370.3333333333333" y="169" font-size="15" font-weight="700" fill="#21735c">02</text>
+<text x="370.3333333333333" y="201" font-size="21" font-weight="750" fill="#102824">Cloud task</text>
+<text x="370.3333333333333" y="231" font-size="17" fill="#294a41">Name the repository and a</text>
+<text x="370.3333333333333" y="253" font-size="17" fill="#294a41">published shared environment.</text>
+<path d="M648.6666666666666 226h20m-7-6 7 6-7 6" stroke="#90d5bb" stroke-width="2.5" fill="none"/>
+<rect x="673.6666666666666" y="135" width="291.3333333333333" height="181" rx="15" fill="#eafff1"/>
+<text x="689.6666666666666" y="169" font-size="15" font-weight="700" fill="#21735c">03</text>
+<text x="689.6666666666666" y="201" font-size="21" font-weight="750" fill="#102824">Verify the run</text>
+<text x="689.6666666666666" y="231" font-size="17" fill="#294a41">Confirm the requester,</text>
+<text x="689.6666666666666" y="253" font-size="17" fill="#294a41">environment and exact repo</text>
+<text x="689.6666666666666" y="275" font-size="17" fill="#294a41">marker.</text>
+</g></svg>

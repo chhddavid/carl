@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="470" viewBox="0 0 1000 470" role="img" aria-labelledby="title description">
+  <title id="title">What counts as a passing read-only pilot</title>
+  <desc id="description">Verify the public-only user grant and confirm the same user sees both fixture messages in Slack. The agent's Slack search should find the public marker and not the private one. No tool call or a tool error is inconclusive.</desc>
+  <rect x="1" y="1" width="998" height="468" rx="24" fill="#f8f6fd" stroke="#ded5ee"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#23173d">
+    <text x="40" y="54" font-size="29" font-weight="750">What counts as a passing read-only pilot?</text>
+    <text x="40" y="84" font-size="16" fill="#5d5270">First prove the grant is narrow. Then check what actually comes back.</text>
+    <rect x="40" y="109" width="920" height="92" rx="14" fill="#eee7fa" stroke="#dcd1eb"/>
+    <text x="61" y="143" font-size="20" font-weight="700">1. Verify the grant and the fixtures</text>
+    <text x="61" y="173" font-size="16">Only public search is granted. The same Slack user can find both sample messages in Slack.</text>
+    <g stroke="#6040a8" stroke-width="2.5">
+      <line x1="500" y1="201" x2="500" y2="220"/><line x1="262" y1="220" x2="738" y2="220"/><line x1="262" y1="220" x2="262" y2="236"/><line x1="738" y1="220" x2="738" y2="236"/>
+    </g>
+    <path d="M257 232 L262 242 L267 232 Z M733 232 L738 242 L743 232 Z" fill="#6040a8"/>
+    <rect x="40" y="246" width="445" height="105" rx="14" fill="#fff" stroke="#dcd1eb"/>
+    <rect x="515" y="246" width="445" height="105" rx="14" fill="#fff" stroke="#dcd1eb"/>
+    <g font-size="20" font-weight="700">
+      <text x="61" y="281">2. Search the public marker</text><text x="536" y="281">3. Search the private marker</text>
+    </g>
+    <g font-family="ui-monospace, monospace" font-size="15" fill="#50348f">
+      <text x="61" y="308">mcppubliciris</text><text x="536" y="308">mcpprivatemaple</text>
+    </g>
+    <g font-size="15" fill="#5d5270">
+      <text x="61" y="330">Pass: the returned link opens the exact message.</text>
+      <text x="536" y="330">Pass: completed search returns no private match.</text>
+    </g>
+    <rect x="40" y="376" width="920" height="58" rx="14" fill="#fcf0dd" stroke="#e9cf9d"/>
+    <text x="61" y="411" font-size="16" font-weight="700" fill="#6a4419">No tool call or a search error? Inconclusive. Fix it before interpreting an empty result.</text>
+  </g>
+</svg>

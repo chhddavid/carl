@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="338" viewBox="0 0 880 338" role="img" aria-labelledby="title desc">
+  <title id="title">Three Slack bot permission boundaries</title>
+  <desc id="desc">The Slack app scopes and member channels determine Slack intake. The source credential and tool policy determine what the bot can retrieve or change. The reply destination determines who sees the output.</desc>
+  <rect x="1" y="1" width="878" height="336" rx="25" fill="#f7f5ff" stroke="#dcd7f0" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#201b39">
+    <text x="30" y="45" font-size="25" font-weight="750">Where a Slack bot needs permission</text>
+    <text x="30" y="74" font-size="15" fill="#514a6a">Review each boundary before moving the pilot into a real workspace.</text>
+    <rect x="30" y="104" width="250" height="152" rx="16" fill="#ffffff" stroke="#dcd7f0"/>
+    <rect x="315" y="104" width="250" height="152" rx="16" fill="#ffffff" stroke="#dcd7f0"/>
+    <rect x="600" y="104" width="250" height="152" rx="16" fill="#ffffff" stroke="#dcd7f0"/>
+    <g fill="#563aa0">
+      <circle cx="59" cy="134" r="15"/>
+      <circle cx="344" cy="134" r="15"/>
+      <circle cx="629" cy="134" r="15"/>
+    </g>
+    <g text-anchor="middle" font-size="14" font-weight="700" fill="#fff">
+      <text x="59" y="139">1</text><text x="344" y="139">2</text><text x="629" y="139">3</text>
+    </g>
+    <g font-size="14" font-weight="700" letter-spacing="1" fill="#563aa0">
+      <text x="83" y="139">SLACK ACCESS</text><text x="368" y="139">SOURCE ACCESS</text><text x="653" y="139">REPLY AUDIENCE</text>
+    </g>
+    <g font-size="19" font-weight="720">
+      <text x="48" y="178">What can it read?</text>
+      <text x="333" y="178">What can it do?</text>
+      <text x="618" y="178">Who sees the result?</text>
+    </g>
+    <g font-size="15" fill="#514a6a">
+      <text x="48" y="208">Installed scopes</text><text x="48" y="230">and bot channel membership</text>
+      <text x="333" y="208">Connector credential</text><text x="333" y="230">and tool policy</text>
+      <text x="618" y="208">DM recipient or channel</text><text x="618" y="230">members who see the reply</text>
+    </g>
+    <g fill="none" stroke="#7457b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#7457b8" stroke-width="2" fill="none" d="M289 180 H305 M299 175 L305 180 L299 185"/>
+      <path stroke="#7457b8" stroke-width="2" fill="none" d="M574 180 H590 M584 175 L590 180 L584 185"/>
+    </g>
+    <rect x="30" y="276" width="820" height="35" rx="9" fill="#e9e1ff"/>
+    <text x="46" y="299" font-size="15" font-weight="650">Read-only at the source still allows the bot to post what it reads.</text>
+  </g>
+</svg>

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="455" viewBox="0 0 920 455" role="img" aria-labelledby="title description">
+  <title id="title">Diagnose a Slack bot token problem without guessing</title>
+  <desc id="description">Check auth.test first. If it fails, check the loaded secret. If the returned workspace or bot does not match, correct the installation secret. If both match, check channel and scopes for a posting problem or the event subscription and delivery path for a reply problem.</desc>
+  <rect x="1" y="1" width="918" height="453" rx="22" fill="#f4f5fb" stroke="#cbd1e7" stroke-width="2"/>
+  <g font-family="system-ui,Segoe UI,sans-serif">
+    <text x="33" y="48" fill="#202746" font-size="25" font-weight="740">A valid token can still be the wrong token</text>
+    <text x="33" y="76" fill="#495577" font-size="15">Identify which check failed before changing scopes or reinstalling the app.</text>
+    <path d="M398 127h84v-4l7 5-7 5v-4h-84z M398 219h84v-4l7 5-7 5v-4h-84z M207 155h2v29h4l-5 7-5-7h4z M207 247h2v30h4l-5 7-5-7h4z M207 338h2v21h4l-5 7-5-7h4z M398 309h123v50h4l-5 7-5-7h4v-48H398z" fill="#59648b"/>
+    <g fill="#fff" stroke="#cbd1e7" stroke-width="1.4">
+      <rect x="33" y="103" width="365" height="52" rx="10"/><rect x="33" y="195" width="365" height="52" rx="10"/>
+      <rect x="495" y="99" width="392" height="60" rx="10"/><rect x="495" y="190" width="392" height="60" rx="10"/>
+      <rect x="33" y="371" width="365" height="60" rx="10"/><rect x="495" y="371" width="392" height="60" rx="10"/>
+    </g>
+    <rect x="33" y="288" width="365" height="50" rx="10" fill="#e0e6f9" stroke="#b6c1e6" stroke-width="1.4"/>
+    <g fill="#202746" font-size="17" font-weight="700">
+      <text x="52" y="134">Does auth.test return ok?</text>
+      <text x="52" y="226">Do the workspace and bot IDs match?</text>
+      <text x="52" y="319">Identity checks out</text>
+      <text x="514" y="124">Check the loaded secret</text>
+      <text x="514" y="215">Check the installation and environment</text>
+      <text x="52" y="397">If sending fails</text>
+      <text x="514" y="397">If mention events never arrive</text>
+    </g>
+    <g fill="#495577" font-size="13.5">
+      <text x="424" y="122" font-weight="680">No</text><text x="424" y="214" font-weight="680">No</text>
+      <text x="220" y="176" font-weight="680">Yes</text><text x="220" y="270" font-weight="680">Yes</text>
+      <text x="514" y="145">Check its presence, credential type, and validity.</text>
+      <text x="514" y="236">A working token may point to a different bot or team.</text>
+      <text x="52" y="418">Check the approved scope and channel access.</text>
+      <text x="514" y="418">Check the subscription, scope, and delivery path.</text>
+    </g>
+  </g>
+</svg>

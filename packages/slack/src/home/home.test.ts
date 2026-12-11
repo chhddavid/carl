@@ -200,10 +200,29 @@ it("lists the presets that aren't connected yet with their connect commands", ()
   const text = json(view(connected).blocks);
   expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
   expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
-  expect(text).toContain("Intercom (`connect intercom`).");
+  expect(text).toContain("Google Drive (`connect google-drive`).");
   expect(text).not.toContain("connect notion");
+  expect(text).not.toContain("Not set up on this deployment");
   const unconfigured = state({ connections: { mcp: undefined, github: false } });
   expect(json(view(unconfigured).blocks)).not.toContain("Presets:");
+});
+
+it("says which presets this deployment hasn't set up instead of offering them", () => {
+  const text = json(
+    view(
+      state({
+        connections: {
+          mcp: [{ name: "Gmail", status: "active" }],
+          notSetUp: ["hubspot", "gmail", "google-drive"],
+          github: false,
+        },
+      }),
+    ).blocks,
+  );
+  expect(text).toContain("Asana (`connect asana`), Google Calendar (`connect google-calendar`).");
+  expect(text).toContain("Not set up on this deployment: HubSpot, Google Drive.");
+  expect(text).not.toContain("connect hubspot");
+  expect(text).not.toContain("connect google-drive");
 });
 
 it("lists no facts as an empty memory and an unconfigured MCP plainly", () => {

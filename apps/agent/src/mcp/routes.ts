@@ -70,19 +70,35 @@ mcpRoutes.get("/mcp/client/:workspaceId", (context) => {
   });
 });
 
-mcpRoutes.get("/mcp/callback/:workspaceId", async (context) => {
-  const config = agentConfig(context.env);
+/** Forwards an OAuth callback to the workspace it names, if Carl is installed there. */
+async function forwardCallback(env: Env, request: Request, named: string | undefined) {
+  const config = agentConfig(env);
   const baseUrl = config.mcp?.baseUrl;
-  const url = new URL(context.req.url);
-  const target = workspaceId.safeParse(context.req.param("workspaceId"));
+  const url = new URL(request.url);
+  const target = workspaceId.safeParse(named);
+  const callback = mcpCallbackState(url);
   if (
     !baseUrl ||
     !sameHost(url, baseUrl) ||
     !target.success ||
-    !mcpCallbackState(url) ||
-    !(await installed(context.env, config, target.data))
+    !callback ||
+    (callback.workspace !== undefined && callback.workspace !== target.data) ||
+    !(await installed(env, config, target.data))
   )
     return connectLinkExpired();
-  const workspace = await getAgentByName(context.env.WORKSPACE_AGENT, target.data);
-  return workspace.mcpCallback(publicRequest(context.req.raw, baseUrl));
-});
+  const workspace = await getAgentByName(env.WORKSPACE_AGENT, target.data);
+  return workspace.mcpCallback(publicRequest(request, baseUrl));
+}
+
+mcpRoutes.get("/mcp/callback/:workspaceId", (context) =>
+  forwardCallback(context.env, context.req.raw, context.req.param("workspaceId")),
+);
+
+// Pre-registered OAuth apps have one redirect URL; the state's nonce names the workspace.
+mcpRoutes.get("/mcp/callback", (context) =>
+  forwardCallback(
+    context.env,
+    context.req.raw,
+    mcpCallbackState(new URL(context.req.url))?.workspace,
+  ),
+);

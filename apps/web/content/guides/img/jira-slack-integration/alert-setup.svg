@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" role="img" aria-labelledby="title description">
+  <title id="title">Set up and prove a Jira Cloud channel alert</title>
+  <desc id="description">Install Jira Cloud for Slack, link an Atlassian account and enable the site, then set the channel subscription. In the example, creation of a High priority Bug posts and creation of a Medium priority Bug does not.</desc>
+  <rect x="1" y="1" width="898" height="458" rx="24" fill="#f3f6fe" stroke="#cdd7ec" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+    <text x="34" y="43" fill="#3654a4" font-size="15" font-weight="700" letter-spacing="2">JIRA CLOUD + SLACK</text>
+    <text x="34" y="84" fill="#132443" font-size="31" font-weight="750">Set up and prove one channel alert</text>
+    <g fill="#fff" stroke="#c2cfea" stroke-width="1.5">
+      <rect x="34" y="112" width="246" height="150" rx="14"/>
+      <rect x="327" y="112" width="246" height="150" rx="14"/>
+      <rect x="620" y="112" width="246" height="150" rx="14"/>
+    </g>
+    <g fill="none" stroke="#697692" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M288 187H316M308 179L316 187L308 195"/>
+      <path d="M581 187H609M601 179L609 187L601 195"/>
+    </g>
+    <g fill="#3654a4" font-size="16" font-weight="750">
+      <text x="54" y="143">01  WORKSPACE</text>
+      <text x="347" y="143">02  JIRA CLOUD</text>
+      <text x="640" y="143">03  SLACK CHANNEL</text>
+    </g>
+    <g fill="#132443" font-size="22" font-weight="700">
+      <text x="54" y="178">Install the app</text>
+      <text x="347" y="178">Link your account</text>
+      <text x="640" y="178">Subscribe the channel</text>
+    </g>
+    <g fill="#4a5972" font-size="17">
+      <text x="54" y="211">Choose Jira Cloud for Slack</text>
+      <text x="54" y="234">in the right workspace.</text>
+      <text x="347" y="211">Site admin enables Slack</text>
+      <text x="347" y="234">for the chosen Jira site.</text>
+      <text x="640" y="211">Run /jira connect. Set space,</text>
+      <text x="640" y="234">event, type, and priority.</text>
+    </g>
+    <path d="M34 290H866" stroke="#c2cfea" stroke-width="1.5"/>
+    <text x="34" y="324" fill="#132443" font-size="20" font-weight="700">Pilot filter · Creation of a High priority Bug</text>
+    <rect x="34" y="346" width="404" height="77" rx="12" fill="#e1f3ea" stroke="#9bc7b5" stroke-width="1.5"/>
+    <rect x="462" y="346" width="404" height="77" rx="12" fill="#fff" stroke="#c2cfea" stroke-width="1.5"/>
+    <g font-size="18">
+      <text x="53" y="375" fill="#194c3c" font-weight="700">Create High Bug</text>
+      <text x="53" y="402" fill="#194c3c">1 channel alert expected</text>
+      <text x="481" y="375" fill="#263954" font-weight="700">Create Medium Bug</text>
+      <text x="481" y="402" fill="#4a5972">No channel alert expected</text>
+    </g>
+  </g>
+</svg>

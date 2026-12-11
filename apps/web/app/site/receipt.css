@@ -226,7 +226,7 @@
   display: grid;
   grid-template-columns: 1.12fr 1fr;
   gap: 16px;
-  align-items: stretch;
+  align-items: start;
 }
 .cost-receipt .cr-col-h {
   display: flex;
@@ -252,7 +252,6 @@
 /* receipt paper */
 .cost-receipt .cr-paper {
   position: relative;
-  flex: 1;
   background: #fff;
   border-radius: 14px 14px 0 0;
   padding: 20px 20px 26px;
@@ -281,15 +280,6 @@
   align-items: baseline;
   gap: 12px;
   padding: 6px 0;
-  opacity: 0;
-  transform: translateY(6px);
-  transition:
-    opacity 0.3s ease,
-    transform 0.3s ease;
-}
-.cost-receipt .cr-row.on {
-  opacity: 1;
-  transform: none;
 }
 .cost-receipt .cr-row span:first-child {
   color: var(--cr-ink-3);
@@ -332,12 +322,15 @@
   height: 0;
   border-top: 2px dashed var(--cr-line);
   margin: 10px 0 8px;
-  transform: scaleX(0);
   transform-origin: left;
-  transition: transform 0.45s ease;
 }
 .cost-receipt .cr-rule.on {
-  transform: none;
+  animation: cr-draw 0.45s ease;
+}
+@keyframes cr-draw {
+  from {
+    transform: scaleX(0);
+  }
 }
 .cost-receipt .cr-row-total {
   align-items: center;
@@ -370,18 +363,13 @@
   margin-top: 14px;
   font: 400 11.5px/1.45 var(--cr-mono);
   color: var(--cr-ink-3);
-  opacity: 0;
-  transition: opacity 0.4s ease;
-}
-.cost-receipt .cr-note.on {
-  opacity: 1;
 }
 
-/* hosted / own key toggle */
+/* hosted / own key / viktor tabs, above both columns */
 .cost-receipt .cr-toggle {
-  margin-top: 10px;
+  margin-top: 18px;
   display: inline-flex;
-  align-self: flex-start;
+  max-width: 100%;
   background: #fff;
   border-radius: 999px;
   padding: 4px;
@@ -396,6 +384,7 @@
   color: var(--cr-ink-3);
   padding: 8px 12px;
   border-radius: 999px;
+  white-space: nowrap;
   transition:
     background 0.2s ease,
     color 0.2s ease;
@@ -411,7 +400,6 @@
 
 /* credit plan side */
 .cost-receipt .cr-credits {
-  flex: 1;
   background: #ecece9;
   border-radius: 14px;
   padding: 20px;
@@ -461,11 +449,6 @@
   justify-content: space-between;
   gap: 12px;
   align-items: baseline;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-.cost-receipt .cr-burn.on {
-  opacity: 1;
 }
 .cost-receipt .cr-burn b {
   font-weight: 500;
@@ -476,16 +459,13 @@
   display: grid;
   gap: 8px;
 }
+.cost-receipt:not(.cr-measure) .cr-hidden:not(:has(.on)) {
+  display: none;
+}
 .cost-receipt .cr-shrug {
-  margin-top: auto;
-  padding-top: 6px;
+  padding-top: 2px;
   font: 400 11.5px/1.45 var(--cr-mono);
   color: var(--cr-ink-3);
-  opacity: 0;
-  transition: opacity 0.4s ease;
-}
-.cost-receipt .cr-shrug.on {
-  opacity: 1;
 }
 .cost-receipt .cr-hid {
   display: flex;
@@ -494,11 +474,6 @@
   align-items: baseline;
   padding-top: 8px;
   border-top: 1px solid rgba(0, 0, 0, 0.06);
-  opacity: 0;
-  transition: opacity 0.35s ease;
-}
-.cost-receipt .cr-hid.on {
-  opacity: 1;
 }
 .cost-receipt .cr-hid span:first-child {
   color: var(--cr-ink-3);
@@ -549,8 +524,8 @@
   .cost-receipt .cr-credits {
     padding: 18px 16px;
   }
-  .cost-receipt .cr-shrug {
-    margin-top: 0;
+  .cost-receipt .cr-toggle button {
+    padding: 8px 11px;
   }
 }
 @container (max-width: 360px) {
@@ -580,4 +555,54 @@
 .cost-receipt .cr-row-server span:last-child {
   font-weight: 500;
   color: var(--cr-ink);
+}
+
+/* Lines print one by one: a line takes no space until it prints, so the cards hug what is on
+   them. receipt.js reserves the final height on .cr-cols (measured with .cr-measure on), so the
+   page below never moves. */
+.cost-receipt:not(.cr-measure) .cr-anim:not(.on) {
+  display: none;
+}
+.cost-receipt .cr-row.on,
+.cost-receipt .cr-note.on,
+.cost-receipt .cr-burn.on,
+.cost-receipt .cr-hid.on,
+.cost-receipt .cr-shrug.on {
+  animation: cr-in 0.3s ease;
+}
+@keyframes cr-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* tabs: carl lines (hosted, your own key) or viktor lines */
+.cost-receipt[data-mode="viktor"] [data-m="carl"],
+.cost-receipt:not([data-mode="viktor"]) [data-m="viktor"] {
+  display: none;
+}
+.cost-receipt .cr-row-wrap span:last-child {
+  white-space: normal;
+  text-wrap: balance;
+}
+.cost-receipt .cr-row-hidden span:last-child {
+  color: var(--cr-ink-3);
+  font-style: italic;
+}
+.cost-receipt .cr-hid-known span:last-child {
+  color: var(--cr-ink-2);
+  font-style: normal;
+}
+.cost-receipt[data-mode="viktor"] .cr-total {
+  font-size: clamp(24px, 4.8cqi, 30px);
+  letter-spacing: -0.04em;
+}
+
+.cost-receipt .cr-row-est span:last-child {
+  font-weight: 500;
+  color: var(--cr-ink);
+}
+.cost-receipt .cr-row-est + .cr-row-sub {
+  padding-top: 0;
 }

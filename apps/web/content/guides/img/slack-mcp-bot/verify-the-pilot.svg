@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="415" viewBox="0 0 1040 415" role="img" aria-labelledby="title description">
+  <title id="title">Four tests for a read-only MCP pilot</title>
+  <desc id="description">Find a known issue. Change the status in Linear and verify the new result. With the connection owner's Slack account, test an excluded Linear team. With a different Slack member, test the private connection.</desc>
+  <rect x="1" y="1" width="1038" height="413" rx="25" fill="#133B34" stroke="#275448" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="34" y="49" font-size="15" font-weight="750" letter-spacing="2" fill="#B2DACC">LINEAR FIXTURE  /  PILOT-42</text>
+    <text x="34" y="92" font-size="33" font-weight="750" fill="#F7FFF9">A connected label is only the first check</text>
+    <g fill="#F1F8F3">
+      <rect x="34" y="123" width="466" height="116" rx="14"/>
+      <rect x="540" y="123" width="466" height="116" rx="14"/>
+      <rect x="540" y="266" width="466" height="116" rx="14"/>
+      <rect x="34" y="266" width="466" height="116" rx="14"/>
+    </g>
+    <g fill="none" stroke="#90B6AD" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M508 181H531m-7-6 7 6-7 6"/>
+      <path d="M773 244V260m-6-6 6 6 6-6"/>
+      <path d="M532 324H509m7-6-7 6 7 6"/>
+    </g>
+    <g fill="#D9ECE2">
+      <circle cx="66" cy="158" r="15"/>
+      <circle cx="572" cy="158" r="15"/>
+      <circle cx="572" cy="301" r="15"/>
+      <circle cx="66" cy="301" r="15"/>
+    </g>
+    <g text-anchor="middle" fill="#245C4B" font-size="15" font-weight="750">
+      <text x="66" y="163">1</text>
+      <text x="572" y="163">2</text>
+      <text x="572" y="306">3</text>
+      <text x="66" y="306">4</text>
+    </g>
+    <g fill="#173D33" font-size="23" font-weight="730">
+      <text x="91" y="166">Find the known issue</text>
+      <text x="597" y="166">Verify a fresh answer</text>
+      <text x="597" y="309">Test an excluded team</text>
+      <text x="91" y="309">Test a second Slack member</text>
+    </g>
+    <g fill="#3A5D52" font-size="17">
+      <text x="92" y="198">The source link and In Progress status</text>
+      <text x="92" y="220">match the issue in Linear.</text>
+      <text x="597" y="198">Change the status to Done in Linear.</text>
+      <text x="597" y="220">Ask again without supplying the answer.</text>
+      <text x="597" y="341">Same Slack account, different Linear</text>
+      <text x="597" y="363">team. Expect no issue details.</text>
+      <text x="92" y="341">Same allowed issue, different Slack</text>
+      <text x="92" y="363">account. Expect no private lookup.</text>
+    </g>
+  </g>
+</svg>

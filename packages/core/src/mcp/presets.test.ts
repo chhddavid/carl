@@ -5,6 +5,7 @@ import {
   findMcpPreset,
   mcpPreset,
   mcpPresets,
+  presetNotSetUp,
   selectConnections,
 } from "./presets.js";
 
@@ -39,6 +40,11 @@ describe("MCP presets", () => {
       posthog: ["oauth", "https://mcp.posthog.com/mcp"],
       granola: ["oauth", "https://mcp.granola.ai/mcp"],
       intercom: ["oauth", "https://mcp.intercom.com/mcp"],
+      hubspot: ["oauth", "https://mcp.hubspot.com/"],
+      asana: ["oauth", "https://mcp.asana.com/v2/mcp"],
+      gmail: ["oauth", "https://gmailmcp.googleapis.com/mcp/v1self"],
+      "google-calendar": ["oauth", "https://calendarmcp.googleapis.com/mcp/v1self"],
+      "google-drive": ["oauth", "https://drivemcp.googleapis.com/mcp/v1self"],
     });
   });
 
@@ -46,7 +52,8 @@ describe("MCP presets", () => {
     expect(findMcpPreset("Notion")).toBe("notion");
     expect(findMcpPreset("JIRA")).toBe("atlassian");
     expect(findMcpPreset("confluence")).toBe("atlassian");
-    expect(findMcpPreset("hubspot")).toBeUndefined();
+    expect(findMcpPreset("GCal")).toBe("google-calendar");
+    expect(findMcpPreset("salesforce")).toBeUndefined();
   });
 
   it("selects a preset connection when a request names the product it covers", () => {
@@ -64,6 +71,32 @@ describe("MCP presets", () => {
     expect(selectConnections("jiraffe notes", connections)).toEqual([]);
     expect(couldSelectMcpConnection("what did we agree in Granola yesterday?")).toBe(true);
     expect(couldSelectMcpConnection("top Sentry errors since the release")).toBe(true);
+  });
+});
+
+describe("presets with a pre-registered OAuth client", () => {
+  it("say plainly when this deployment hasn't set the vendor's variables", () => {
+    const google = { clientId: "fixture-id", clientSecret: "fixture-secret" };
+    expect(presetNotSetUp("gmail", { google })).toBeUndefined();
+    expect(presetNotSetUp("linear", {})).toBeUndefined();
+    expect(presetNotSetUp("google-drive", { hubspot: google })).toBe(
+      "Google Drive isn't set up on this deployment. Ask the operator to register an OAuth app with Google and set MCP_GOOGLE_CLIENT_ID and MCP_GOOGLE_CLIENT_SECRET.",
+    );
+    expect(presetNotSetUp("asana", {})).toContain(
+      "MCP_ASANA_CLIENT_ID and MCP_ASANA_CLIENT_SECRET",
+    );
+    expect(presetNotSetUp("hubspot", {})).toContain("MCP_HUBSPOT_CLIENT_ID");
+  });
+
+  it("keep Google's personal data private and ask only for the documented scopes", () => {
+    for (const preset of ["gmail", "google-calendar", "google-drive"] as const) {
+      const { private: personal, oauthClient } = mcpPresets[preset];
+      expect(personal).toBe(true);
+      expect(oauthClient?.params).toEqual({ access_type: "offline", prompt: "consent" });
+      expect(oauthClient?.scopes?.join(" ")).not.toContain("https://mail.google.com/");
+    }
+    expect(mcpPresets.hubspot.private).toBeUndefined();
+    expect(mcpPresets.asana.oauthClient).toEqual({ vendor: "asana" });
   });
 });
 
@@ -98,6 +131,26 @@ describe("preset tool policy defaults", () => {
     ["intercom", "search_conversations", "auto"],
     ["intercom", "add_internal_note", "ask"],
     ["intercom", "update_conversation", "ask"],
+    ["hubspot", "search_crm_objects", "auto"],
+    ["hubspot", "get_crm_objects", "auto"],
+    ["hubspot", "manage_crm_objects", "ask"],
+    ["hubspot", "manage_marketing_email", "ask"],
+    ["asana", "get_my_tasks", "auto"],
+    ["asana", "search_objects", "auto"],
+    ["asana", "update_tasks", "ask"],
+    ["asana", "delete_task", "ask"],
+    ["gmail", "search_threads", "auto"],
+    ["gmail", "get_message", "auto"],
+    ["gmail", "create_draft", "ask"],
+    ["gmail", "trash_thread", "ask"],
+    ["google-calendar", "list_events", "auto"],
+    ["google-calendar", "suggest_time", "auto"],
+    ["google-calendar", "create_event", "ask"],
+    ["google-calendar", "respond_to_event", "ask"],
+    ["google-drive", "search_files", "auto"],
+    ["google-drive", "read_file_content", "auto"],
+    ["google-drive", "download_file_content", "ask"],
+    ["google-drive", "update_file", "ask"],
   ] as const)("%s %s is %s", (preset, name, expected) => {
     expect(decideToolPolicy({ ...tool, name }, { preset }, clean)).toBe(expected);
   });

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="367" viewBox="0 0 900 367" role="img" aria-labelledby="title description">
+  <title id="title">Troubleshoot an alert by tracing the event, run and Slack post</title>
+  <desc id="description">First find the event in Workbench. Next find the workflow run and inspect the Slack step. Finally locate the post in the exact workspace and channel. Each check identifies where to investigate when its evidence is missing.</desc>
+  <rect x="1" y="1" width="898" height="365" rx="20" fill="#f3f5fc" stroke="#d7dded" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="28" y="38" fill="#403788" font-size="13" font-weight="750" letter-spacing="2">FAILED PAYMENT ALERT · DELIVERY CHECK</text>
+    <text x="28" y="73" fill="#19243c" font-size="26" font-weight="750">Follow the invoice ID through all 3 checks</text>
+    <g fill="#fff" stroke="#cdd4e8" stroke-width="2">
+      <rect x="28" y="99" width="251" height="233" rx="14"/>
+      <rect x="325" y="99" width="251" height="233" rx="14"/>
+      <rect x="622" y="99" width="250" height="233" rx="14"/>
+    </g>
+    <g fill="#e9e3ff">
+      <circle cx="55" cy="127" r="13"/><circle cx="352" cy="127" r="13"/><circle cx="649" cy="127" r="13"/>
+    </g>
+    <g fill="#403788" font-size="13" font-weight="750" text-anchor="middle">
+      <text x="55" y="132">1</text><text x="352" y="132">2</text><text x="649" y="132">3</text>
+    </g>
+    <g fill="#19243c" font-size="18" font-weight="700">
+      <text x="76" y="134">Find the Stripe event</text><text x="373" y="134">Inspect the run</text><text x="670" y="134">Find the Slack post</text>
+    </g>
+    <g fill="#455571" font-size="15">
+      <text x="45" y="166">Match the event type and</text><text x="45" y="189">invoice ID in Workbench.</text>
+      <text x="342" y="166">Find the matching run and</text><text x="342" y="189">check the Slack step result.</text>
+      <text x="639" y="166">Find the matching ID in</text><text x="639" y="189">the configured channel.</text>
+    </g>
+    <line x1="286" y1="167" x2="312" y2="167" stroke="#5048a7" stroke-width="2.5"/>
+    <polygon points="312,162 321,167 312,172" fill="#5048a7"/>
+    <line x1="583" y1="167" x2="609" y2="167" stroke="#5048a7" stroke-width="2.5"/>
+    <polygon points="609,162 618,167 609,172" fill="#5048a7"/>
+    <g fill="#f5f1ff">
+      <rect x="44" y="216" width="219" height="100" rx="10"/><rect x="341" y="216" width="219" height="100" rx="10"/><rect x="638" y="216" width="218" height="100" rx="10"/>
+    </g>
+    <g fill="#403788" font-size="13" font-weight="750">
+      <text x="56" y="239">NO EVENT?</text><text x="353" y="239">NO RUN OR FAILED STEP?</text><text x="650" y="239">NO POST?</text>
+    </g>
+    <g fill="#455571" font-size="14">
+      <text x="56" y="262">Check the Stripe account,</text><text x="56" y="283">sandbox and actual</text><text x="56" y="304">collection attempt.</text>
+      <text x="353" y="262">Check trigger conditions</text><text x="353" y="283">or read the error on the</text><text x="353" y="304">failed step.</text>
+      <text x="650" y="262">Check the Slack workspace,</text><text x="650" y="283">selected channel and the</text><text x="650" y="304">reader’s access.</text>
+    </g>
+  </g>
+</svg>

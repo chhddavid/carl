@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 476" role="img" aria-labelledby="title desc">
+  <title id="title">Score the synthetic Payments digest</title>
+  <desc id="desc">PAY-31 is the single completion. PAY-32 is the single blocker, with PLAT-8 as evidence only. PAY-34 and PAY-36 are the two other active issues. PAY-33, PAY-35, and PAY-37 are excluded. PAY-38 is unverified and is not included in the counts.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5 0 10Z" fill="#605b9c"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="474" rx="25" fill="#f7f7ff" stroke="#dcdcf0" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#20213a">
+    <text x="34" y="47" fill="#4c4a9f" font-size="16" font-weight="700" letter-spacing="1.5">PAYMENTS · FICTIONAL CHECK</text>
+    <text x="34" y="87" font-size="32" font-weight="750">Score the digest before posting</text>
+    <g font-size="16" font-weight="700" fill="#545577">
+      <text x="35" y="125">ISSUE EVIDENCE</text>
+      <text x="430" y="125">DIGEST RESULT</text>
+    </g>
+    <g fill="#fff" stroke="#cdcce6">
+      <rect x="34" y="140" width="329" height="55" rx="12"/>
+      <rect x="34" y="208" width="329" height="55" rx="12"/>
+      <rect x="34" y="276" width="329" height="55" rx="12"/>
+      <rect x="34" y="344" width="329" height="93" rx="12"/>
+    </g>
+    <g font-size="18" font-weight="650">
+      <text x="53" y="174">PAY-31 · Verified in window</text>
+      <text x="53" y="242">PAY-32 · Open blocker PLAT-8</text>
+      <text x="53" y="310">PAY-34 and PAY-36 · Active</text>
+      <text x="53" y="378">PAY-33, PAY-35, PAY-37</text>
+      <text x="53" y="413">PAY-38 · No verified date</text>
+    </g>
+    <g stroke="#605b9c" stroke-width="2.5" marker-end="url(#tip)">
+      <line x1="375" y1="168" x2="417" y2="168"/>
+      <line x1="375" y1="236" x2="417" y2="236"/>
+      <line x1="375" y1="304" x2="417" y2="304"/>
+      <line x1="375" y1="373" x2="417" y2="373"/>
+      <line x1="375" y1="408" x2="417" y2="408"/>
+    </g>
+    <rect x="430" y="140" width="297" height="55" rx="12" fill="#e6f5eb" stroke="#b5d6c1"/>
+    <rect x="430" y="208" width="297" height="55" rx="12" fill="#fff0db" stroke="#e9c997"/>
+    <rect x="430" y="276" width="297" height="55" rx="12" fill="#e8eaff" stroke="#c5c6e8"/>
+    <rect x="430" y="344" width="297" height="93" rx="12" fill="#efeff7" stroke="#d3d3e2"/>
+    <g font-weight="750" font-size="20">
+      <text x="447" y="174" fill="#18543e">1 completed in Linear</text>
+      <text x="447" y="242" fill="#704009">1 blocked</text>
+      <text x="447" y="310" fill="#37317d">2 in progress</text>
+      <text x="447" y="379" fill="#444663">Excluded</text>
+      <text x="447" y="414" fill="#444663">Not verified</text>
+    </g>
+    <text x="708" y="242" text-anchor="end" font-size="15" fill="#704009">PLAT-8 not counted</text>
+  </g>
+</svg>

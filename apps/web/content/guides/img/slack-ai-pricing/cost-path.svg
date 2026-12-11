@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="424" viewBox="0 0 960 424" role="img" aria-labelledby="title description">
+  <title id="title">Which Slack AI cost should you check?</title>
+  <desc id="description">Built-in AI features map to plan and admin settings. Slackbot requests use the member allowance first, then either stop at the limit or consume action credits if Flex is eligible and enabled.</desc>
+  <rect x="1" y="1" width="958" height="422" rx="22" fill="#f3f6fa" stroke="#d4dfe8" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="34" y="48" font-size="27" font-weight="700" fill="#16293a">Which Slack AI cost should you check?</text>
+    <text x="34" y="75" font-size="16" fill="#44576a">Start with the exact job, not the name of the AI feature.</text>
+    <rect x="349" y="96" width="262" height="50" rx="11" fill="#193c52"/>
+    <text x="480" y="127" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">What does the team need?</text>
+    <path d="M479 146h2v21h-2z M240 165h480v2H240z M240 166h2v13h-2z M718 166h2v13h-2z" fill="#62758a"/>
+    <path d="M236 178h10l-5 9z M714 178h10l-5 9z" fill="#62758a"/>
+    <rect x="34" y="188" width="414" height="94" rx="13" fill="#fff" stroke="#c6d5e0"/>
+    <text x="54" y="216" font-size="19" font-weight="700" fill="#16293a">A built-in AI feature</text>
+    <text x="54" y="240" font-size="16" fill="#44576a">Thread summaries, huddle notes or AI steps</text>
+    <text x="54" y="263" font-size="16" font-weight="600" fill="#155c52">Check the plan and admin settings.</text>
+    <rect x="512" y="188" width="414" height="94" rx="13" fill="#fff" stroke="#c6d5e0"/>
+    <text x="532" y="216" font-size="19" font-weight="700" fill="#16293a">More Slackbot requests</text>
+    <text x="532" y="240" font-size="16" fill="#44576a">Start with each member’s included allowance.</text>
+    <text x="532" y="263" font-size="16" font-weight="600" fill="#155c52">If they hit the limit, check Flex eligibility.</text>
+    <path d="M718 282h2v23h-2z M385 303h358v2H385z M385 304h2v11h-2z M741 304h2v11h-2z" fill="#62758a"/>
+    <path d="M381 314h10l-5 9z M737 314h10l-5 9z" fill="#62758a"/>
+    <rect x="222" y="324" width="328" height="66" rx="12" fill="#fff" stroke="#c6d5e0"/>
+    <text x="240" y="351" font-size="18" font-weight="700" fill="#16293a">Flex isn't enabled</text>
+    <text x="240" y="374" font-size="15" fill="#44576a">The plan’s limit still applies.</text>
+    <rect x="558" y="324" width="368" height="66" rx="12" fill="#e1f3eb" stroke="#9bc7b9"/>
+    <text x="576" y="351" font-size="18" font-weight="700" fill="#124b43">Flex is eligible and enabled</text>
+    <text x="576" y="374" font-size="15" fill="#234f4c">Metered actions draw from the wallet.</text>
+  </g>
+</svg>

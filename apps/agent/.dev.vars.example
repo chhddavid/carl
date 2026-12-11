@@ -53,3 +53,15 @@ GITHUB_APP_SLUG=
 CARL_AGENT_URL=
 MCP_TOKEN_ENCRYPTION_KEY=
 MCP_ALLOW_PRIVATE_HOSTS=
+# Optional pre-registered OAuth clients, one pair per vendor without dynamic registration.
+# Register an app with the vendor using <CARL_AGENT_URL>/mcp/callback/<Slack team ID> as its
+# redirect URL. Leave a pair empty and its presets say they aren't set up on this deployment.
+# HubSpot preset.
+MCP_HUBSPOT_CLIENT_ID=
+MCP_HUBSPOT_CLIENT_SECRET=
+# Asana preset.
+MCP_ASANA_CLIENT_ID=
+MCP_ASANA_CLIENT_SECRET=
+# Gmail, Google Calendar and Google Drive presets.
+MCP_GOOGLE_CLIENT_ID=
+MCP_GOOGLE_CLIENT_SECRET=

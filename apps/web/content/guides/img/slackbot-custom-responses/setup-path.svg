@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 376" role="img" aria-labelledby="title desc">
+  <title id="title">Two routes to Slack Automated Messages</title>
+  <desc id="desc">Free, Pro, and Business Plus start from the workspace name and Tools and settings. Enterprise starts from the organization name and requires choosing the workspace. Both open Automated Messages, add and save a phrase and reply, and test in a DM to yourself.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M1 1l5 3-5 3" fill="none" stroke="#516472" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="374" rx="22" fill="#F5F8F8" stroke="#D3E1DF" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" fill="#203646">
+    <text x="32" y="42" font-size="26" font-weight="700">Two routes to Automated Messages</text>
+    <text x="32" y="68" font-size="15" fill="#516472">Start on Slack desktop. Choose the route for your plan.</text>
+    <rect x="32" y="92" width="334" height="121" rx="12" fill="#FFFFFF" stroke="#CCD9DF" stroke-width="1.5"/>
+    <rect x="394" y="92" width="334" height="121" rx="12" fill="#FFFFFF" stroke="#CCD9DF" stroke-width="1.5"/>
+    <text x="53" y="121" font-size="17" font-weight="700" fill="#075E59">Free, Pro, and Business+</text>
+    <text x="53" y="149" font-size="17">Home → Workspace name</text>
+    <text x="53" y="172" font-size="17">Tools &amp; settings</text>
+    <text x="53" y="195" font-size="17">Customize workspace</text>
+    <text x="415" y="121" font-size="17" font-weight="700" fill="#075E59">Enterprise</text>
+    <text x="415" y="149" font-size="17">Home → Organization name</text>
+    <text x="415" y="172" font-size="17">Customize workspace</text>
+    <text x="415" y="195" font-size="17">Choose a workspace</text>
+    <g fill="none" stroke="#516472" stroke-width="2" stroke-linecap="round">
+      <path d="M199 213v18h181M561 213v18H380"/>
+      <path d="M380 231v17" marker-end="url(#arrow)"/>
+    </g>
+    <rect x="120" y="249" width="520" height="95" rx="12" fill="#0C4F4F"/>
+    <text x="380" y="278" text-anchor="middle" font-size="20" font-weight="700" fill="#FFFFFF">Automated Messages → Add Message</text>
+    <text x="380" y="305" text-anchor="middle" font-size="17" fill="#D6F1EA">Enter a phrase and a reply, then save.</text>
+    <text x="380" y="328" text-anchor="middle" font-size="17" fill="#D6F1EA">Test the phrase in a DM to yourself.</text>
+  </g>
+</svg>
