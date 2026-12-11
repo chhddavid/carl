@@ -1,4 +1,4 @@
-import { mcpPreset, mcpPresets, memberId, workspaceId } from "@carl/core";
+import { mcpPreset, mcpPresets, memberId, presetNotSetUp, workspaceId } from "@carl/core";
 import { connectLaterText } from "@carl/slack";
 import { signSlackRequest } from "@carl/testing";
 import { setupNetwork } from "@msw/cloudflare";
@@ -148,6 +148,11 @@ it("starts the connect flow for every preset button and explains how to connect 
     const click = welcomeClick(admin, { action_id: `onboarding:connect:${preset}`, value: preset });
     expect((await interact(click)).status).toBe(200);
     const [link] = directMessages();
+    // The test deployment leaves Asana's pre-registered client unset.
+    if (preset === "asana") {
+      expect(link).toBe(presetNotSetUp("asana", {}));
+      continue;
+    }
     expect(link).toContain("https://carl.example.test/mcp/connect/");
     expect(link).toContain(`Connect ${mcpPresets[preset].name}`);
   }

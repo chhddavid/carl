@@ -1,4 +1,12 @@
-import { ConfigError, ValidationError, addMicroUsd, usd } from "@carl/core";
+import {
+  ConfigError,
+  ValidationError,
+  addMicroUsd,
+  mcpOAuthClientVars,
+  mcpOAuthVendor,
+  usd,
+} from "@carl/core";
+import type { McpOAuthClient, McpOAuthVendor } from "@carl/core";
 import { DEFAULT_MODEL_ID, applyFee } from "@carl/metering";
 import { z } from "zod";
 
@@ -142,13 +150,32 @@ const agentUrl = optionalSecret.pipe(
     .optional(),
 );
 
+/** Each vendor's pre-registered OAuth client, when both of its variables are set. */
+function mcpOAuthClients(env: Readonly<Record<string, unknown>>) {
+  const clients: Partial<Record<McpOAuthVendor, McpOAuthClient>> = {};
+  for (const vendor of mcpOAuthVendor.options) {
+    const vars = mcpOAuthClientVars[vendor];
+    const clientId = env[vars.clientId];
+    const clientSecret = env[vars.clientSecret];
+    if (typeof clientId === "string" && typeof clientSecret === "string")
+      clients[vendor] = { clientId, clientSecret };
+  }
+  return clients;
+}
+
 const mcpFields = z
   .object({
     CARL_AGENT_URL: agentUrl,
     MCP_TOKEN_ENCRYPTION_KEY: optionalSecret.pipe(slackTokenEncryptionKey.optional()),
     MCP_ALLOW_PRIVATE_HOSTS: z.literal("true").optional().catch(undefined).transform(Boolean),
+    ...Object.fromEntries(
+      Object.values(mcpOAuthClientVars).flatMap(({ clientId, clientSecret }) => [
+        [clientId, optionalSecret],
+        [clientSecret, optionalSecret],
+      ]),
+    ),
   })
-  .transform(({ CARL_AGENT_URL, MCP_TOKEN_ENCRYPTION_KEY, MCP_ALLOW_PRIVATE_HOSTS }) => ({
+  .transform(({ CARL_AGENT_URL, MCP_TOKEN_ENCRYPTION_KEY, MCP_ALLOW_PRIVATE_HOSTS, ...env }) => ({
     /** The agent's public origin, for links Carl gives out such as schedule webhook URLs. */
     agentUrl: CARL_AGENT_URL,
     /** Also seals model keys saved from App Home; needs no agent origin. */
@@ -159,6 +186,7 @@ const mcpFields = z
             baseUrl: CARL_AGENT_URL,
             secret: MCP_TOKEN_ENCRYPTION_KEY,
             allowPrivate: MCP_ALLOW_PRIVATE_HOSTS,
+            oauthClients: mcpOAuthClients(env),
           }
         : undefined,
   }));

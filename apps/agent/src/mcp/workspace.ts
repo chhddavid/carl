@@ -11,6 +11,7 @@ import {
   mcpPresets,
   mcpSearchRequest,
   mcpToolRequest,
+  presetNotSetUp,
   replyPrivately,
   searchDescription,
   selectConnections,
@@ -22,6 +23,7 @@ import type {
   Logger,
   McpActor,
   McpCatalogEntry,
+  McpOAuthClients,
   McpSearchRequest,
   McpSearchResult,
   McpToolRequest,
@@ -41,6 +43,7 @@ import {
   connectLinkExpired,
   connectedPage,
   failedPage,
+  notSetUpPage,
   readBearerKey,
 } from "./browser.js";
 import { argumentProblem, refused } from "./client.js";
@@ -110,6 +113,8 @@ export interface McpSelection {
 interface Services {
   readonly baseUrl: string;
   readonly allowPrivate: boolean;
+  /** Pre-registered OAuth clients for vendors without dynamic registration. */
+  readonly oauthClients: McpOAuthClients;
   readonly workspace: WorkspaceId;
   readonly store: McpStore;
   readonly crypto: McpCrypto;
@@ -407,6 +412,8 @@ export class WorkspaceMcp {
     const definition = matching && mcpPresets[matching];
     if (definition && alias)
       return { text: `Use the preset name ${definition.name} for this endpoint.` };
+    const notSetUp = matching && presetNotSetUp(matching, this.services.oauthClients);
+    if (notSetUp) return { text: notSetUp };
     const hostname = url.hostname.replace(/^mcp\./, "");
     const name =
       definition?.name ?? customConnectionName(alias ?? hostname.split(".")[0] ?? hostname);
@@ -417,7 +424,7 @@ export class WorkspaceMcp {
           name,
           preset: matching ?? null,
           url: definition?.url ?? url.href,
-          visibility: isPrivate ? "private" : "workspace",
+          visibility: isPrivate || definition?.private ? "private" : "workspace",
         },
         actor,
         ref,
@@ -847,6 +854,8 @@ export class WorkspaceMcp {
         !this.store.checkLink(row.id, claims.nonce, false)
       )
         return connectLinkExpired();
+      const notSetUp = row.preset && presetNotSetUp(row.preset, this.services.oauthClients);
+      if (notSetUp) return notSetUpPage(notSetUp);
       const form = row.preset ? mcpPresets[row.preset] : { name: row.name };
       if (row.auth === "bearer" && request.method === "GET") return bearerForm(token, form);
       if ((request.method === "POST") !== (row.auth === "bearer")) return connectLinkExpired();
@@ -892,7 +901,12 @@ export class WorkspaceMcp {
   callback(request: Request) {
     const url = new URL(request.url);
     const callback = mcpCallbackState(url);
-    if (url.origin !== this.services.baseUrl || !callback) return connectLinkExpired();
+    if (
+      url.origin !== this.services.baseUrl ||
+      !callback ||
+      (callback.workspace !== undefined && callback.workspace !== this.services.workspace)
+    )
+      return connectLinkExpired();
     return this.withConnection(callback.id, async () => {
       const row = this.store.get(callback.id);
       if (

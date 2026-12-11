@@ -84,7 +84,7 @@ it("runs every command tool as the message's member and keeps the commands' perm
 
   expect(await asMember.connect({ target: "linear", private: false })).toBe(adminOnly);
   expect(posts.some(({ text }) => text.includes("/mcp/connect/"))).toBe(false);
-  expect(await asMember.connect({ target: "hubspot", private: false })).toContain("connect <");
+  expect(await asMember.connect({ target: "salesforce", private: false })).toContain("connect <");
 
   const sent = await asAdmin.connect({ target: "linear", private: false });
   expect(sent).toContain("I sent you a setup link in a direct message.");

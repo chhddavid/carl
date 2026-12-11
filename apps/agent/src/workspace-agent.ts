@@ -8,8 +8,11 @@ import {
   SpendLimitError,
   ToolLimitError,
   ValidationError,
+  mcpPreset,
+  mcpPresets,
   memberId,
   microUsd,
+  presetNotSetUp,
   orgId,
   reservationId,
   taskId,
@@ -19,6 +22,7 @@ import {
 import type {
   DeferredStoppedCharge,
   Logger,
+  McpOAuthClients,
   McpSearchRequest,
   McpSearchResult,
   McpToolRequest,
@@ -46,7 +50,13 @@ import { connectLinkExpired } from "./mcp/browser.js";
 import { WorkspaceMcpClient } from "./mcp/client.js";
 import type { commandRequest } from "./mcp/commands.js";
 import { McpCrypto } from "./mcp/crypto.js";
-import { EncryptedMcpOAuthProvider, mcpCallbackUrl, mcpClientUrl } from "./mcp/oauth.js";
+import {
+  EncryptedMcpOAuthProvider,
+  mcpCallbackUrl,
+  mcpClientUrl,
+  mcpSharedCallbackUrl,
+  preRegisteredSignIn,
+} from "./mcp/oauth.js";
 import { McpStore } from "./mcp/store.js";
 import { WorkspaceMcp, mcpSetupRequired } from "./mcp/workspace.js";
 import type { RouteResult, ScheduleRouteRequest, Selection } from "./mcp/workspace.js";
@@ -167,7 +177,12 @@ export class WorkspaceAgent extends Agent<Env> {
   private viewed?: WorkspaceContext;
   private schedules?: WorkspaceSchedules;
   private integrations?: WorkspaceMcp;
-  private mcpState?: { store: McpStore; crypto: McpCrypto; baseUrl: string };
+  private mcpState?: {
+    store: McpStore;
+    crypto: McpCrypto;
+    baseUrl: string;
+    oauthClients: McpOAuthClients;
+  };
   private settings?: { home: WorkspaceHome; admins: ReturnType<typeof workspaceAdmins> };
   private autoTopUp?: WorkspaceAutoTopUp;
 
@@ -287,14 +302,15 @@ export class WorkspaceAgent extends Agent<Env> {
       }),
     });
     if (config.mcp) {
-      const { baseUrl, secret, allowPrivate } = config.mcp;
+      const { baseUrl, secret, allowPrivate, oauthClients } = config.mcp;
       const store = new McpStore(this.ctx.storage);
       const cipher = new McpCrypto(secret);
-      this.mcpState = { store, crypto: cipher, baseUrl };
+      this.mcpState = { store, crypto: cipher, baseUrl, oauthClients };
       this.integrations = new WorkspaceMcp({
         workspace: account,
         baseUrl,
         allowPrivate,
+        oauthClients,
         store,
         crypto: cipher,
         logger,
@@ -304,7 +320,12 @@ export class WorkspaceAgent extends Agent<Env> {
           this.mcp,
           store,
           allowPrivate,
-          () => this.createMcpOAuthProvider(mcpCallbackUrl(baseUrl, account)),
+          (row) =>
+            this.createMcpOAuthProvider(
+              row.preset && mcpPresets[row.preset].oauthClient
+                ? mcpSharedCallbackUrl(baseUrl)
+                : mcpCallbackUrl(baseUrl, account),
+            ),
           logger,
         ),
       });
@@ -326,6 +347,9 @@ export class WorkspaceAgent extends Agent<Env> {
         crypto: config.secretsKey === undefined ? undefined : new McpCrypto(config.secretsKey),
         memory,
         connections: (org, member, admin) => this.integrations?.homeConnections(org, member, admin),
+        presetsNotSetUp: mcpPreset.options.filter((preset) =>
+          presetNotSetUp(preset, config.mcp?.oauthClients ?? {}),
+        ),
         github: Boolean(
           this.env.CODE_SANDBOX &&
           config.GITHUB_APP_ID &&
@@ -375,6 +399,7 @@ export class WorkspaceAgent extends Agent<Env> {
                 : state.crypto.open(this.name, id, "bearer", sealed);
             }
           : undefined,
+      (id) => preRegisteredSignIn(state.store.get(id)?.preset, state.oauthClients),
     );
   }
 

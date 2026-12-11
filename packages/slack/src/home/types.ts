@@ -1,4 +1,4 @@
-import type { MemberId, MicroUsd, ModelSpec, TaskReceipt } from "@carl/core";
+import type { McpPreset, MemberId, MicroUsd, ModelSpec, TaskReceipt } from "@carl/core";
 
 /** Providers whose keys a workspace can save from App Home. */
 export type KeyProvider = "anthropic" | "openai" | "google" | "openrouter";
@@ -41,6 +41,8 @@ export interface AiModeHome {
 export interface ConnectionsHome {
   /** Undefined when MCP is not configured for this deployment. */
   readonly mcp: readonly { readonly name: string; readonly status: string }[] | undefined;
+  /** Presets whose vendor needs a pre-registered OAuth client this deployment hasn't set. */
+  readonly notSetUp?: readonly McpPreset[];
   readonly github: boolean;
 }
 

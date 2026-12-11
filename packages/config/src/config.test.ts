@@ -308,7 +308,12 @@ it("enables MCP only with both an agent origin and a dedicated key", () => {
       MCP_TOKEN_ENCRYPTION_KEY: key,
       MCP_ALLOW_PRIVATE_HOSTS: "true",
     }).mcp,
-  ).toEqual({ baseUrl: "http://127.0.0.1:8787", secret: key, allowPrivate: true });
+  ).toEqual({
+    baseUrl: "http://127.0.0.1:8787",
+    secret: key,
+    allowPrivate: true,
+    oauthClients: {},
+  });
   expect(
     parseAgentEnv({
       ...hosted,
@@ -325,6 +330,25 @@ it("enables MCP only with both an agent origin and a dedicated key", () => {
       MCP_TOKEN_ENCRYPTION_KEY: key,
     }),
   ).toThrow(new ConfigError(["CARL_AGENT_URL"]));
+});
+
+it("reads each vendor's pre-registered OAuth client only when both variables are set", () => {
+  const mcp = {
+    ...slack,
+    ANTHROPIC_API_KEY: "dummy-api",
+    CARL_AGENT_URL: "https://agent.example.test",
+    MCP_TOKEN_ENCRYPTION_KEY: btoa("m".repeat(32)),
+  };
+  expect(
+    parseAgentEnv({
+      ...mcp,
+      MCP_GOOGLE_CLIENT_ID: "fixture-google-id",
+      MCP_GOOGLE_CLIENT_SECRET: " fixture-google-secret ",
+      MCP_HUBSPOT_CLIENT_ID: "fixture-hubspot-id",
+      MCP_ASANA_CLIENT_ID: "fixture-asana-id",
+      MCP_ASANA_CLIENT_SECRET: " ",
+    }).mcp?.oauthClients,
+  ).toEqual({ google: { clientId: "fixture-google-id", clientSecret: "fixture-google-secret" } });
 });
 
 it("exposes the agent origin on its own, without the MCP key", () => {
