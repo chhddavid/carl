@@ -1549,6 +1549,22 @@ it("lists and starts connections for the signed-in Slack member through the agen
   // Personal data presets connect privately only, so the page offers no "Only me" choice.
   expect(shown.presets.find(({ preset }) => preset === "gmail")?.private).toBe(true);
   expect(shown.presets.find(({ preset }) => preset === "linear")?.private).toBe(false);
+  // An admin connects any preset this deployment has set up.
+  const connectable = (data: typeof shown) =>
+    data.presets.filter((preset) => preset.connectable).map(({ preset }) => preset);
+  expect(connectable(shown)).toContain("linear");
+  expect(connectable(shown)).toContain("google-calendar");
+  expect(connectable(shown)).not.toContain("gmail");
+  // A member connects only personal presets, for themselves.
+  list.mockResolvedValueOnce({ role: "member", connections: [], notSetUp: ["gmail"] });
+  const asMember = await page(owner.cookie, "?team=TCONNECT");
+  if (asMember instanceof Response) throw new Error("Expected connections data");
+  expect(connectable(asMember)).toEqual(
+    asMember.presets
+      .filter((preset) => preset.private && preset.preset !== "gmail")
+      .map(({ preset }) => preset),
+  );
+  expect(connectable(asMember)).toContain("google-drive");
   expect(list).toHaveBeenCalledWith({
     workspaceId: "TCONNECT",
     memberId: "UWebConnect",
@@ -1558,7 +1574,7 @@ it("lists and starts connections for the signed-in Slack member through the agen
   const elsewhere = await page(stranger.cookie, "?team=TCONNECT");
   if (elsewhere instanceof Response) throw new Error("Expected connections data");
   expect(elsewhere).toMatchObject({ team: undefined, role: "ineligible", connections: [] });
-  expect(list).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledTimes(2);
 
   const submit = (body: Record<string, string>, requestOrigin = origin) =>
     connectionsAction(
