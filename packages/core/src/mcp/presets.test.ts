@@ -45,6 +45,13 @@ describe("MCP presets", () => {
       gmail: ["oauth", "https://gmailmcp.googleapis.com/mcp/v1self"],
       "google-calendar": ["oauth", "https://calendarmcp.googleapis.com/mcp/v1self"],
       "google-drive": ["oauth", "https://drivemcp.googleapis.com/mcp/v1self"],
+      clickup: ["oauth", "https://mcp.clickup.com/mcp"],
+      "monday-com": ["oauth", "https://mcp.monday.com/mcp"],
+      airtable: ["oauth", "https://mcp.airtable.com/mcp"],
+      attio: ["oauth", "https://mcp.attio.com/mcp"],
+      vercel: ["oauth", "https://mcp.vercel.com"],
+      amplitude: ["oauth", "https://mcp.amplitude.com/mcp"],
+      mixpanel: ["oauth", "https://mcp.mixpanel.com/mcp"],
     });
   });
 
@@ -71,6 +78,21 @@ describe("MCP presets", () => {
     expect(selectConnections("jiraffe notes", connections)).toEqual([]);
     expect(couldSelectMcpConnection("what did we agree in Granola yesterday?")).toBe(true);
     expect(couldSelectMcpConnection("top Sentry errors since the release")).toBe(true);
+  });
+
+  it("matches monday.com by its domain, never the weekday", () => {
+    const connections = [
+      { name: "monday.com", preset: "monday-com" },
+      { name: "Linear", preset: "linear" },
+    ] as const;
+    expect(findMcpPreset("monday")).toBeUndefined();
+    expect(selectConnections("every Monday, post the Linear cycle summary", connections)).toEqual([
+      connections[1],
+    ]);
+    // Slack sends a typed domain as a link.
+    expect(
+      selectConnections("which <http://monday.com|monday.com> items are overdue?", connections),
+    ).toEqual([connections[0]]);
   });
 });
 
@@ -151,6 +173,34 @@ describe("preset tool policy defaults", () => {
     ["google-drive", "read_file_content", "auto"],
     ["google-drive", "download_file_content", "ask"],
     ["google-drive", "update_file", "ask"],
+    ["clickup", "clickup_filter_tasks", "auto"],
+    ["clickup", "clickup_get_task_comments", "auto"],
+    ["clickup", "clickup_update_task", "ask"],
+    ["clickup", "clickup_execute_operator", "ask"],
+    ["monday-com", "get_board_items_page", "auto"],
+    ["monday-com", "board_insights", "auto"],
+    ["monday-com", "change_item_column_values", "ask"],
+    ["monday-com", "all_monday_api", "ask"],
+    ["airtable", "search_records", "auto"],
+    ["airtable", "list_bases", "auto"],
+    ["airtable", "update_records_for_table", "ask"],
+    ["airtable", "test_automation_webhook_trigger", "ask"],
+    ["attio", "search-records", "auto"],
+    ["attio", "query-particle-sql", "auto"],
+    ["attio", "upsert-record", "ask"],
+    ["attio", "merge-records", "ask"],
+    ["vercel", "list_deployments", "auto"],
+    ["vercel", "get_runtime_logs", "auto"],
+    ["vercel", "deploy_to_vercel", "ask"],
+    ["vercel", "get_project_env", "ask"],
+    ["amplitude", "query_amplitude_data", "auto"],
+    ["amplitude", "get_amp_user_data", "auto"],
+    ["amplitude", "use_amp_dashboards", "ask"],
+    ["amplitude", "manage_amp_events", "ask"],
+    ["mixpanel", "Run-Query", "auto"],
+    ["mixpanel", "List-Cohorts", "auto"],
+    ["mixpanel", "Update-Dashboard", "ask"],
+    ["mixpanel", "Delete-Cohort", "ask"],
   ] as const)("%s %s is %s", (preset, name, expected) => {
     expect(decideToolPolicy({ ...tool, name }, { preset }, clean)).toBe(expected);
   });

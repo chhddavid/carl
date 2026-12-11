@@ -1118,6 +1118,40 @@ it("connects the Notion preset with OAuth and runs only its curated reads unatte
   await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
 }, 25_000);
 
+it("connects monday.com by its key and asks before its GraphQL tool, which can write", async () => {
+  const mondayUrl = "https://mcp.monday.com/mcp";
+  const read: JSONSchema7 = { type: "object", properties: { boardId: { type: "string" } } };
+  const pkce = mockOAuthMcp(mondayUrl, [
+    { name: "get_board_items_page", description: "Items", inputSchema: read },
+    { name: "all_monday_api", inputSchema: read, annotations: { readOnlyHint: true } },
+    { name: "create_item", inputSchema: { type: "object" } },
+  ]);
+  const stub = await getAgentByName(env.WORKSPACE_AGENT, "T_MCP_OAUTH");
+  const start = await stub.mcpCommand({
+    actor: admin,
+    ...anchor,
+    action: { kind: "connect", target: "monday-com", private: false },
+  });
+  const callback = approve(await browser(connectUrl(start.text)), pkce);
+  expect((await browser(callback.href)).status).toBe(200);
+  expect(messages.find(({ text }) => text.includes("monday.com is connected"))?.text).toContain(
+    "Carl can search and read boards",
+  );
+  const weekday = await stub.mcpTools({ actor: member, text: "what shipped last Monday?" });
+  expect(weekday.selected).toBe(false);
+  const chosen = await stub.mcpTools({
+    actor: member,
+    text: "which <http://monday.com|monday.com> items are overdue?",
+  });
+  expect(chosen.tools.map(({ name, policy }) => [name, policy])).toEqual([
+    ["get_board_items_page", "auto"],
+    ["all_monday_api", "ask"],
+    ["create_item", "ask"],
+  ]);
+  const id = z.string().parse(chosen.tools[0]?.connectionId);
+  await stub.mcpCommand({ actor: admin, ...anchor, action: { kind: "disconnect", id } });
+}, 25_000);
+
 it("connects the Stripe preset with an agent key and asks before writes", async () => {
   let accepted = true;
   mockMcp(

@@ -200,7 +200,9 @@ it("lists the presets that aren't connected yet with their connect commands", ()
   const text = json(view(connected).blocks);
   expect(text).toContain("Presets: Linear (`connect linear`), Tavily (`connect tavily`)");
   expect(text).toContain("Atlassian (`connect atlassian`), Sentry (`connect sentry`)");
-  expect(text).toContain("Google Drive (`connect google-drive`).");
+  expect(text).toContain("Google Drive (`connect google-drive`), ClickUp (`connect clickup`)");
+  expect(text).toContain("monday.com (`connect monday-com`), Airtable (`connect airtable`)");
+  expect(text).toContain("Amplitude (`connect amplitude`), Mixpanel (`connect mixpanel`).");
   expect(text).not.toContain("connect notion");
   expect(text).not.toContain("Not set up on this deployment");
   const unconfigured = state({ connections: { mcp: undefined, github: false } });
@@ -219,7 +221,9 @@ it("says which presets this deployment hasn't set up instead of offering them", 
       }),
     ).blocks,
   );
-  expect(text).toContain("Asana (`connect asana`), Google Calendar (`connect google-calendar`).");
+  expect(text).toContain(
+    "Asana (`connect asana`), Google Calendar (`connect google-calendar`), ClickUp",
+  );
   expect(text).toContain("Not set up on this deployment: HubSpot, Google Drive.");
   expect(text).not.toContain("connect hubspot");
   expect(text).not.toContain("connect google-drive");

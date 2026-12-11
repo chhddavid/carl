@@ -22,6 +22,10 @@ const logos: Partial<Record<string, string>> = {
   gmail: "/assets/logos/gmail.svg",
   "google-calendar": "/assets/logos/google-calendar.svg",
   "google-drive": "/assets/logos/google-drive.svg",
+  clickup: "/assets/logos/clickup.svg",
+  airtable: "/assets/logos/airtable.svg",
+  vercel: "/assets/logos/vercel.svg",
+  mixpanel: "/assets/logos/mixpanel.svg",
 };
 
 const statusText = {

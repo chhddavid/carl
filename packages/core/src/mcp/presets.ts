@@ -16,6 +16,13 @@ export const mcpPreset = z.enum([
   "gmail",
   "google-calendar",
   "google-drive",
+  "clickup",
+  "monday-com",
+  "airtable",
+  "attio",
+  "vercel",
+  "amplitude",
+  "mixpanel",
 ]);
 export type McpPreset = z.output<typeof mcpPreset>;
 
@@ -516,6 +523,234 @@ export const mcpPresets: Record<McpPreset, McpPresetDefinition> = {
       "get_file_permissions",
       "get_shared_drive_metadata",
       "list_file_revisions",
+    ]),
+  },
+  clickup: {
+    name: "ClickUp",
+    // OAuth with dynamic registration or a client metadata document, checked against the
+    // server's OAuth metadata on 2026-12-11. ClickUp's MCP server takes no API keys.
+    url: "https://mcp.clickup.com/mcp",
+    auth: "oauth",
+    docs: "https://developer.clickup.com/docs/connect-an-ai-assistant-to-clickups-mcp-server",
+    capabilities: "search and read tasks, comments, docs, chat messages, lists and time entries",
+    // Tools of type Read with no side effects in https://developer.clickup.com/docs/mcp-tools
+    // on 2026-12-11, without attachment downloads and the operator tools. Writes ask.
+    readOnly: new Set([
+      "clickup_search",
+      "clickup_get_task",
+      "clickup_filter_tasks",
+      "clickup_get_custom_fields",
+      "clickup_get_task_comments",
+      "clickup_get_threaded_comments",
+      "clickup_list_document_pages",
+      "clickup_get_document_pages",
+      "clickup_get_chat_channels",
+      "clickup_get_chat_channel_messages",
+      "clickup_get_chat_message_replies",
+      "clickup_get_workspace_hierarchy",
+      "clickup_get_list",
+      "clickup_get_folder",
+      "clickup_get_workspace_members",
+      "clickup_find_member_by_name",
+      "clickup_get_user",
+      "clickup_get_time_entries",
+      "clickup_get_current_time_entry",
+      "clickup_get_task_time_in_status",
+      "clickup_search_reminders",
+    ]),
+  },
+  "monday-com": {
+    name: "monday.com",
+    // OAuth with dynamic registration or a client metadata document, checked against the
+    // server's OAuth metadata on 2026-12-11. Carl isn't one of monday.com's pre-approved clients,
+    // so an account admin approves the connection at first sign-in:
+    // https://developer.monday.com/api-reference/docs/mcp-dynamic-client-registration
+    // The key isn't "monday", which would match the weekday in requests and schedules.
+    url: "https://mcp.monday.com/mcp",
+    auth: "oauth",
+    // The alias matches "monday.com" in requests. Slack links it, so `connect` needs the key.
+    aliases: ["monday.com"],
+    docs: "https://developer.monday.com/api-reference/docs/integrate-with-monday-mcp",
+    capabilities: "search and read boards, items, updates, docs, workspaces and sprints",
+    // Reads from https://developer.monday.com/api-reference/docs/platform-mcp-tools on
+    // 2026-12-11, checked against readOnlyHint in mondaycom/mcp's agent toolkit. `all_monday_api`
+    // also runs mutations and asks, like every create, update and manage tool.
+    readOnly: new Set([
+      "search",
+      "get_user_context",
+      "list_workspaces",
+      "workspace_info",
+      "get_board_info",
+      "get_board_items_page",
+      "board_insights",
+      "get_board_activity",
+      "get_column_type_info",
+      "get_updates",
+      "read_docs",
+      "get_form",
+      "list_users_and_teams",
+      "get_monday_dev_sprints_boards",
+      "get_sprints_metadata",
+      "get_sprint_summary",
+    ]),
+  },
+  airtable: {
+    name: "Airtable",
+    // OAuth with dynamic registration or a client metadata document, checked against the
+    // server's OAuth metadata on 2026-12-11. Organization admins can limit MCP access.
+    url: "https://mcp.airtable.com/mcp",
+    auth: "oauth",
+    docs: "https://airtable.com/developers/agents/mcp/getting-started",
+    capabilities: "search and read bases, tables, records, views and interfaces",
+    // Reads from https://airtable.com/developers/agents/mcp/tools on 2026-12-11, limited to bases,
+    // records and interfaces. Record, field, table, automation and interface changes ask.
+    readOnly: new Set([
+      "list_workspaces",
+      "list_bases",
+      "search_bases",
+      "list_tables_for_base",
+      "get_table_schema",
+      "list_views_for_table",
+      "list_records_for_table",
+      "search_records",
+      "list_pages_for_base",
+      "list_records_for_page",
+      "get_record_for_page",
+      "get_form_schema",
+    ]),
+  },
+  attio: {
+    name: "Attio",
+    // OAuth with dynamic registration, checked against the server's OAuth metadata on
+    // 2026-12-11. The `mcp` scope covers reads and writes alike.
+    url: "https://mcp.attio.com/mcp",
+    auth: "oauth",
+    docs: "https://docs.attio.com/mcp/overview",
+    capabilities: "search and read CRM records, lists, notes, tasks, emails, calls and reports",
+    // Read, search and reporting tools from the docs above on 2026-12-11, including
+    // `query-particle-sql`, which Attio documents as read-only SQL. Creates, updates, upserts,
+    // merges and deletes ask.
+    readOnly: new Set([
+      "whoami",
+      "search-records",
+      "list-records",
+      "get-records-by-ids",
+      "list-objects",
+      "list-attribute-definitions",
+      "list-lists",
+      "list-records-in-list",
+      "list-list-attribute-definitions",
+      "list-views",
+      "get-view",
+      "list-workspace-members",
+      "list-workspace-teams",
+      "list-tasks",
+      "list-comments",
+      "list-comment-replies",
+      "list-activities",
+      "list-activity-records",
+      "list-activity-attribute-definitions",
+      "search-notes-by-metadata",
+      "semantic-search-notes",
+      "get-note-body",
+      "search-emails-by-metadata",
+      "semantic-search-emails",
+      "get-email-content",
+      "search-meetings",
+      "search-call-recordings-by-metadata",
+      "semantic-search-call-recordings",
+      "get-call-recording",
+      "run-basic-report",
+      "query-particle-sql",
+    ]),
+  },
+  vercel: {
+    name: "Vercel",
+    // OAuth through a client metadata document, which Vercel accepts from clients it hasn't
+    // reviewed, checked against the server's OAuth metadata on 2026-12-11.
+    // https://vercel.com/docs/agent-resources/vercel-mcp#client-identification-with-cimd
+    url: "https://mcp.vercel.com",
+    auth: "oauth",
+    docs: "https://vercel.com/docs/agent-resources/vercel-mcp",
+    capabilities: "look up projects, deployments, build and runtime logs, domains and Vercel docs",
+    // Reads from https://vercel.com/docs/agent-resources/vercel-mcp/tools on 2026-12-11, limited
+    // to projects, deployments, logs and domains. Environment variables, Edge Config tokens and
+    // deployment files can hold secrets, so they ask, like every deploy and update.
+    readOnly: new Set([
+      "get_auth_user",
+      "list_teams",
+      "get_team",
+      "list_projects",
+      "get_project",
+      "list_deployments",
+      "get_deployment",
+      "list_deployment_events",
+      "get_deployment_build_logs",
+      "get_runtime_logs",
+      "get_runtime_errors",
+      "list_domains",
+      "get_domain",
+      "get_domain_config",
+      "list_project_domains",
+      "search_vercel_documentation",
+    ]),
+  },
+  amplitude: {
+    name: "Amplitude",
+    // US data center. OAuth with dynamic registration or a client metadata document, checked
+    // against the server's OAuth metadata on 2026-12-11. EU projects connect
+    // https://mcp.eu.amplitude.com/mcp by URL.
+    url: "https://mcp.amplitude.com/mcp",
+    auth: "oauth",
+    docs: "https://amplitude.com/docs/amplitude-ai/amplitude-mcp",
+    capabilities: "query product analytics, saved charts, user activity and the event taxonomy",
+    // Reads from https://amplitude.com/docs/amplitude-ai/amplitude-mcp/tools on 2026-12-11.
+    // The `use_*` and `manage_*` tools mix reads and writes, so they ask.
+    readOnly: new Set([
+      "get_amplitude_context",
+      "search_amp_entities",
+      "get_from_url",
+      "query_amplitude_data",
+      "get_amplitude_charts",
+      "get_amp_user_data",
+      "search_amp_data_taxonomy",
+      "get_amp_taxonomy",
+      "get_group_types",
+      "get_amp_session_replay_info",
+    ]),
+  },
+  mixpanel: {
+    name: "Mixpanel",
+    // US data residency. OAuth with dynamic registration, checked against the server's OAuth
+    // metadata on 2026-12-11. EU and India projects connect https://mcp-eu.mixpanel.com/mcp or
+    // https://mcp-in.mixpanel.com/mcp by URL.
+    url: "https://mcp.mixpanel.com/mcp",
+    auth: "oauth",
+    docs: "https://docs.mixpanel.com/docs/mcp",
+    capabilities: "query events, funnels, retention, reports, dashboards, cohorts and experiments",
+    // Query and retrieval tools from https://docs.mixpanel.com/docs/mcp#available-tools on
+    // 2026-12-11. Creates, edits, merges and deletes ask.
+    readOnly: new Set([
+      "Get-Projects",
+      "List-Organizations",
+      "Get-Business-Context",
+      "Run-Query",
+      "Get-Query-Schema",
+      "Get-Report",
+      "List-Dashboards",
+      "Get-Dashboard",
+      "Get-Events",
+      "List-Properties",
+      "Get-Property-Values",
+      "Search-Entities",
+      "List-Cohorts",
+      "Get-Cohort",
+      "List-Metrics",
+      "Get-Metric",
+      "List-Experiments",
+      "Get-Experiment",
+      "List-Feature-Flags",
+      "Get-Feature-Flag",
     ]),
   },
 };
