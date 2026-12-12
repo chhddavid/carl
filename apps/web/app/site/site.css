@@ -3617,3 +3617,14 @@ mark {
     margin-top: 28px;
   }
 }
+
+/* laptop screens (14" macbook and similar): the slack mock fits on one screen.
+   zoom re-lays the mock out smaller, so text and icons stay sharp. */
+@media (min-width: 1101px) and (max-height: 1000px) {
+  .sk-stage {
+    padding: 40px 48px 64px;
+  }
+  .sk {
+    zoom: 0.86;
+  }
+}
